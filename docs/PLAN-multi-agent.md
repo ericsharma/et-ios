@@ -264,6 +264,20 @@ Effect on the design:
 2. B: state words and dots on rows, "Needs you first" sort, the Agents page's What works section with set-up hints and Copy.
 3. ✅ A Gemini permission prompt on gmktec gives "Gemini on gmktec needs you" on the locked phone; the tap opens that session.
 
+#### Notes for M3 from p2pmux (read 2026-12-17)
+
+[p2pmux](https://github.com/pelazas/p2pmux) (MIT, Rust, iroh) already ships this for Claude, Cursor and opencode. Read at `a710723`; paths are under `src/`. Take the design, and code with attribution if it fits. The rest of p2pmux (shared layout, coordinator failover, pairing codes) does not apply to etd.
+
+- **The hook never hurts the agent** (`agent_notify.rs`). `etd hook` runs on the agent's critical path (`UserPromptSubmit` blocks the prompt; tool hooks fire on every call). Every failure is a silent exit 0, with one small write under a 2 s timeout and no waiting for a reader. A hook that errors gets disabled by the user.
+- **Claude events → state** (`agent_notify.rs:109`): `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SubagentStop` → working; `Notification` → needs you; `Stop` → done; `SessionEnd` → idle. No "error" from Claude: a failed tool call mid-turn is normal, and showing it red would be wrong.
+- **A `Stop` that ends on a question is needs-you, not done** (`agent_notify.rs:223`). Rule: the last non-blank line of `last_assistant_message` ends in `?`. A question earlier in the text does not count. Without it, a plain prose question shows green and reads as safe to ignore. Use the question as the push text.
+- **Drop Claude's generic placeholder text** for `Notification`. It says nothing about what is asked, so it makes no push (`GENERIC_PENDING`).
+- **"Unknown", never "idle", when no hook has reported** (`agent_detect.rs:940`). p2pmux first guessed working/done from output silence, and dropped that: silence looks the same while thinking, while waiting on a permission prompt, and when finished.
+- **Stale states die** (`agent_detect.rs:19`). No hook fires when an agent is killed. A pushed state is dropped once the pane has been back at its shell prompt for 20 s. For etd: the session's foreground process is the shell again.
+- **Agents outside a session** (`agent_status.rs`). The hook writes one small file per agent PID in a private per-user directory. It is read only for a PID that is still running, and a sweep deletes the rest after 30 s. No listener has to be running when the hook fires.
+- **Never report the prompt or the tool.** They reach the hook only to decide the state.
+- **Setup is strict** (`agent_setup.rs`, `p2pmux setup` / `doctor`). An unknown `--status` value is refused, not folded to idle, so a typo in a hook registration shows up instead of quietly blanking rows. A `doctor` that says which agents are wired fits the Agents page's "What works" section.
+
 ### Phase M4 — Logbook across agents (A ~½ day, B ~½ day)
 
 1. A: digests read `Turn`s for every agent; watcher command from the chosen profile (D7).
