@@ -66,7 +66,7 @@ Proposed for trigkey: `*.local:*,192.168.0.0/24:*`.
 |---|---|---|---|---|
 | L0 | Spike: a `WKWebView` with `ProxyConfiguration(httpCONNECTProxy:)` and a tiny proxy. Does a plain `http://` page go through `CONNECT`, or as a plain proxy request? | B | 2 h | todo |
 | L1 | etd `Connect` + `ETD_FORWARD` + the refusals + tests (an allowed target echoes; loopback and unlisted are refused; idle timeout) | A | 1 day | DONE 2026-12-17 (etd main): 5 unit + 2 end-to-end tests, whole workspace green; Home Manager `services.etd.forward`; README section |
-| L2 | et-link `LanStream`, `lan_bookmarks`; `ETD_LAN_BOOKMARKS` | A | 0.5 day | todo |
-| L3 | Release etd; nixos-config: `services.etd.forward` and bookmarks on trigkey | A | 30 min | todo |
+| L2 | et-link `LanStream`, `lan_bookmarks`; `ETD_LAN_BOOKMARKS` | A | 0.5 day | DONE 2026-12-17 (etd d190a56): `RemoteHost::connect_lan(host, port) -> LanStream` (`read` ≤64 KiB, empty = closed; `write`; `finish`), `RemoteHost::lan_bookmarks() -> [LanBookmark { name, url }]`. Request 40 = `Connect`, 41 = `LanBookmarks`; Response `Connected`, `LanBookmarks` last |
+| L3 | Release etd; nixos-config: `services.etd.forward` and bookmarks on trigkey | A | 30 min | DONE 2026-12-17 without a release (nixos-config 50bac3e, etd input d190a56): trigkey `etd status` shows `forward *.local:*, 192.168.0.0/24:*`, 16 bookmarks (every portless name). For L4, build the app against Vendor/etd ≥ d190a56; tag a release before shipping to TestFlight |
 | L4 | The Browser screen and the in-app proxy | B | 2 days | todo |
 | L5 | Test on cellular: Seerr, AdGuard, nam-shub, cam | C | 15 min | todo |
