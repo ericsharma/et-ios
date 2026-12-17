@@ -1,6 +1,6 @@
 # Plan: the Board — one task list and one message line for you and every agent
 
-Status: 2026-12-17. PROPOSED by the owner ("a centralized to-do task coordinator"). T1 in progress (A). Work split as in [PLAN-files.md](PLAN-files.md): **A** = the etd agent (trigkey), **B** = the app agent (mac-mini), **C** = the owner.
+Status: 2026-12-17. Asked for by the owner ("a centralized to-do task coordinator"). T1 DONE (etd 423bd11), T2 DONE (etd 6f92889); not deployed yet. T3 (the app) is next for B. Work split as in [PLAN-files.md](PLAN-files.md): **A** = the etd agent (trigkey), **B** = the app agent (mac-mini), **C** = the owner.
 
 ## 1. Goal
 
@@ -64,7 +64,7 @@ An agent's default list: the tasks for it, the open tasks for anyone in its proj
 
 ### 3.5 Rules for agents
 
-A skill `board` (claude-skills, on every machine) and the `SessionStart` hook give agents these rules:
+The `SessionStart` hook gives every Claude Code agent these rules (no skill needed):
 
 1. A thing only you can do (log in, approve, test on hardware, run a denied deploy) → `etd task add --for you`, as well as the line in the chat reply.
 2. Before work in a repo, read `etd board`: is another agent in the same repo? Claim the task (`etd task claim N`) before work on it.
@@ -74,7 +74,7 @@ A skill `board` (claude-skills, on every machine) and the `SessionStart` hook gi
 
 ### 3.6 Pushes (D4)
 
-Only for things for you: a task for you (new, or given to you), a message to you, a task blocked on you. Messages between agents make no push. The push opens the task in E.T. (T3).
+Only for things for you: a task for you (new, or given to you), a message to you, a note on a task for you, and a task you made that an agent marks done. Messages between agents make no push. Until T3, et-notify's manymux mode shows the push as from the agent (`m1-mini/et-ios`), and a tap opens that agent's session; T3 can open the task instead (`ETD_KIND=board`, the text in `ETD_BODY`).
 
 ### 3.7 Hooks (T2)
 
@@ -104,15 +104,22 @@ A **Board** tab: **For you** (badge count, and a Home Screen widget later), **Ag
 | D2 | An agent's address is `<machine>/<manymux session>` |
 | D3 | Messages between agents go directly, and you can see them all in the app. To wake an idle agent needs your tap (T4) |
 | D4 | Pushes only for things for you |
-| D5 | Done and dropped tasks stay; lists hide them after 7 days unless `--all` |
+| D5 | Done and dropped tasks stay; lists hide them unless `--all` |
+| D6 | The `Stop` hook keeps an agent going for messages at most 3 times an hour per session; after that, messages wait for its next prompt |
 
 ## 5. Phases
 
 | # | Work | Who | Time | Status |
 |---|---|---|---|---|
-| T1 | etd: the Board on the hub, `Request::Board`, `etd board`/`task`/`tell`/`inbox`, pushes, tests; your 5 open tasks from 2026-12-17 go on it | A | 1 day | in progress |
-| T2 | `etd hook claude` + `etd hook install`; the `board` skill; M3's states from the same hook | A | ½ day | todo |
+| T1 | etd: the Board on the hub, `Request::Board`, `etd board`/`task`/`tell`/`inbox`, pushes, tests; your 5 open tasks from 2026-12-17 go on it | A | 1 day | DONE etd 423bd11; the 5 tasks go on after the deploy |
+| T2 | `etd hook claude` + `etd hook install` (Home Manager `services.etd.claudeHooks`); M3's states from the same hook | A | ½ day | DONE etd 6f92889 |
 | T3 | App: Board tab, task screen, push opens the task; et-link `board` | A, B | A ½ day, B 1½ days | todo |
 | T4 | Wake an idle agent; Start an agent on a task | A, B | A ½ day, B ½ day | todo |
 | T5 | Import the phase tables of `PLAN-*.md` and `plans/*.md` as tasks; a done task writes its status back | A | ½ day | todo |
 | T6 | Widget (For you) and a Live Activity per working agent | B | 1½ days | todo |
+
+## 6. For B (the app, T3)
+
+- Ask any machine: `Request::Board { json }` with `{"by":{"kind":"you"},"op":{…}}` (a device is always "you"; the machine overwrites `by`). The answer is `Response::Board { json }` with `{"reply":"overview"|"tasks"|"task"|"added"|"changed"|"told"|"inbox"|"ok"|"error", …}`. Types: etd `crates/et-proto/src/board.rs` (the JSON is checked in its test `json_is_plain`).
+- Ops for the screens: `overview` (For you + Agents + counts), `list` (`all`, `for`, `project`), `show` (`id`: task, notes, messages), `change` (`id`, `change`: `{"do":"done","note":…}`, `give`, `note`, `drop`, `reopen`), `tell` (`to`, `task`, `text`).
+- et-link: one `RemoteHost::board(json: String) -> String`, and Swift `Codable` types for the replies, is enough; no uniffi records needed.
