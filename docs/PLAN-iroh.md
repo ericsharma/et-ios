@@ -410,3 +410,7 @@ Cost and risk: etd side about 1 day; app side about 2–3 days. The project is y
 1. n0 public relays as the default, or a self-hosted relay from the start? (A self-hosted relay needs a host with a public IP. It is necessary for the public release only if n0's terms do not permit it.)
 2. ~~The app: public or private?~~ Answered 2026-10-22: public and open source, after your own setup works (phases 0–6 first).
 3. A website for `install.sh` and the docs: a domain you have (for example `ericsharma.xyz`), or GitHub Pages?
+
+## 15. Saved paths (2026-12-17)
+
+etd remembers the paths that worked to each member (direct addresses and relays) across restarts, and tries them first (etd b31268a, `et_proto::hints`, after rayfish's endpoint hints). The app gets the same with one call. **B:** after `Link.start(…)`, call `link.useSavedPaths(path:)` once, with a file in Application Support (for example `<Application Support>/et/hints.json`; not the temporary directory, which iOS empties). From then on every connect saves its paths, and after a relaunch the first connect already knows where each machine was, also while n0's lookup or our relays are down. Needs Vendor/etd ≥ b31268a; a second call does nothing.
