@@ -13,17 +13,22 @@ final class LanProxy: Sendable {
     private let listener: NWListener
     private let open: Open
     private let log: @Sendable (String) -> Void
+    /// Why a page could not be opened: WebKit doesn't show the 502 page
+    /// for a `CONNECT`, only "The network connection was lost".
+    private let failed: @Sendable (String) -> Void
     private let queue = DispatchQueue(label: "xyz.ericsharma.et.lan-proxy")
     private let connections = Mutex<[ObjectIdentifier: NWConnection]>([:])
     /// L0: log once whether WebKit sends plain http as CONNECT or not.
     private let loggedKinds = Mutex<Set<String>>([])
 
-    init(open: @escaping Open, log: @escaping @Sendable (String) -> Void) throws {
+    init(open: @escaping Open, log: @escaping @Sendable (String) -> Void,
+         failed: @escaping @Sendable (String) -> Void) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         listener = try NWListener(using: parameters)
         self.open = open
         self.log = log
+        self.failed = failed
     }
 
     /// Starts listening; returns the port.
@@ -95,7 +100,10 @@ final class LanProxy: Sendable {
         do {
             pipe = try await open(request.host, request.port)
         } catch {
-            try await connection.sendData(ProxyRequest.answer(502, "\(request.host):\(request.port): \(error.localizedDescription)"))
+            let why = "\(request.host):\(request.port): \(error.localizedDescription)"
+            log("LAN proxy: \(why)")
+            failed(why)
+            try await connection.sendData(ProxyRequest.answer(502, why))
             return
         }
         if request.isConnect {

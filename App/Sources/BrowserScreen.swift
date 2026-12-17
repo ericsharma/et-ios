@@ -68,6 +68,7 @@ struct BrowserScreen: View {
         .task { await browser.load() }
         .onDisappear { browser.close() }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .background { browser.wentToBackground() }
             if phase == .active { browser.resume() }
         }
         .onChange(of: browser.pageURL) { _, url in
@@ -187,6 +188,9 @@ final class LanBrowser {
     @ObservationIgnored private var proxy: LanProxy?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var navigation: NavigationRelay?
+    @ObservationIgnored private var inBackground = false
+    /// The last reason the proxy gave for a page it couldn't open.
+    @ObservationIgnored private var proxyProblem: String?
 
     init(hosts: @escaping @MainActor () -> [String: IrohHost], waiting: @escaping @MainActor () -> [String: String],
          log: @escaping @MainActor (String) -> Void) {
@@ -257,6 +261,7 @@ final class LanBrowser {
             return
         }
         problem = nil
+        proxyProblem = nil
         showingPages = false
         address = url.absoluteString
         webView?.load(URLRequest(url: url))
@@ -267,12 +272,19 @@ final class LanBrowser {
         webView?.reload()
     }
 
+    func wentToBackground() {
+        inBackground = true
+    }
+
     /// Back in the foreground: iOS may have closed the proxy's socket while
-    /// the app was suspended; if so, start again on the same page.
+    /// the app was suspended (its state can still say ready), so start
+    /// again on the same page.
     func resume() {
-        guard let current, let proxy, !proxy.isListening else { return }
+        let wasAway = inBackground
+        inBackground = false
+        guard let current, let proxy, wasAway || !proxy.isListening else { return }
         let page = webView?.url
-        log("Browser: proxy closed while in background; restarting")
+        log("Browser: back from the background; restarting the proxy")
         close()
         self.current = current
         Task { await start(current, then: page) }
@@ -288,11 +300,18 @@ final class LanBrowser {
     }
 
     private func start(_ machine: Machine, then page: URL?) async {
-        let host = machine.host
+        let name = machine.name
+        let hosts = hosts
         let log = log
         do {
-            let proxy = try LanProxy(open: { try await host.connectLan($0, port: $1) },
-                                     log: { line in Task { @MainActor in log(line) } })
+            // The machine's connection at the time of each request: the app
+            // reconnects (after the background, after a network change) and
+            // a connection taken earlier would be closed by then.
+            let proxy = try LanProxy(open: { lanHost, port in
+                guard let host = await MainActor.run(body: { hosts()[name] }) else { throw NotConnected(machine: name) }
+                return try await host.connectLan(lanHost, port: port)
+            }, log: { line in Task { @MainActor in log(line) } },
+               failed: { [weak self] why in Task { @MainActor in self?.proxyProblem = why; self?.problem = why } })
             let port = try await proxy.start()
             guard current?.name == machine.name else { proxy.stop(); return }
             self.proxy = proxy
@@ -316,7 +335,16 @@ final class LanBrowser {
         configuration.websiteDataStore = store
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.allowsBackForwardNavigationGestures = true
-        let relay = NavigationRelay { [weak self] error in self?.problem = error }
+        // The proxy's reason beats WebKit's "The network connection was lost".
+        let relay = NavigationRelay { [weak self] error in
+            guard let self else { return }
+            if let error {
+                problem = proxyProblem ?? error
+            } else {
+                problem = nil
+                proxyProblem = nil
+            }
+        }
         web.navigationDelegate = relay
         navigation = relay
         observations = [
@@ -349,6 +377,11 @@ final class LanBrowser {
         }
         return parts.url
     }
+}
+
+private struct NotConnected: LocalizedError {
+    let machine: String
+    var errorDescription: String? { "E.T. is not connected to \(machine) right now." }
 }
 
 /// The web view's load errors, for the line under the address bar; nil
