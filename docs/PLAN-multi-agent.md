@@ -105,7 +105,7 @@ fn parse_turns(agent: String, lines: Vec<String>) -> Vec<Turn>;     // D3
 ```
 
 - `Request::Agents` (33) is **AG2, made multi-vendor**: one answer per machine with the installed agents (`Vec<AgentOnMachine>`), the running agents of every vendor, the machine's extra profiles from `agents.toml`, and AG1's Claude login + usage (other vendors' logins and limits: later, only where the vendor has an API). `Agents.refresh` moves from the script to it; the views stay. An old etd does not answer: the app then shows built-ins with "update etd for details", the same as the Logbook archive check.
-- Session → profile: etd already knows each agent process under each manymux session (Logbook capture). Add `Request::SessionAgents` (40; 34–39 are PLAN-logbook-v2) → `[(mm session, agent id, state, question)]`. Fallback for an old etd: match `MmSession.command` against `processes`.
+- Session → profile: etd already knows each agent process under each manymux session (Logbook capture). Add `Request::SessionAgents` (42: 34–39 are PLAN-logbook-v2, 40 `Connect` and 41 `LanBookmarks` are [PLAN-lan](PLAN-lan.md), on etd main since d190a56; append after them, never before) → `[(mm session, agent id, state, question)]`. Fallback for an old etd: match `MmSession.command` against `processes`.
 
 ### 4.2 Screens
 
@@ -260,7 +260,7 @@ Effect on the design:
 
 ### Phase M3 — live state and needs-you (A ~1 day, B ~½ day)
 
-1. A: `etd hook`, state per session, `SessionAgents` (34), Claude's `waiting` → needs-you, pushes with agent + machine + question.
+1. A: `etd hook`, state per session, `SessionAgents` (42), Claude's `waiting` → needs-you, pushes with agent + machine + question.
 2. B: state words and dots on rows, "Needs you first" sort, the Agents page's What works section with set-up hints and Copy.
 3. ✅ A Gemini permission prompt on gmktec gives "Gemini on gmktec needs you" on the locked phone; the tap opens that session.
 
