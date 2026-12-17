@@ -324,6 +324,7 @@ struct SessionView: View {
     @State private var agents: Agents?
     @State private var showFiles = false
     @State private var showBrowser = false
+    @State private var showBoard = false
     /// Brief message under the header (e.g. no "Next:" to read).
     @State private var notice: String?
     @State private var showReadAloud = false
@@ -420,6 +421,14 @@ struct SessionView: View {
         .fullScreenCover(isPresented: $showBrowser) {
             BrowserScreen(session: session) { showBrowser = false }
         }
+        .fullScreenCover(isPresented: $showBoard) {
+            BoardScreen(session: session) { showBoard = false }
+        }
+        .onChange(of: model.boardRequested, initial: true) { _, requested in
+            guard requested else { return }
+            model.boardRequested = false
+            showBoard = true
+        }
         .fullScreenCover(isPresented: $showLogbook) {
             LogbookScreen(session: session) { showLogbook = false }
         }
@@ -513,6 +522,8 @@ struct SessionView: View {
                         Button("Files", systemImage: "folder") { showFiles = true }
                             .disabled(session.state != .connected || session.mode != .manymux)
                         Button("Browser", systemImage: "globe") { showBrowser = true }
+                            .disabled(session.state != .connected || session.mode != .manymux)
+                        Button("Board", systemImage: "checklist") { showBoard = true }
                             .disabled(session.state != .connected || session.mode != .manymux)
                         Button("Logbook", systemImage: "book.pages") { showLogbook = true }
                             .disabled(session.state != .connected || session.mode != .manymux)

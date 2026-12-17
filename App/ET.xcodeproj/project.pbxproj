@@ -22,6 +22,7 @@
 		193D09374FBDD4C0B00B413C /* Logbook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD3B63BE81D334271055BEF /* Logbook.swift */; };
 		1CF2C07C262A0FFE2738D263 /* VoiceInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 175E8D2F9B6999615A8AAF59 /* VoiceInput.swift */; };
 		1F53A5401133E4C36EBC1B23 /* SetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6F7CAF25144AE01A1FD0AB2 /* SetupView.swift */; };
+		228A583C1A1C3B49A41A9F41 /* BoardTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57F6FFFF0C0B5C9E37662DBE /* BoardTypes.swift */; };
 		252A1E5D85955B080B62A2A5 /* LogbookPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4E99913D5A2D61FFCA4718 /* LogbookPlaces.swift */; };
 		273834FD679594F0EFD222D3 /* Manymux.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE76CB262FB7EA0605C99EB /* Manymux.swift */; };
 		2A2EBF9E28BA7866D10E4FAB /* FilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84694A6364E84BA9ACFD2E2B /* FilesView.swift */; };
@@ -46,6 +47,7 @@
 		5DDBE00FB490CBC8C3CE2B31 /* SessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7EB4283A5F1B4E8DAE0DCE /* SessionController.swift */; };
 		5DE693A03488FB808900B1A7 /* EtLink in Frameworks */ = {isa = PBXBuildFile; productRef = D46BA93F57438C4C1A4131E4 /* EtLink */; };
 		5E1F84249444DFC50010EADD /* ShareView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36C085050613D51A5F16E4D3 /* ShareView.swift */; };
+		5FFC18A617691A32579CB24C /* BoardTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57F6FFFF0C0B5C9E37662DBE /* BoardTypes.swift */; };
 		66C925D75EC77293B6451EAB /* AppInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A3A124DA65B9FD17453340 /* AppInfo.swift */; };
 		67169DC0BE388E8F72DC49C4 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = E016E05FBF8DE467C1BC1F30 /* SwiftTerm */; };
 		67C604DB4A8A22B61AB66066 /* LogbookTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCA81B266760544B175CB11 /* LogbookTypes.swift */; };
@@ -93,10 +95,12 @@
 		C8B75C969CC365668A042C04 /* EtLink in Frameworks */ = {isa = PBXBuildFile; productRef = E8BC1D28CF427FA6638A620D /* EtLink */; };
 		CC6DD9AADF5AD28D448B6473 /* LogbookFriction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 389A9BBF5EFCF6530DE86D47 /* LogbookFriction.swift */; };
 		CD028CCEE71367B262A7184D /* AgentsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7822CB1BC190CADBE6753CDF /* AgentsViews.swift */; };
+		CE664494B654B5E78A870609 /* BoardScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6CC926EA4B9A09DBF169449 /* BoardScreen.swift */; };
 		D925AEB7EE1B1A2E8E25A3DF /* Copilot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23D00D38126433369DDB5E17 /* Copilot.swift */; };
 		DCC53456F454E5F2E4EB4A14 /* Manymux.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE76CB262FB7EA0605C99EB /* Manymux.swift */; };
 		DD266A0ED5126B581EA61465 /* LogbookReportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDB766205ACA88AFE4503F86 /* LogbookReportViews.swift */; };
 		DED313742753B90F198A6E46 /* AgentProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EBFAF160549603DEED7B609 /* AgentProfiles.swift */; };
+		DF9A73EF91362295DA409858 /* BoardTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57F6FFFF0C0B5C9E37662DBE /* BoardTypes.swift */; };
 		E2E339472FEE44A38543E597 /* AgentsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7822CB1BC190CADBE6753CDF /* AgentsViews.swift */; };
 		E3F3A6EA309793FC5CA41A49 /* AgentsSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67BBBCF122B2B719B031933F /* AgentsSidebar.swift */; };
 		E82A4932EA0D6AFA8F92AF9E /* Nicknames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BAEF5D9D9F6E2D1930C94BD /* Nicknames.swift */; };
@@ -161,6 +165,7 @@
 		4BE76CB262FB7EA0605C99EB /* Manymux.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Manymux.swift; sourceTree = "<group>"; };
 		5138868F50A2A58985ECCF8A /* LogbookScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookScreen.swift; sourceTree = "<group>"; };
 		54E5B96C3B3539B1C7B53F03 /* LogbookSendViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookSendViews.swift; sourceTree = "<group>"; };
+		57F6FFFF0C0B5C9E37662DBE /* BoardTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardTypes.swift; sourceTree = "<group>"; };
 		591C2444EF4A2214A0249778 /* VocabMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabMatcher.swift; sourceTree = "<group>"; };
 		5E06F47B00D27F78A52913A1 /* SharedFilesViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedFilesViews.swift; sourceTree = "<group>"; };
 		5E147244B49816415D5E26BA /* Templates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Templates.swift; sourceTree = "<group>"; };
@@ -193,6 +198,7 @@
 		CB2856B21C534EA0CAE1C159 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		CF2F817C4FB3FE99495AF097 /* ETShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ETShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D3251CE9C9BA08235AF09F96 /* Push.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Push.swift; sourceTree = "<group>"; };
+		D6CC926EA4B9A09DBF169449 /* BoardScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardScreen.swift; sourceTree = "<group>"; };
 		D8E51E9392C1F3B7DA1189B4 /* LogbookFindings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookFindings.swift; sourceTree = "<group>"; };
 		DAF38856E7DA96D98C428743 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		DD862AA08B0790FEA8C32121 /* Speaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Speaker.swift; sourceTree = "<group>"; };
@@ -318,6 +324,7 @@
 			children = (
 				31125BEB034B6160FB029BEA /* AgentsScreen.swift */,
 				AB367F7DC192EBCCA06508BC /* AppModel.swift */,
+				D6CC926EA4B9A09DBF169449 /* BoardScreen.swift */,
 				F3194A2E6C2F5BF12A3F7E61 /* BrowserScreen.swift */,
 				23D00D38126433369DDB5E17 /* Copilot.swift */,
 				EE328D04440F47561CB04404 /* ETApp.swift */,
@@ -367,6 +374,7 @@
 			children = (
 				8EBFAF160549603DEED7B609 /* AgentProfiles.swift */,
 				A4A3A124DA65B9FD17453340 /* AppInfo.swift */,
+				57F6FFFF0C0B5C9E37662DBE /* BoardTypes.swift */,
 				4880DD1374C363AFA5C69F37 /* Iroh.swift */,
 				2DCA81B266760544B175CB11 /* LogbookTypes.swift */,
 				4BE76CB262FB7EA0605C99EB /* Manymux.swift */,
@@ -595,6 +603,7 @@
 				CD028CCEE71367B262A7184D /* AgentsViews.swift in Sources */,
 				71DCD98736F4928BF2983F28 /* AppInfo.swift in Sources */,
 				4CF65DB10F288E2D0C2D525B /* Bars.swift in Sources */,
+				DF9A73EF91362295DA409858 /* BoardTypes.swift in Sources */,
 				5513D8628FF9265A5B7C110D /* DebugHooks.swift in Sources */,
 				8EAA58E1D8A3A674820C9F67 /* ETMacApp.swift in Sources */,
 				7A66CC527EA1D8C14DB89D3C /* FileSendViews.swift in Sources */,
@@ -634,6 +643,8 @@
 				E2E339472FEE44A38543E597 /* AgentsViews.swift in Sources */,
 				66C925D75EC77293B6451EAB /* AppInfo.swift in Sources */,
 				7B7A1AB52E7AAEB0D5283959 /* AppModel.swift in Sources */,
+				CE664494B654B5E78A870609 /* BoardScreen.swift in Sources */,
+				228A583C1A1C3B49A41A9F41 /* BoardTypes.swift in Sources */,
 				FA52D4463DFC9BF3D96048D8 /* BrowserScreen.swift in Sources */,
 				D925AEB7EE1B1A2E8E25A3DF /* Copilot.swift in Sources */,
 				F8F1BACDD89A3936FDBA3DCA /* ETApp.swift in Sources */,
@@ -680,6 +691,7 @@
 			files = (
 				BBF20A5674819458A648B900 /* AgentProfiles.swift in Sources */,
 				BFC56E0C4CE90C8544693723 /* AppInfo.swift in Sources */,
+				5FFC18A617691A32579CB24C /* BoardTypes.swift in Sources */,
 				09B34837EC8C57C54AA12295 /* Iroh.swift in Sources */,
 				B91524F762D7CF4EA5380B9D /* LogbookTypes.swift in Sources */,
 				273834FD679594F0EFD222D3 /* Manymux.swift in Sources */,

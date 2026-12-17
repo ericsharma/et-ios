@@ -29,6 +29,8 @@ final class Push: NSObject {
         var session: String?
         var window: String?
         var manymux: ManymuxTarget?
+        /// `"kind": "board"`: a Board push (a task or message for you).
+        var board = false
     }
 
     /// Set by AppModel; until then a tap is kept in `pendingOpen`.
@@ -59,7 +61,8 @@ final class Push: NSObject {
             server: (info["server"] as? String).flatMap(UUID.init(uuidString:)),
             session: info["session"] as? String,
             window: info["window"] as? String,
-            manymux: manymux)
+            manymux: manymux,
+            board: info["kind"] as? String == "board")
     }
 
     /// Sandbox for Xcode builds, production for TestFlight / App Store.

@@ -1,0 +1,198 @@
+import Foundation
+
+/// The Board's JSON (etd `crates/et-proto/src/board.rs`, PLAN-board §6).
+/// Every field the app does not need is left out, and every optional field
+/// is optional here, so etd can add fields with no app change.
+
+/// `you`, `anyone`, or an agent `<machine>/<session>`.
+typealias BoardWho = String
+
+struct BoardStatus: Decodable, Hashable, Sendable {
+    /// `open`, `doing`, `blocked`, `done`, `dropped`.
+    var state: String
+    var by: BoardWho?
+    var since: UInt64?
+    var why: String?
+    var at: UInt64?
+
+    var closed: Bool { state == "done" || state == "dropped" }
+}
+
+struct BoardNote: Decodable, Hashable, Sendable {
+    var by: BoardWho
+    var at: UInt64
+    var text: String
+}
+
+struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
+    var id: UInt32
+    var title: String
+    var body: String?
+    var project: String?
+    var forWho: BoardWho
+    var status: BoardStatus
+    var by: BoardWho
+    var created: UInt64
+    var updated: UInt64
+    var refs: [String]?
+    var notes: [BoardNote]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, body, project, status, by, created, updated, refs, notes
+        case forWho = "for"
+    }
+
+    /// The agent to answer: the one doing it, else the one it is for, else
+    /// the agent that made it. Nil: only you and "anyone".
+    var agent: BoardWho? {
+        [status.by, forWho, by].compactMap { $0 }.first { $0.contains("/") }
+    }
+}
+
+struct BoardMessage: Decodable, Identifiable, Hashable, Sendable {
+    var id: UInt32
+    var from: BoardWho
+    var to: BoardWho
+    var task: UInt32?
+    var text: String
+    var at: UInt64
+    var read: UInt64?
+}
+
+struct BoardAgent: Decodable, Identifiable, Hashable, Sendable {
+    /// `<machine>/<session>`.
+    var name: String
+    var machine: String
+    var project: String?
+    var seen: UInt64
+    /// `working`, `needs-you`, `done`, `idle`; nil or empty: unknown.
+    var state: String?
+    /// The tasks it is doing.
+    var doing: [Doing]
+
+    var id: String { name }
+    /// The manymux session: the part after the machine.
+    var session: String { String(name.split(separator: "/", maxSplits: 1).last ?? "") }
+
+    /// `[id, title]` in JSON (a Rust tuple).
+    struct Doing: Decodable, Hashable, Sendable {
+        var id: UInt32
+        var title: String
+
+        init(from decoder: Decoder) throws {
+            var pair = try decoder.unkeyedContainer()
+            id = try pair.decode(UInt32.self)
+            title = try pair.decode(String.self)
+        }
+    }
+
+    enum CodingKeys: String, CodingKey { case name, machine, project, seen, state, doing }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        machine = try c.decode(String.self, forKey: .machine)
+        project = try c.decodeIfPresent(String.self, forKey: .project)
+        seen = try c.decode(UInt64.self, forKey: .seen)
+        state = try c.decodeIfPresent(String.self, forKey: .state)
+        doing = try c.decodeIfPresent([Doing].self, forKey: .doing) ?? []
+    }
+}
+
+/// `board::Reply`: one flat struct; `reply` says which fields are set.
+struct BoardReply: Decodable, Sendable {
+    var reply: String
+    var error: String?
+    // overview
+    var forYou: [BoardTask]?
+    var agents: [BoardAgent]?
+    var open: Int?
+    var unread: Int?
+    // tasks
+    var tasks: [BoardTask]?
+    // task, changed
+    var task: BoardTask?
+    // task, inbox
+    var messages: [BoardMessage]?
+
+    enum CodingKeys: String, CodingKey {
+        case reply, error, agents, open, unread, tasks, task, messages
+        case forYou = "for_you"
+    }
+}
+
+struct BoardError: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+/// The ops the app sends (`board::Op`); the device is always `you`.
+enum BoardOp: Sendable {
+    case overview
+    case list(all: Bool)
+    case show(UInt32)
+    case add(title: String, body: String, forWho: BoardWho)
+    case change(UInt32, BoardChange)
+    case tell(to: BoardWho, task: UInt32?, text: String)
+    case inbox(peek: Bool)
+
+    var json: String {
+        let op: [String: Any]
+        switch self {
+        case .overview: op = ["op": "overview"]
+        case .list(let all): op = ["op": "list", "all": all]
+        case .show(let id): op = ["op": "show", "id": id]
+        case .add(let title, let body, let forWho):
+            op = ["op": "add", "task": ["title": title, "body": body, "for": forWho]]
+        case .change(let id, let change): op = ["op": "change", "id": id, "change": change.json]
+        case .tell(let to, let task, let text):
+            var tell: [String: Any] = ["op": "tell", "to": to, "text": text]
+            if let task { tell["task"] = task }
+            op = tell
+        case .inbox(let peek): op = ["op": "inbox", "peek": peek]
+        }
+        let ask: [String: Any] = ["by": ["kind": "you"], "op": op]
+        let data = (try? JSONSerialization.data(withJSONObject: ask)) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+/// `board::Change` (the owner does not claim or block).
+enum BoardChange: Sendable {
+    case done(note: String)
+    case drop(note: String)
+    case reopen
+    case give(to: BoardWho)
+    case note(String)
+
+    var json: [String: Any] {
+        switch self {
+        case .done(let note): ["do": "done", "note": note]
+        case .drop(let note): ["do": "drop", "note": note]
+        case .reopen: ["do": "reopen"]
+        case .give(let to): ["do": "give", "to": to]
+        case .note(let text): ["do": "note", "text": text]
+        }
+    }
+}
+
+extension IrohHost {
+    /// One Board op; an `error` reply throws.
+    func board(_ op: BoardOp) async throws -> BoardReply {
+        let json = try await board(op.json)
+        let reply = try JSONDecoder().decode(BoardReply.self, from: Data(json.utf8))
+        if reply.reply == "error" { throw BoardError(message: reply.error ?? "The Board said no") }
+        return reply
+    }
+}
+
+/// "5m ago" for a Board time (seconds since 1970).
+func boardAgo(_ at: UInt64) -> String {
+    let seconds = max(0, Int(Date().timeIntervalSince1970) - Int(at))
+    switch seconds {
+    case ..<60: return "now"
+    case ..<3600: return "\(seconds / 60)m ago"
+    case ..<86400: return "\(seconds / 3600)h ago"
+    default: return "\(seconds / 86400)d ago"
+    }
+}

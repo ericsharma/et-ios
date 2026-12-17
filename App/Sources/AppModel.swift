@@ -36,6 +36,8 @@ final class AppModel {
     /// Set while pairing runs, or to the error when it failed.
     private(set) var pairingStatus: String?
     private(set) var isPairing = false
+    /// A tapped Board push: the session screen opens the Board.
+    var boardRequested = false
     /// The server to reconnect to when the app comes back to the foreground.
     private var activeServerID: UUID?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
@@ -111,6 +113,16 @@ final class AppModel {
     private func open(_ request: Push.OpenRequest) {
         guard var server = servers.first(where: { $0.id == request.server })
                 ?? session?.server ?? servers.first else { return }
+        if request.board {
+            log.add("Notification: Board")
+            if let session, session.server.id == server.id {
+                if session.isDisconnected { session.reconnect() }
+            } else {
+                connect(server)
+            }
+            boardRequested = true
+            return
+        }
         if let target = request.manymux {
             log.add("Notification: manymux \(target.machine)/\(target.session)")
             Push.shared.pendingManymux = target

@@ -303,6 +303,11 @@ final class IrohHost: HostConnection, @unchecked Sendable {
         LanPipe(try await mapped { try await host.connectLan(host: lanHost, port: port) })
     }
 
+    /// One Board request (PLAN-board): JSON in, JSON out (`BoardReply`).
+    func board(_ json: String) async throws -> String {
+        try await mapped { try await host.board(json: json) }
+    }
+
     func close() async {
         host.close()
     }
