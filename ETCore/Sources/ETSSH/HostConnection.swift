@@ -29,6 +29,16 @@ public enum HostError: Error, Sendable, Equatable {
     case other(String)
 }
 
+/// Readable text for `localizedDescription` (else "HostError error 2").
+extension HostError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .notPaired: "This device is not paired with the machine, or it was revoked."
+        case .unreachable(let detail), .closed(let detail), .other(let detail): detail
+        }
+    }
+}
+
 /// What `SessionController` needs from a connected machine: SSH
 /// (`SSHConnection`) or etd over iroh (`IrohHost`).
 public protocol HostConnection: AnyObject, Sendable {

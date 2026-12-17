@@ -1,4 +1,5 @@
 import CryptoKit
+import ETSSH
 import Network
 import SwiftUI
 import WebKit
@@ -307,9 +308,22 @@ final class LanBrowser {
             // The machine's connection at the time of each request: the app
             // reconnects (after the background, after a network change) and
             // a connection taken earlier would be closed by then.
+            // A connection the app has just closed (it reconnects after the
+            // background) answers `closed`: wait for the new one, try once more.
             let proxy = try LanProxy(open: { lanHost, port in
                 guard let host = await MainActor.run(body: { hosts()[name] }) else { throw NotConnected(machine: name) }
-                return try await host.connectLan(lanHost, port: port)
+                do {
+                    return try await host.connectLan(lanHost, port: port)
+                } catch HostError.closed(let why) {
+                    await log("Browser: \(name): \(why); waiting for the new connection")
+                    for _ in 0..<10 {
+                        try await Task.sleep(for: .milliseconds(500))
+                        if let fresh = await MainActor.run(body: { hosts()[name] }), fresh !== host {
+                            return try await fresh.connectLan(lanHost, port: port)
+                        }
+                    }
+                    throw HostError.closed(why)
+                }
             }, log: { line in Task { @MainActor in log(line) } },
                failed: { [weak self] why in Task { @MainActor in self?.proxyProblem = why; self?.problem = why } })
             let port = try await proxy.start()
