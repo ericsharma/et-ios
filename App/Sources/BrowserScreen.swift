@@ -325,7 +325,7 @@ final class LanBrowser {
                     throw HostError.closed(why)
                 }
             }, log: { line in Task { @MainActor in log(line) } },
-               failed: { [weak self] why in Task { @MainActor in self?.proxyProblem = why; self?.problem = why } })
+               failed: { [weak self] why in Task { @MainActor in self?.proxyProblem = why } })
             let port = try await proxy.start()
             guard current?.name == machine.name else { proxy.stop(); return }
             self.proxy = proxy

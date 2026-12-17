@@ -2,11 +2,13 @@ import Foundation
 import Network
 import Synchronization
 
-/// The Browser's HTTP proxy on 127.0.0.1 (PLAN-lan §3.5): every connection
-/// of the web view goes to one machine's LAN through etd (`connect_lan`).
-/// `CONNECT host:port` becomes a tunnel; a plain `GET http://host/…` is
-/// sent on with its path only and `Connection: close`, one request per
-/// connection.
+/// The Browser's HTTP proxy on 127.0.0.1 (PLAN-lan §3.5): the web view's
+/// connections to LAN names (`*.local`, bare names, private addresses) go to
+/// one machine's LAN through etd (`connect_lan`); the rest (a page's images
+/// from image.tmdb.org, …) go out directly from the phone, as in any
+/// browser. `CONNECT host:port` becomes a tunnel; a plain
+/// `GET http://host/…` is sent on with its path only and
+/// `Connection: close`, one request per connection.
 final class LanProxy: Sendable {
     typealias Open = @Sendable (_ host: String, _ port: UInt16) async throws -> LanPipe
 
@@ -96,9 +98,16 @@ final class LanProxy: Sendable {
         if loggedKinds.withLock({ $0.insert(request.kind).inserted }) {
             log("LAN proxy: \(request.kind) \(request.host):\(request.port)")
         }
-        let pipe: LanPipe
+        let pipe: any ProxyUpstream
         do {
-            pipe = try await open(request.host, request.port)
+            if ProxyRequest.isLAN(request.host) {
+                pipe = try await open(request.host, request.port)
+            } else {
+                if loggedKinds.withLock({ $0.insert("direct").inserted }) {
+                    log("LAN proxy: direct \(request.host):\(request.port)")
+                }
+                pipe = try await DirectPipe.open(request.host, port: request.port)
+            }
         } catch {
             let why = "\(request.host):\(request.port): \(error.localizedDescription)"
             log("LAN proxy: \(why)")
@@ -132,6 +141,66 @@ final class LanProxy: Sendable {
     }
 }
 
+/// Where the proxy sends a connection's bytes: etd (`LanPipe`) or the
+/// internet (`DirectPipe`).
+protocol ProxyUpstream: Sendable {
+    /// Up to 64 KiB; empty: the other side closed.
+    func read() async throws -> Data
+    func write(_ bytes: Data) async throws
+    /// No more bytes from the web view.
+    func finish() async
+}
+
+extension LanPipe: ProxyUpstream {}
+
+/// A TCP connection from the phone itself, for hosts outside the LAN.
+final class DirectPipe: ProxyUpstream {
+    private let connection: NWConnection
+
+    private init(_ connection: NWConnection) {
+        self.connection = connection
+    }
+
+    static func open(_ host: String, port: UInt16) async throws -> DirectPipe {
+        let tcp = NWProtocolTCP.Options()
+        tcp.connectionTimeout = 15
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port) ?? .http,
+                                      using: NWParameters(tls: nil, tcp: tcp))
+        let resumed = Mutex(false)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            connection.stateUpdateHandler = { state in
+                let outcome: Result<Void, any Error>? = switch state {
+                case .ready: .success(())
+                case .failed(let error), .waiting(let error): .failure(error)
+                case .cancelled: .failure(CancellationError())
+                default: nil
+                }
+                guard let outcome, resumed.withLock({ let was = $0; $0 = true; return !was }) else { return }
+                continuation.resume(with: outcome)
+            }
+            connection.start(queue: .global())
+        }
+        connection.stateUpdateHandler = nil
+        return DirectPipe(connection)
+    }
+
+    func read() async throws -> Data {
+        try await connection.receiveChunk() ?? Data()
+    }
+
+    func write(_ bytes: Data) async throws {
+        try await connection.sendData(bytes)
+    }
+
+    func finish() async {
+        connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+    }
+
+    deinit {
+        connection.cancel()
+    }
+}
+
 /// The head of one proxy request.
 struct ProxyRequest: Equatable {
     let isConnect: Bool
@@ -142,6 +211,28 @@ struct ProxyRequest: Equatable {
     let forward: Data
 
     var kind: String { isConnect ? "CONNECT" : "plain http" }
+
+    /// A name or address on the home LAN, reached through etd: `*.local`,
+    /// a bare name (`seerr`), a private or link-local address. Everything
+    /// else is the internet.
+    static func isLAN(_ host: String) -> Bool {
+        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if host.hasSuffix(".local") || host == "localhost" { return true }
+        if host.contains(":") {
+            // IPv6: unique local fc00::/7, link-local fe80::/10, loopback.
+            return host.hasPrefix("fc") || host.hasPrefix("fd") || host.hasPrefix("fe8") || host.hasPrefix("fe9")
+                || host.hasPrefix("fea") || host.hasPrefix("feb") || host == "::1"
+        }
+        let octets = host.split(separator: ".").compactMap { UInt8($0) }
+        if octets.count == 4 {
+            switch (octets[0], octets[1]) {
+            case (10, _), (127, _), (192, 168), (169, 254): return true
+            case (172, 16...31): return true
+            default: return false
+            }
+        }
+        return !host.contains(".")
+    }
 
     static func headEnd(_ data: Data) -> Range<Data.Index>? {
         data.range(of: Data("\r\n\r\n".utf8))
