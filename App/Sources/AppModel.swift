@@ -258,6 +258,13 @@ final class AppModel {
         guard let previous = lastPath, previous != description else { return }
         log.add("Network: \(previous) → \(description)")
         guard satisfied, let session, UIApplication.shared.applicationState == .active else { return }
+        // iroh moves a connection to the new path itself (Wi-Fi ↔ cellular,
+        // relay ↔ direct); closing it would break every open stream (the
+        // Browser's pages, attachments). SSH needs the reconnect.
+        if session.server.isIroh {
+            if session.isDisconnected || session.isReconnecting { session.reconnect() }
+            return
+        }
         if session.state == .connected || session.isDisconnected || session.isReconnecting {
             session.reconnect()
         }
