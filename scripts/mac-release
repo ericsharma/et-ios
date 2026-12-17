@@ -30,7 +30,14 @@ publish() {
   local me
   me=$(etd status --json | python3 -c 'import json,sys; s=json.load(sys.stdin); print(next(m["name"] for m in s["network"]["members"] if m["id"]==s["id"]))')
   echo "Copying $name to trigkey ($pieces pieces)…"
-  etd-ssh trigkey -- "mkdir -p /tmp/et-release-$tag && : > $remote && for i in \$(seq 0 $((pieces - 1))); do etd-ssh $me -- \"dd if='$zip' bs=4194304 skip=\$i count=1 2>/dev/null\" >> $remote; done"
+  # One command per piece: etd ends a command after 120 s, and over a
+  # relay one piece can take ~50 s.
+  etd-ssh trigkey -- "mkdir -p /tmp/et-release-$tag && : > $remote"
+  local i
+  for i in $(seq 0 $((pieces - 1))); do
+    echo "  piece $((i + 1))/$pieces"
+    etd-ssh trigkey -- "etd-ssh $me -- \"dd if='$zip' bs=4194304 skip=$i count=1 2>/dev/null\" >> $remote"
+  done
   local got
   got=$(etd-ssh trigkey -- "sha256sum $remote" | cut -d' ' -f1)
   [ "$got" = "$sum" ] || { echo "Copy to trigkey is damaged ($got)." >&2; exit 1; }
