@@ -31,7 +31,7 @@ A member of the network (a device or a machine) opens a bi-stream and sends `Con
 
 `ETD_FORWARD` (Home Manager: `services.etd.forward`): patterns `host:port`, `*` allowed in either part, CIDRs allowed for the host, separated by commas. Empty: the feature is off and `Connect` is refused.
 
-Always refused, even if a pattern matches: loopback (`127.0.0.0/8`, `::1`, `localhost`) and link-local. Many services bind to loopback on purpose (pgweb, Grafana, Prometheus); a wildcard must not open them.
+Loopback (`127.0.0.0/8`, `::1`, `localhost`) and link-local are refused unless a rule names them exactly (`127.0.0.1:5435`): many services bind to loopback on purpose (pgweb, Grafana, Prometheus), and a wildcard or a network must not open them.
 
 Proposed for trigkey: `*.local:*,192.168.0.0/24:*`.
 
@@ -65,7 +65,7 @@ Proposed for trigkey: `*.local:*,192.168.0.0/24:*`.
 | # | What | Who | Size | Status |
 |---|---|---|---|---|
 | L0 | Spike: a `WKWebView` with `ProxyConfiguration(httpCONNECTProxy:)` and a tiny proxy. Does a plain `http://` page go through `CONNECT`, or as a plain proxy request? | B | 2 h | todo |
-| L1 | etd `Connect` + `ETD_FORWARD` + the refusals + tests (an allowed target echoes; loopback and unlisted are refused; idle timeout) | A | 1 day | todo |
+| L1 | etd `Connect` + `ETD_FORWARD` + the refusals + tests (an allowed target echoes; loopback and unlisted are refused; idle timeout) | A | 1 day | DONE 2026-12-17 (etd main): 5 unit + 2 end-to-end tests, whole workspace green; Home Manager `services.etd.forward`; README section |
 | L2 | et-link `LanStream`, `lan_bookmarks`; `ETD_LAN_BOOKMARKS` | A | 0.5 day | todo |
 | L3 | Release etd; nixos-config: `services.etd.forward` and bookmarks on trigkey | A | 30 min | todo |
 | L4 | The Browser screen and the in-app proxy | B | 2 days | todo |
