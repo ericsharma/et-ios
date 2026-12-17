@@ -14,7 +14,8 @@ struct BrowserScreen: View {
 
     init(session: SessionController, done: @escaping () -> Void) {
         self.done = done
-        _browser = State(initialValue: LanBrowser(hosts: { session.directHosts() }, log: { session.log.add($0) }))
+        _browser = State(initialValue: LanBrowser(hosts: { session.directHosts() }, waiting: { session.unconnectedMachines() },
+                                                  log: { session.log.add($0) }))
     }
 
     var body: some View {
@@ -93,17 +94,20 @@ struct BrowserScreen: View {
 
     @ViewBuilder private var content: some View {
         if browser.machines.isEmpty {
-            if browser.loading {
-                ProgressView("Asking the machines…").frame(maxHeight: .infinity)
-            } else {
-                ContentUnavailableView {
+            ContentUnavailableView {
+                if browser.loading {
+                    Label { Text("Asking the machines…") } icon: { ProgressView() }
+                } else {
                     Label("No LAN pages", systemImage: "globe")
-                } description: {
+                }
+            } description: {
+                if !browser.loading {
                     Text("No machine offers LAN pages. On a machine at home, set etd's forward list and bookmarks (services.etd.forward).")
-                    if !browser.unanswered.isEmpty {
-                        Text("Not answering: \(browser.unanswered.joined(separator: ", "))")
-                    }
-                } actions: {
+                }
+                Text(browser.report.map { "\($0.name): \($0.status)" }.joined(separator: "\n"))
+                    .font(.footnote)
+            } actions: {
+                if !browser.loading {
                     Button("Try again") { Task { await browser.load() } }
                 }
             }
@@ -158,6 +162,9 @@ final class LanBrowser {
     /// Machines with LAN pages, by name.
     private(set) var machines: [Machine] = []
     private(set) var unanswered: [String] = []
+    /// Every machine of the network and what it said ("16 pages", "no
+    /// pages", an error, "connecting…").
+    private(set) var report: [(name: String, status: String)] = []
     private(set) var loading = false
     private(set) var current: Machine?
     private(set) var webView: WKWebView?
@@ -175,23 +182,38 @@ final class LanBrowser {
     var hasPage: Bool { webView?.url != nil }
 
     @ObservationIgnored private let hosts: @MainActor () -> [String: IrohHost]
+    @ObservationIgnored private let waiting: @MainActor () -> [String: String]
     @ObservationIgnored private let log: @MainActor (String) -> Void
     @ObservationIgnored private var proxy: LanProxy?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var navigation: NavigationRelay?
 
-    init(hosts: @escaping @MainActor () -> [String: IrohHost], log: @escaping @MainActor (String) -> Void) {
+    init(hosts: @escaping @MainActor () -> [String: IrohHost], waiting: @escaping @MainActor () -> [String: String],
+         log: @escaping @MainActor (String) -> Void) {
         self.hosts = hosts
+        self.waiting = waiting
         self.log = log
     }
 
     /// Asks every machine for its LAN pages; picks the first that has some.
+    /// While none has any and some are still connecting (right after the
+    /// app starts), asks again every 3 s, for up to 30 s.
     func load() async {
         guard !loading else { return }
         loading = true
         defer { loading = false }
+        for _ in 0..<10 {
+            await ask()
+            guard machines.isEmpty, !waiting().isEmpty else { break }
+            try? await Task.sleep(for: .seconds(3))
+            if Task.isCancelled { break }
+        }
+    }
+
+    private func ask() async {
         var found: [Machine] = []
         var failed: [String] = []
+        var said: [String: String] = waiting()
         await withTaskGroup(of: (String, IrohHost, Result<[LanPage], any Error>).self) { group in
             for (name, host) in hosts() {
                 group.addTask {
@@ -200,16 +222,22 @@ final class LanBrowser {
             }
             for await (name, host, result) in group {
                 switch result {
-                case .success(let pages) where !pages.isEmpty: found.append(Machine(name: name, host: host, pages: pages))
-                case .success: break
+                case .success(let pages) where !pages.isEmpty:
+                    found.append(Machine(name: name, host: host, pages: pages))
+                    said[name] = "\(pages.count) pages"
+                case .success:
+                    said[name] = "no pages"
                 case .failure(let error):
                     failed.append(name)
+                    said[name] = error.localizedDescription
                     log("Browser: \(name): \(error.localizedDescription)")
                 }
             }
         }
         machines = found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         unanswered = failed.sorted()
+        report = said.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }.map { ($0.key, $0.value) }
+        log("Browser: " + report.map { "\($0.name) \($0.status)" }.joined(separator: "; "))
         if current == nil || !machines.contains(where: { $0.name == current?.name }), let first = machines.first {
             select(first)
         }

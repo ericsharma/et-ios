@@ -1607,6 +1607,16 @@ extension SessionController {
         return hosts
     }
 
+    /// The network's machines without a connection yet (connecting, or not
+    /// reachable), with why: the Browser waits for them.
+    func unconnectedMachines() -> [String: String] {
+        var out: [String: String] = [:]
+        for machine in networkMachines where mmHosts[machine.name] == nil {
+            out[machine.name] = mmConnecting.contains(machine.name) ? "connecting…" : (mmHostErrors[machine.name] ?? "not connected")
+        }
+        return out
+    }
+
     /// The Logbook's archive machine (PLAN-logbook D6): the network's first
     /// archive if it is connected, else the hub.
     func archiveHost() -> IrohHost? {
