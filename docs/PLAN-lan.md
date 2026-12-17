@@ -48,7 +48,8 @@ Proposed for trigkey: `*.local:*,192.168.0.0/24:*`.
 ### 3.5 The app (B)
 
 - A Browser screen per machine that forwards: the bookmarks, and an address bar.
-- A proxy inside the app: `NWListener` on `127.0.0.1`, a free port. It answers HTTP `CONNECT host:port` (and, if L0 shows it is needed, plain `GET http://host/…` requests) by opening `connect_lan` and pumping bytes.
+- A proxy inside the app: `NWListener` on `127.0.0.1`, a free port. **It must require a password.** Other apps on the phone can reach E.T.'s loopback port while E.T. runs; an open proxy would give any of them a way into the home LAN through etd. Make a random username and password per launch, refuse any request without `Proxy-Authorization` that matches (answer `407`), and give them to the web view with `ProxyConfiguration.applyCredential(username:password:)`. Rayfish's rootless proxies do the same for the same reason (rayfish `src/rootless/proxy.rs`, design only: MPL-2.0).
+- The rest of the proxy: It answers HTTP `CONNECT host:port` (and, if L0 shows it is needed, plain `GET http://host/…` requests) by opening `connect_lan` and pumping bytes.
 - `WKWebView` with its own persistent `WKWebsiteDataStore` per machine (cookies, so a Seerr login stays) and `proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: 127.0.0.1:<port>)]`.
 
 ## 4. Decisions
