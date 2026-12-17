@@ -105,21 +105,22 @@ final class LanProxy: Sendable {
             try await pipe.write(request.forward)
         }
         // App → LAN until the web view closes its side; LAN → app until the
-        // LAN side closes, which ends the connection.
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                while let chunk = try? await connection.receiveChunk() {
-                    guard (try? await pipe.write(chunk)) != nil else { break }
-                }
-                await pipe.finish()
+        // LAN side closes, which ends the connection. Plain tasks, no task
+        // group (see LanBrowser.ask).
+        let up = Task {
+            while let chunk = try? await connection.receiveChunk() {
+                guard (try? await pipe.write(chunk)) != nil else { break }
             }
-            group.addTask {
-                while let bytes = try? await pipe.read(), !bytes.isEmpty {
-                    guard (try? await connection.sendData(bytes)) != nil else { break }
-                }
-                connection.cancel()
-            }
+            await pipe.finish()
         }
+        let down = Task {
+            while let bytes = try? await pipe.read(), !bytes.isEmpty {
+                guard (try? await connection.sendData(bytes)) != nil else { break }
+            }
+            connection.cancel()
+        }
+        await up.value
+        await down.value
     }
 }
 

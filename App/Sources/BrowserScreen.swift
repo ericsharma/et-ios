@@ -214,24 +214,20 @@ final class LanBrowser {
         var found: [Machine] = []
         var failed: [String] = []
         var said: [String: String] = waiting()
-        await withTaskGroup(of: (String, IrohHost, Result<[LanPage], any Error>).self) { group in
-            for (name, host) in hosts() {
-                group.addTask {
-                    do { return (name, host, .success(try await host.lanBookmarks())) } catch { return (name, host, .failure(error)) }
-                }
-            }
-            for await (name, host, result) in group {
-                switch result {
-                case .success(let pages) where !pages.isEmpty:
-                    found.append(Machine(name: name, host: host, pages: pages))
-                    said[name] = "\(pages.count) pages"
-                case .success:
-                    said[name] = "no pages"
-                case .failure(let error):
-                    failed.append(name)
-                    said[name] = error.localizedDescription
-                    log("Browser: \(name): \(error.localizedDescription)")
-                }
+        // One task per machine, awaited in turn; no task group (build
+        // 202612171627 crashed in a task group's offer while asking).
+        let calls = hosts().map { name, host in (name, host, Task { try await host.lanBookmarks() }) }
+        for (name, host, call) in calls {
+            switch await call.result {
+            case .success(let pages) where !pages.isEmpty:
+                found.append(Machine(name: name, host: host, pages: pages))
+                said[name] = "\(pages.count) pages"
+            case .success:
+                said[name] = "no pages"
+            case .failure(let error):
+                failed.append(name)
+                said[name] = error.localizedDescription
+                log("Browser: \(name): \(error.localizedDescription)")
             }
         }
         machines = found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
