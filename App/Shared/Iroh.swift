@@ -63,7 +63,13 @@ final class IrohLink: @unchecked Sendable {
     private func startIfNeeded() -> Task<Link, any Error> {
         lock.withLock {
             if let startTask { return startTask }
-            let task = Task { try await Link.start(secretKey: try DeviceKey.loadOrCreate(), relays: Self.savedRelays) }
+            let task = Task {
+                let link = try await Link.start(secretKey: try DeviceKey.loadOrCreate(), relays: Self.savedRelays)
+                // PLAN-iroh §15: remember the paths that worked to each
+                // machine, so the next launch tries them first.
+                try? link.useSavedPaths(path: AppDirectory.url.appendingPathComponent("iroh-paths.json").path)
+                return link
+            }
             startTask = task
             return task
         }

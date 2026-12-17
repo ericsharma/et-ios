@@ -22,9 +22,9 @@ enum AppInfo {
     }
 }
 
-#if os(macOS)
-/// ~/Library/Application Support/xyz.ericsharma.et.mac: the Mac app is not
-/// sandboxed, so its files get a folder of their own.
+/// The app's own folder in Application Support. Mac:
+/// ~/Library/Application Support/xyz.ericsharma.et.mac (the Mac app is not
+/// sandboxed). iOS: inside each target's container (app, share extension).
 enum AppDirectory {
     static let url: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -33,4 +33,3 @@ enum AppDirectory {
         return dir
     }()
 }
-#endif
