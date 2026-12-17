@@ -56,7 +56,21 @@ until curl -sg -H "Authorization: Bearer $(token)" "$API/builds/$BUILD_ID?fields
   [ $i -lt 60 ] || { echo "Still processing after 30 min; add it to \"Eric (manual)\" later."; exit 1; }
   sleep 30
 done
-STATUS=$(curl -sg -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' \
-  -d "{\"data\":[{\"type\":\"builds\",\"id\":\"$BUILD_ID\"}]}" "$API/betaGroups/$GROUP/relationships/builds")
-[ "$STATUS" = 204 ] || { echo "Adding build $BUILD to \"Eric (manual)\" failed (HTTP $STATUS)."; exit 1; }
-echo "Build $BUILD is in TestFlight (group \"Eric (manual)\")."
+# Done when "Eric" took it (IN_BETA_TESTING) or "Eric (manual)" does. Just
+# after processing the group endpoint can answer 404 for the build.
+i=0
+while :; do
+  if curl -sg -H "Authorization: Bearer $(token)" "$API/builds/$BUILD_ID/buildBetaDetail" | grep -q IN_BETA_TESTING; then
+    echo "Build $BUILD is in TestFlight."
+    break
+  fi
+  STATUS=$(curl -sg -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' \
+    -d "{\"data\":[{\"type\":\"builds\",\"id\":\"$BUILD_ID\"}]}" "$API/betaGroups/$GROUP/relationships/builds")
+  if [ "$STATUS" = 204 ]; then
+    echo "Build $BUILD is in TestFlight (group \"Eric (manual)\")."
+    break
+  fi
+  i=$((i + 1))
+  [ $i -lt 20 ] || { echo "Build $BUILD is not in TestFlight after 10 min (last HTTP $STATUS)."; exit 1; }
+  sleep 30
+done
