@@ -53,6 +53,9 @@ targets:
         NSSpeechRecognitionUsageDescription: E.T. turns your dictation into text on this device. Audio never leaves the device.
         NSCameraUsageDescription: E.T. uses the camera to scan the QR code that `etd pair` shows.
         NSLocalNetworkUsageDescription: E.T. connects to servers on your local network (SSH, or etd directly).
+        # The Browser shows the home LAN's http:// pages (PLAN-lan L4).
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
         # et://pair?t=… from `etd pair` (QR code in the Camera app).
         CFBundleURLTypes:
           - CFBundleURLName: xyz.ericsharma.et.pair

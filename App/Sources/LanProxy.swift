@@ -1,0 +1,230 @@
+import Foundation
+import Network
+import Synchronization
+
+/// The Browser's HTTP proxy on 127.0.0.1 (PLAN-lan §3.5): every connection
+/// of the web view goes to one machine's LAN through etd (`connect_lan`).
+/// `CONNECT host:port` becomes a tunnel; a plain `GET http://host/…` is
+/// sent on with its path only and `Connection: close`, one request per
+/// connection.
+final class LanProxy: Sendable {
+    typealias Open = @Sendable (_ host: String, _ port: UInt16) async throws -> LanPipe
+
+    private let listener: NWListener
+    private let open: Open
+    private let log: @Sendable (String) -> Void
+    private let queue = DispatchQueue(label: "xyz.ericsharma.et.lan-proxy")
+    private let connections = Mutex<[ObjectIdentifier: NWConnection]>([:])
+    /// L0: log once whether WebKit sends plain http as CONNECT or not.
+    private let loggedKinds = Mutex<Set<String>>([])
+
+    init(open: @escaping Open, log: @escaping @Sendable (String) -> Void) throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        listener = try NWListener(using: parameters)
+        self.open = open
+        self.log = log
+    }
+
+    /// Starts listening; returns the port.
+    func start() async throws -> UInt16 {
+        let resumed = Mutex(false)
+        return try await withCheckedThrowingContinuation { continuation in
+            listener.stateUpdateHandler = { [listener, log] state in
+                switch state {
+                case .ready:
+                    guard resumed.withLock({ let was = $0; $0 = true; return !was }) else { return }
+                    continuation.resume(returning: listener.port?.rawValue ?? 0)
+                case .failed(let error):
+                    log("LAN proxy: \(error)")
+                    guard resumed.withLock({ let was = $0; $0 = true; return !was }) else { return }
+                    continuation.resume(throwing: error)
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] in self?.serve($0) }
+            listener.start(queue: queue)
+        }
+    }
+
+    /// False once the system took the socket away (the app was suspended).
+    var isListening: Bool {
+        if case .ready = listener.state { return true }
+        return false
+    }
+
+    func stop() {
+        listener.cancel()
+        for connection in connections.withLock({ let all = $0.values; $0 = [:]; return all }) {
+            connection.cancel()
+        }
+    }
+
+    private func serve(_ connection: NWConnection) {
+        let key = ObjectIdentifier(connection)
+        connections.withLock { $0[key] = connection }
+        connection.start(queue: queue)
+        Task {
+            defer {
+                connection.cancel()
+                _ = connections.withLock { $0.removeValue(forKey: key) }
+            }
+            do {
+                try await relay(connection)
+            } catch {
+                log("LAN proxy: \(error)")
+            }
+        }
+    }
+
+    private func relay(_ connection: NWConnection) async throws {
+        var head = Data()
+        while ProxyRequest.headEnd(head) == nil {
+            guard head.count < 64 * 1024, let chunk = try await connection.receiveChunk() else { return }
+            head.append(chunk)
+        }
+        guard let request = ProxyRequest(head) else {
+            try await connection.sendData(ProxyRequest.answer(400, "E.T. cannot read this request."))
+            return
+        }
+        if loggedKinds.withLock({ $0.insert(request.kind).inserted }) {
+            log("LAN proxy: \(request.kind) \(request.host):\(request.port)")
+        }
+        let pipe: LanPipe
+        do {
+            pipe = try await open(request.host, request.port)
+        } catch {
+            try await connection.sendData(ProxyRequest.answer(502, "\(request.host):\(request.port): \(error.localizedDescription)"))
+            return
+        }
+        if request.isConnect {
+            try await connection.sendData(Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8))
+        }
+        if !request.forward.isEmpty {
+            try await pipe.write(request.forward)
+        }
+        // App → LAN until the web view closes its side; LAN → app until the
+        // LAN side closes, which ends the connection.
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                while let chunk = try? await connection.receiveChunk() {
+                    guard (try? await pipe.write(chunk)) != nil else { break }
+                }
+                await pipe.finish()
+            }
+            group.addTask {
+                while let bytes = try? await pipe.read(), !bytes.isEmpty {
+                    guard (try? await connection.sendData(bytes)) != nil else { break }
+                }
+                connection.cancel()
+            }
+        }
+    }
+}
+
+/// The head of one proxy request.
+struct ProxyRequest: Equatable {
+    let isConnect: Bool
+    let host: String
+    let port: UInt16
+    /// What goes to the LAN side first: the bytes after a CONNECT head, or
+    /// the rewritten request with what followed it.
+    let forward: Data
+
+    var kind: String { isConnect ? "CONNECT" : "plain http" }
+
+    static func headEnd(_ data: Data) -> Range<Data.Index>? {
+        data.range(of: Data("\r\n\r\n".utf8))
+    }
+
+    init?(_ data: Data) {
+        guard let end = Self.headEnd(data),
+              let head = String(data: data[data.startIndex..<end.lowerBound], encoding: .utf8) else { return nil }
+        let rest = data[end.upperBound...]
+        var lines = head.components(separatedBy: "\r\n")
+        let first = lines.removeFirst().split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        guard first.count == 3 else { return nil }
+        let (method, target, version) = (first[0], first[1], first[2])
+        if method.uppercased() == "CONNECT" {
+            guard let (host, port) = Self.authority(target, defaultPort: 443) else { return nil }
+            self.init(isConnect: true, host: host, port: port, forward: Data(rest))
+            return
+        }
+        // Absolute form: http://host[:port]/path?query
+        guard target.lowercased().hasPrefix("http://") else { return nil }
+        let afterScheme = target.dropFirst("http://".count)
+        let slash = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" }) ?? afterScheme.endIndex
+        var path = String(afterScheme[slash...])
+        if path.isEmpty || path.hasPrefix("?") { path = "/" + path }
+        guard let (host, port) = Self.authority(String(afterScheme[..<slash]), defaultPort: 80) else { return nil }
+        let upgrade = lines.contains { $0.lowercased().hasPrefix("upgrade:") }
+        var headers = lines.filter {
+            let name = $0.lowercased()
+            return !name.hasPrefix("proxy-connection:") && (upgrade || !name.hasPrefix("connection:"))
+        }
+        if !upgrade { headers.append("Connection: close") }
+        let rewritten = ([method + " " + path + " " + version] + headers).joined(separator: "\r\n") + "\r\n\r\n"
+        self.init(isConnect: false, host: host, port: port, forward: Data(rewritten.utf8) + rest)
+    }
+
+    init(isConnect: Bool, host: String, port: UInt16, forward: Data) {
+        self.isConnect = isConnect
+        self.host = host
+        self.port = port
+        self.forward = forward
+    }
+
+    /// "host:port", "host", "[v6]:port".
+    static func authority(_ text: String, defaultPort: UInt16) -> (String, UInt16)? {
+        var host = Substring(text)
+        var port = defaultPort
+        if host.hasPrefix("[") {
+            guard let close = host.firstIndex(of: "]") else { return nil }
+            let after = host[host.index(after: close)...]
+            if after.hasPrefix(":") {
+                guard let p = UInt16(after.dropFirst()) else { return nil }
+                port = p
+            }
+            host = host[host.index(after: host.startIndex)..<close]
+        } else if let colon = host.lastIndex(of: ":") {
+            guard let p = UInt16(host[host.index(after: colon)...]) else { return nil }
+            port = p
+            host = host[..<colon]
+        }
+        return host.isEmpty ? nil : (String(host), port)
+    }
+
+    /// A short answer from the proxy itself, shown as the page.
+    static func answer(_ status: Int, _ message: String) -> Data {
+        let reason = status == 502 ? "Bad Gateway" : "Bad Request"
+        let body = Data("E.T. could not open this page through etd.\n\n\(message)\n".utf8)
+        return Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
+    }
+}
+
+extension NWConnection {
+    /// The next bytes; nil at the end.
+    func receiveChunk() async throws -> Data? {
+        try await withCheckedThrowingContinuation { continuation in
+            // No data and no error: the other side finished.
+            receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, _, error in
+                if let data, !data.isEmpty {
+                    continuation.resume(returning: data)
+                } else if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    func sendData(_ data: Data) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            send(content: data, completion: .contentProcessed { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            })
+        }
+    }
+}

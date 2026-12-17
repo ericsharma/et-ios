@@ -323,6 +323,7 @@ struct SessionView: View {
     /// Made on first use (PLAN-agents).
     @State private var agents: Agents?
     @State private var showFiles = false
+    @State private var showBrowser = false
     /// Brief message under the header (e.g. no "Next:" to read).
     @State private var notice: String?
     @State private var showReadAloud = false
@@ -416,6 +417,9 @@ struct SessionView: View {
             }
         }
         // Full screen: an iPad needs the width for 3 columns.
+        .fullScreenCover(isPresented: $showBrowser) {
+            BrowserScreen(session: session) { showBrowser = false }
+        }
         .fullScreenCover(isPresented: $showLogbook) {
             LogbookScreen(session: session) { showLogbook = false }
         }
@@ -507,6 +511,8 @@ struct SessionView: View {
                         Button("Network", systemImage: "point.3.connected.trianglepath.dotted") { showNetwork = true }
                             .disabled(session.state != .connected)
                         Button("Files", systemImage: "folder") { showFiles = true }
+                            .disabled(session.state != .connected || session.mode != .manymux)
+                        Button("Browser", systemImage: "globe") { showBrowser = true }
                             .disabled(session.state != .connected || session.mode != .manymux)
                         Button("Logbook", systemImage: "book.pages") { showLogbook = true }
                             .disabled(session.state != .connected || session.mode != .manymux)

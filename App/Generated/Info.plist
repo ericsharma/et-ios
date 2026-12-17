@@ -55,6 +55,11 @@
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>E.T. uses the camera to scan the QR code that `etd pair` shows.</string>
 	<key>NSLocalNetworkUsageDescription</key>

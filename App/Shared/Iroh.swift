@@ -283,6 +283,20 @@ final class IrohHost: HostConnection, @unchecked Sendable {
         try await mapped { try await host.unshareFile(path: path) }
     }
 
+    // MARK: - LAN pages (PLAN-lan L4)
+
+    /// The LAN web pages this machine offers (`ETD_LAN_BOOKMARKS`). Empty:
+    /// none set there.
+    func lanBookmarks() async throws -> [LanPage] {
+        try await mapped { try await host.lanBookmarks() }.map { LanPage(name: $0.name, url: $0.url) }
+    }
+
+    /// A TCP connection to `lanHost:port` on this machine's LAN, if its
+    /// `ETD_FORWARD` allows it.
+    func connectLan(_ lanHost: String, port: UInt16) async throws -> LanPipe {
+        LanPipe(try await mapped { try await host.connectLan(host: lanHost, port: port) })
+    }
+
     func close() async {
         host.close()
     }
@@ -628,6 +642,36 @@ final class MmEventFeed: @unchecked Sendable {
 
     func close() async {
         await events.close()
+    }
+}
+
+/// A bookmark of a machine's Browser page list.
+struct LanPage: Sendable, Hashable, Identifiable {
+    let name: String
+    let url: String
+    var id: String { url }
+}
+
+/// One TCP connection on a machine's LAN (EtLink's `LanStream`).
+final class LanPipe: @unchecked Sendable {
+    private let stream: LanStream
+
+    init(_ stream: LanStream) {
+        self.stream = stream
+    }
+
+    /// Up to 64 KiB from the LAN side; empty: it closed.
+    func read() async throws -> Data {
+        try await mapped { try await stream.read() }
+    }
+
+    func write(_ bytes: Data) async throws {
+        try await mapped { try await stream.write(bytes: bytes) }
+    }
+
+    /// No more bytes from here; `read` goes on until the LAN side closes.
+    func finish() async {
+        await stream.finish()
     }
 }
 
