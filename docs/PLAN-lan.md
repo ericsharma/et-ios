@@ -1,0 +1,72 @@
+# Plan: open home LAN web pages from E.T.
+
+Status: 2026-12-17. PROPOSED. Phase 2 of nixos-config `docs/plans/own-iroh-network.md` (Tailscale is gone; etd on our own relays is the way in). Work split as in [PLAN-files.md](PLAN-files.md): **A** = the trigkey Claude session (etd, et-link, nixos-config), **B** = the Mac agent (apps, builds), **C** = the owner (tests).
+
+## 1. Goal
+
+From the phone, anywhere, open the web UIs on the home LAN by the names they have at home (`http://seerr.local`, `http://adguard.local`, `http://nam-shub.local`, `http://cam.local`, …) in a browser inside E.T. No VPN, no public route, no change to the services.
+
+Path: phone → iroh (our relays, or direct) → etd on a machine at home → TCP to the LAN target.
+
+Not in v1: other apps (the Jellyfin or Home Assistant app) and UDP. Those need a Network Extension (a packet tunnel and a user-space TCP stack, plus an Apple entitlement): weeks, not days.
+
+## 2. Facts that decide the design (checked 2026-12-17)
+
+| Fact | Where | Effect |
+|---|---|---|
+| The app's deployment target is iOS 18.0 | `App/project.yml` | `WKWebsiteDataStore.proxyConfigurations` (iOS 17+) with `ProxyConfiguration(httpCONNECTProxy:)`: every request of one web view goes to a proxy inside the app |
+| trigkey resolves every portless name by mDNS, gmktec's too (`getent hosts seerr.local` → 192.168.0.51, `adguard.local` → 192.168.0.202) | trigkey | One machine can open every LAN name; no DNS work in the app |
+| etd requests are frames on an iroh bi-stream; after `Control` the stream carries raw bytes | `et-proto` `Request` | A `Connect` request can do the same: frame, answer, then bytes |
+| et-link gives Swift byte streams as uniffi objects (`ControlStream::next`, `write`) | `et-link` | A `LanStream` of the same shape |
+| The names and ports are already in one place | nixos-config `inventory.nix` `portlessAliases` | The start page of bookmarks comes from there |
+| etd is a public project | — | Off unless the owner of a machine turns it on, with a list of what may be reached |
+
+## 3. Design
+
+### 3.1 etd: `Request::Connect { host, port }`
+
+A member of the network (a device or a machine) opens a bi-stream and sends `Connect`. etd checks the forward list (3.2), resolves `host` with the system resolver (so `.local` works through mDNS), opens TCP with a 10 s timeout, answers `Response::Connected` or `Response::Error`, then copies bytes both ways until either side closes. A stream idle for 10 minutes is closed. `etd status` shows the forward list and the open LAN streams.
+
+### 3.2 The forward list (D1)
+
+`ETD_FORWARD` (Home Manager: `services.etd.forward`): patterns `host:port`, `*` allowed in either part, CIDRs allowed for the host, separated by commas. Empty: the feature is off and `Connect` is refused.
+
+Always refused, even if a pattern matches: loopback (`127.0.0.0/8`, `::1`, `localhost`) and link-local. Many services bind to loopback on purpose (pgweb, Grafana, Prometheus); a wildcard must not open them.
+
+Proposed for trigkey: `*.local:*,192.168.0.0/24:*`.
+
+### 3.3 Bookmarks (D2)
+
+`ETD_LAN_BOOKMARKS`: `name=url` pairs. etd hands them to the app (`Request::LanBookmarks`). nixos-config fills trigkey's from `inventory.portlessAliases` of every host, so a new alias appears in E.T. on the next deploy.
+
+### 3.4 et-link
+
+- `RemoteHost::connect_lan(host, port) -> LanStream`
+- `LanStream::read() -> bytes` (empty: closed), `write(bytes)`, `close()`
+- `RemoteHost::lan_bookmarks() -> [LanBookmark { name, url }]`
+
+### 3.5 The app (B)
+
+- A Browser screen per machine that forwards: the bookmarks, and an address bar.
+- A proxy inside the app: `NWListener` on `127.0.0.1`, a free port. It answers HTTP `CONNECT host:port` (and, if L0 shows it is needed, plain `GET http://host/…` requests) by opening `connect_lan` and pumping bytes.
+- `WKWebView` with its own persistent `WKWebsiteDataStore` per machine (cookies, so a Seerr login stays) and `proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: 127.0.0.1:<port>)]`.
+
+## 4. Decisions
+
+| # | Question | Proposed |
+|---|---|---|
+| D1 | What may a phone reach through etd? | Only what `ETD_FORWARD` lists; loopback and link-local never. trigkey: `*.local:*,192.168.0.0/24:*` |
+| D2 | Where do the bookmarks come from? | `ETD_LAN_BOOKMARKS`, filled by nixos-config from `portlessAliases` |
+| D3 | In-app browser or Network Extension? | In-app browser (decided in the nixos-config plan) |
+| D4 | Which machines forward? | trigkey only (it resolves every LAN name); others off |
+
+## 5. Phases
+
+| # | What | Who | Size | Status |
+|---|---|---|---|---|
+| L0 | Spike: a `WKWebView` with `ProxyConfiguration(httpCONNECTProxy:)` and a tiny proxy. Does a plain `http://` page go through `CONNECT`, or as a plain proxy request? | B | 2 h | todo |
+| L1 | etd `Connect` + `ETD_FORWARD` + the refusals + tests (an allowed target echoes; loopback and unlisted are refused; idle timeout) | A | 1 day | todo |
+| L2 | et-link `LanStream`, `lan_bookmarks`; `ETD_LAN_BOOKMARKS` | A | 0.5 day | todo |
+| L3 | Release etd; nixos-config: `services.etd.forward` and bookmarks on trigkey | A | 30 min | todo |
+| L4 | The Browser screen and the in-app proxy | B | 2 days | todo |
+| L5 | Test on cellular: Seerr, AdGuard, nam-shub, cam | C | 15 min | todo |
