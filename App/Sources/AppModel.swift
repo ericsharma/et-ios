@@ -89,6 +89,12 @@ final class AppModel {
     /// A file opened in E.T. ("Open in…"): kept until the user picks a
     /// window for it.
     func receive(_ url: URL) {
+        if url == BoardSnapshot.openURL {
+            log.add("Widget: open the Board")
+            if let session, session.isDisconnected { session.reconnect() }
+            boardRequested = true
+            return
+        }
         if url.scheme == "et" {
             receivePairingLink(url.absoluteString)
             return
@@ -332,6 +338,7 @@ final class AppModel {
             } else if let session, session.mode == .manymux {
                 // Kept connected in the background: lists may be stale.
                 Task { await session.refreshMachines() }
+                Task { await BoardModel.updateWidget(host: session.archiveHost()) }
             }
         default:
             break

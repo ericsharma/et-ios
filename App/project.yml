@@ -25,9 +25,10 @@ targets:
     platform: iOS
     # xcodegen picks the build phase by file type, so the asset catalog
     # (app icon) is listed under sources too.
-    sources: [Sources, Shared, ShareKit, FilesUI, LogbookUI, AgentsUI, Resources]
+    sources: [Sources, Shared, ShareKit, BoardKit, FilesUI, LogbookUI, AgentsUI, Resources]
     dependencies:
       - target: ETShare
+      - target: ETWidget
       - package: ETCore
         product: ETCore
       - package: ETCore
@@ -114,6 +115,28 @@ targets:
         CODE_SIGN_ENTITLEMENTS: ShareExtension/ETShare.entitlements
         CURRENT_PROJECT_VERSION: "1"
         ET_GIT_COMMIT: dev
+        MARKETING_VERSION: "0.1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+  # The Board's "For you" widget (docs/PLAN-board.md T6): reads the
+  # snapshot the app writes to the App Group.
+  ETWidget:
+    type: app-extension
+    platform: iOS
+    sources: [BoardWidget, BoardKit]
+    info:
+      path: Generated/Info-widget.plist
+      properties:
+        CFBundleDisplayName: E.T.
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.ericsharma.et.widget
+        CODE_SIGN_ENTITLEMENTS: BoardWidget/ETWidget.entitlements
+        CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.1"
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES

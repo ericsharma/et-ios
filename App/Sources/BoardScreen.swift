@@ -1,4 +1,5 @@
 import SwiftUI
+import WidgetKit
 
 /// ⋯ → Board (PLAN-board T3): what is for you, what each agent does, the
 /// open tasks by project, and messages to you. A task page has the thread,
@@ -180,10 +181,26 @@ final class BoardModel {
             open = list.tasks ?? []
             self.inbox = inbox.messages ?? []
             error = nil
+            Self.feedWidget(overview)
         } catch {
             show(error, "refresh")
         }
         loaded = true
+    }
+
+    /// Reads the overview for the widget alone (on connect and foreground).
+    static func updateWidget(host: IrohHost?) async {
+        guard let host, let overview = try? await host.board(.overview) else { return }
+        feedWidget(overview)
+    }
+
+    private static func feedWidget(_ overview: BoardReply) {
+        let snapshot = BoardSnapshot(
+            updated: .now,
+            forYou: (overview.forYou ?? []).map { .init(id: $0.id, title: $0.title, project: $0.project ?? "") },
+            unread: overview.unread ?? 0,
+            working: (overview.agents ?? []).filter { $0.state == "working" }.count)
+        if snapshot.save() { WidgetCenter.shared.reloadTimelines(ofKind: BoardSnapshot.widgetKind) }
     }
 
     /// Runs one change; false (and `error` set) if it failed.

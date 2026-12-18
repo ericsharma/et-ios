@@ -424,6 +424,12 @@ struct SessionView: View {
         .fullScreenCover(isPresented: $showBoard) {
             BoardScreen(session: session) { showBoard = false }
         }
+        .onChange(of: session.state) { _, state in
+            // Connected: the widget's "For you" gets fresh (PLAN-board T6).
+            if state == .connected, session.server.isIroh {
+                Task { await BoardModel.updateWidget(host: session.archiveHost()) }
+            }
+        }
         .onChange(of: model.boardRequested, initial: true) { _, requested in
             guard requested else { return }
             model.boardRequested = false
