@@ -81,6 +81,8 @@ final class AppModel {
             connect(server)
         }
         for line in Push.traceLines.suffix(8) { log.add("push trace: \(line)") }
+        BoardRefresh.shared.wake = { [weak self] in await self?.boardHost() }
+        BoardRefresh.shared.sleep = { [weak self] in self?.backToSleep() }
         // Last: a tap that launched the app is delivered now, with the key
         // loaded and the session (if any) already starting.
         Push.shared.onOpen = { [weak self] request in self?.open(request) }
@@ -310,6 +312,26 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "lastServerID")
     }
 
+    /// A background refresh (BoardRefresh): the Board's machine, connecting
+    /// first if the app closed its connection; nil after 20 s.
+    private func boardHost() async -> IrohHost? {
+        guard let session, session.server.isIroh else { return nil }
+        if session.isDisconnected { session.reconnect() }
+        for _ in 0..<40 {
+            if session.state == .connected, let host = session.archiveHost() { return host }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        log.add("Board refresh: not connected after 20 s")
+        return nil
+    }
+
+    /// After a background refresh: closed again, as `.background` leaves it.
+    private func backToSleep() {
+        guard UIApplication.shared.applicationState == .background, let session,
+              !session.isAwaitingApproval, session.pendingHostKey == nil else { return }
+        session.disconnect()
+    }
+
     private func endBackgroundTask() {
         guard backgroundTask != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTask)
@@ -319,6 +341,7 @@ final class AppModel {
     func scenePhaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
+            BoardRefresh.shared.schedule()
             // SPEC §7: close the control client; the tmux session keeps running.
             // Not while a login waits for approval: the user is in Safari
             // approving it, and that login would be lost.

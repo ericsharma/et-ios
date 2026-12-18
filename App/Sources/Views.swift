@@ -548,6 +548,18 @@ struct SessionView: View {
                     Section { Text(AppInfo.buildLabel) }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.title3)
+                        .overlay(alignment: .topTrailing) {
+                            // Board tasks for you (PLAN-board §3.8).
+                            if let count = BoardRefresh.shared.forYou, count > 0 {
+                                Text("\(count)")
+                                    .font(.caption2.weight(.bold)).monospacedDigit()
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+                                    .background(.red, in: Capsule())
+                                    .offset(x: 7, y: -7)
+                                    .accessibilityLabel("\(count) Board tasks for you")
+                            }
+                        }
                 }
             }
             .padding(.horizontal, 12)

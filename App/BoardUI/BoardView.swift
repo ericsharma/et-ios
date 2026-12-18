@@ -197,6 +197,7 @@ final class BoardModel {
             forYou: (overview.forYou ?? []).map { .init(id: $0.id, title: $0.title, project: $0.project ?? "") },
             unread: overview.unread ?? 0,
             working: (overview.agents ?? []).filter { $0.state == "working" }.count)
+        BoardRefresh.shared.forYou = snapshot.forYou.count
         if snapshot.save() { WidgetCenter.shared.reloadTimelines(ofKind: BoardSnapshot.widgetKind) }
     }
     #endif
