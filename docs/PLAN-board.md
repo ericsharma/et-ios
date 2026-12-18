@@ -1,6 +1,6 @@
 # Plan: the Board — one task list and one message line for you and every agent
 
-Status: 2026-12-17. Asked for by the owner ("a centralized to-do task coordinator"). T1 DONE (etd 423bd11), T2 DONE (etd 6f92889); not deployed yet. T3 (the app) is next for B. Work split as in [PLAN-files.md](PLAN-files.md): **A** = the etd agent (trigkey), **B** = the app agent (mac-mini), **C** = the owner.
+Status: 2026-12-17. Asked for by the owner ("a centralized to-do task coordinator"). T1 DONE (etd 423bd11), T2 DONE (etd 6f92889); deployed 2026-12-17 on trigkey (the Board), gmktec, both racknerd nodes and the mac-mini (hooks on all), released in etd v0.0.29. T3 (the app) is next for B: Board task #5. Work split as in [PLAN-files.md](PLAN-files.md): **A** = the etd agent (trigkey), **B** = the app agent (mac-mini), **C** = the owner.
 
 ## 1. Goal
 
