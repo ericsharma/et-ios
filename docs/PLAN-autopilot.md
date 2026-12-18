@@ -1,6 +1,6 @@
 # Plan: Autopilot — idle agents take Board tasks on their own
 
-Status: 2026-12-18. D1–D7 ACCEPTED by the owner (all as proposed). P1 + P2 (etd) next for A, P3 (app) for B in parallel against §4.1. Work split as in [PLAN-board.md](PLAN-board.md): **A** = the etd agent (trigkey), **B** = the app agent (mac-mini), **C** = the owner.
+Status: 2026-12-18. D1–D7 ACCEPTED by the owner (all as proposed). P1 + P2 BUILT in etd (fa386a8, 5f44254; nixos-config 10f8d0d with et-notify's review pushes), live after the owner deploys trigkey. P3 BUILT in the app against §4.1 (unchanged names; additions in §4.1). Work split as in [PLAN-board.md](PLAN-board.md): **A** = the etd agent (trigkey), **B** = the app agent (mac-mini), **C** = the owner.
 
 ## 1. Goal
 
@@ -106,6 +106,16 @@ Everything travels in the existing `Request::Board` JSON (no protocol change). N
 - Overview: `review: [Task]` (tasks in review, for the owner) and `autopilot: {on, running, free}` so the widget and the Board's header need no second call.
 - Pushes (D4 of PLAN-board): a task entering review pushes "#N delivered: <first line>". et-notify payload: `"aps": {"category": "review", …}`, top-level `"kind": "board"` and `"task": N` (a number). The app shows **Accept** and **Revise** (text input) on it and sends `{"do":"accept"}` / `{"do":"revise","text":…}` without opening.
 
+As built (etd 5f44254), additions to the above; the names above are unchanged:
+
+- `budget` also has `limit_secs` and `claude_session` (the delivery's Claude session, for a Revise after its session ended).
+- `autopilot_set` answers `autopilot` (the new state), like `Op::Autopilot`.
+- Two ops the app does not send: `capacity` (each machine's etd every 5 min: `five_hour`, `weekly`, `error`, `projects` = its `~/<name>/.git` folders; an agent may send only `limited_until`, a usage limit it hit) and `budget` (`calls`, an Autopilot agent's hook every 10 tool calls).
+- `machines` lists the machines that sent a usage report (a machine with no Claude login sends none). `why` says why nothing starts there now: a ceiling (`5-hour window 83 % used`, with `paused_until`), `you typed there in the last 10 min`, `no usage report in the last 20 min`; empty when a slot is free or all are in use.
+- Accept of a task with a `branch`: the answer comes after the merge (`changed`, status `done`). If main has moved on, the task goes back to `doing` by the same agent with a message "rebase … and deliver again" (woken, or started again).
+- Revise when the agent's session has ended (Autopilot ends it after a delivery): etd starts the session `task-<id>` again with `claude --resume <claude_session>`.
+- A delivery's push also has `ETD_TASK`; every Board push about a task now carries `"task": N` (the category only on deliveries).
+
 ## 5. Decisions (ACCEPTED 2026-12-18)
 
 | # | Decision | Proposed |
@@ -123,8 +133,8 @@ Everything travels in the existing `Request::Board` JSON (no protocol change). N
 | # | Work | Who | Time | Status |
 |---|---|---|---|---|
 | P0 | Owner accepts or changes D1–D7 | C | 5 min | DONE 2026-12-18: all accepted as proposed |
-| P1 | etd: capacity per machine (usage + slots + owner activity) in the Board's `Agent` records; `review` status and `etd task deliver`; Autopilot rules in the hook; `Stop` hook ending/blocking as in 3.4; budgets | A | 1½ days | todo |
-| P2 | etd: standing approvals (`etd autopilot allow/list/revoke`, Board ops), the dispatcher (3.3) with worktrees, pause on limits; tests with a fake clock | A | 1½ days | todo |
+| P1 | etd: capacity per machine (usage + slots + owner activity) in the Board's `Agent` records; `review` status and `etd task deliver`; Autopilot rules in the hook; `Stop` hook ending/blocking as in 3.4; budgets | A | 1½ days | BUILT 2026-12-18 (Board #27; etd fa386a8 + 5f44254): `capacity.rs` reports usage + repositories; `review`, `deliver`, Accept/Revise; rules at SessionStart; PostToolUse budget; Stop loop; live after the trigkey deploy |
+| P2 | etd: standing approvals (`etd autopilot allow/list/revoke`, Board ops), the dispatcher (3.3) with worktrees, pause on limits; tests with a fake clock | A | 1½ days | BUILT 2026-12-18 (Board #28; same commits): `etd autopilot [on\|off\|allow\|revoke]`, dispatcher every 2 min and after changes, worktrees, merge on Accept, ceilings and hit limits pause; et-proto tests with a fake clock, an end-to-end test (start → deliver → Accept → merge) |
 | P3 | App: Autopilot card, Review section with Accept/Revise, Auto toggle, standing approvals screen, push actions; Mac Board window | B | 1½ days | BUILT 2026-12-18 (et-ios), hidden until etd answers `autopilot`: Board → Autopilot card (machines, usage, next) → page with the on/off switch, machines, standing approvals (Allow a project…, swipe to revoke); To review section (swipe Accept); task page: delivery, Accept / Revise, Autopilot and Priority switches, branch; push category `review` with Accept / Revise actions; widget shows the review count. iPhone and Mac. Ships with the first etd that has P1 |
 | P4 | Owner turns it on for one project (et-ios) for 3 days, reviews deliveries from the phone | C | 3 days | todo |
 | P5 | Queue for the owner's own agents (3.4), coordinator (3.7), routines (3.8) | A, B | 2 days | todo |
