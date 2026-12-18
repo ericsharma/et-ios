@@ -1,7 +1,8 @@
 import Foundation
+import Security
 
-/// What the Board widget shows (PLAN-board T6): the app writes it to the
-/// App Group each time it reads the Board; the widget only reads it.
+/// What the Board widget shows (PLAN-board T6): the app writes it each
+/// time it reads the Board; the widget only reads it.
 struct BoardSnapshot: Codable, Equatable, Sendable {
     struct Item: Codable, Equatable, Sendable, Identifiable {
         var id: UInt32
@@ -20,26 +21,53 @@ struct BoardSnapshot: Codable, Equatable, Sendable {
     /// Opens the Board (`AppModel.receive`).
     static let openURL = URL(string: "et://board")!
 
-    private static var file: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.xyz.ericsharma.et")?
-            .appendingPathComponent("board/snapshot.json")
+    // The snapshot lives in the Keychain group the app shares with its
+    // extensions (`ETKeychainGroup`), not the App Group: the widget's bundle
+    // id cannot get the App Group without the developer website.
+    private static let service = "xyz.ericsharma.et.board"
+    private static let account = "snapshot"
+
+    /// `<team>.xyz.ericsharma.et`; nil in unsigned builds (no team prefix).
+    private static var accessGroup: String? {
+        guard let group = Bundle.main.infoDictionary?["ETKeychainGroup"] as? String,
+              !group.hasPrefix("xyz.") else { return nil }
+        return group
+    }
+
+    private static var query: [String: Any] {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
+        return query
     }
 
     static func load() -> BoardSnapshot? {
-        guard let file, let data = try? Data(contentsOf: file) else { return nil }
+        var lookup = query
+        lookup[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
         return try? JSONDecoder().decode(BoardSnapshot.self, from: data)
     }
 
     /// Writes it; false if nothing changed (no widget reload needed).
     @discardableResult
     func save() -> Bool {
-        guard let file = Self.file else { return false }
         if let old = Self.load(), old.forYou == forYou, old.unread == unread, old.working == working,
            updated.timeIntervalSince(old.updated) < 15 * 60 {
             return false
         }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard let data = try? JSONEncoder().encode(self) else { return false }
-        return (try? data.write(to: file, options: .atomic)) != nil
+        let update: [String: Any] = [kSecValueData as String: data]
+        let status = SecItemUpdate(Self.query as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        var add = Self.query
+        add[kSecValueData as String] = data
+        // Readable while the phone is locked: Lock Screen widgets.
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 }

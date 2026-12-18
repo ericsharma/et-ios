@@ -119,7 +119,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
   # The Board's "For you" widget (docs/PLAN-board.md T6): reads the
-  # snapshot the app writes to the App Group.
+  # snapshot the app writes to the shared Keychain group.
   ETWidget:
     type: app-extension
     platform: iOS
@@ -130,6 +130,7 @@ targets:
         CFBundleDisplayName: E.T.
         CFBundleShortVersionString: "0.1"
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ETKeychainGroup: $(AppIdentifierPrefix)xyz.ericsharma.et
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
