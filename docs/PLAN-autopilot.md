@@ -1,6 +1,6 @@
 # Plan: Autopilot — idle agents take Board tasks on their own
 
-Status: 2026-12-18. PROPOSED (mac-mini agent, from a study of the Sailry Harness agent loop). Decisions D1–D7 wait for the owner. Work split as in [PLAN-board.md](PLAN-board.md): **A** = the etd agent (trigkey), **B** = the app agent (mac-mini), **C** = the owner.
+Status: 2026-12-18. D1–D7 ACCEPTED by the owner (all as proposed). P1 + P2 (etd) next for A, P3 (app) for B in parallel against §4.1. Work split as in [PLAN-board.md](PLAN-board.md): **A** = the etd agent (trigkey), **B** = the app agent (mac-mini), **C** = the owner.
 
 ## 1. Goal
 
@@ -94,7 +94,19 @@ A task marked **split** goes to a coordinator agent: it reads the repo, adds sub
 - **Widget**: "2 to review · 3 running" next to For you; the Live Activity (T6) shows running Autopilot tasks.
 - Mac: the same in the Board window.
 
-## 5. Decisions (proposed; the owner can change them)
+### 4.1 Protocol (Board JSON; A may change names, then update this section)
+
+Everything travels in the existing `Request::Board` JSON (no protocol change). New fields are optional, so an older etd or app ignores them.
+
+- `Task`: `auto: bool` (default false), `priority: bool` (default false), `branch: String` (worktree branch, empty: main), `budget: {calls, limit_calls, started}` while running.
+- `Status`: new `{"state":"review","by":<who>,"at":<u64>,"delivery":<text>}` between doing and done.
+- `Change`: `{"do":"deliver","note":…}` (agent; → review), `{"do":"accept"}` (owner; → done, merges `branch`), `{"do":"revise","text":…}` (owner; → doing, the text goes to the same session as a message with wake), `{"do":"auto","on":bool}`, `{"do":"priority","on":bool}`.
+- `Op::Autopilot` → `Reply::Autopilot { on, machines: [{machine, slots, running: [task ids], five_hour: {used, resets}, weekly: {used, resets}, paused_until, why}], approvals: [Approval], next: Option<task id> }`. Usage `used` in percent, `resets` seconds since 1970.
+- `Op::AutopilotSet { on: bool }`, `Op::Allow { project, for: Option<Who>, per_day, until }` → `Reply::Added { id }`, `Op::Revoke { id }`. `Approval { id, project, for, per_day, until, used_today }`. Owner only; an agent gets an error.
+- Overview: `review: [Task]` (tasks in review, for the owner) and `autopilot: {on, running, free}` so the widget and the Board's header need no second call.
+- Pushes (D4 of PLAN-board): a task entering review pushes "#N delivered: <first line>" with `kind: board`, `task: N`, `category: review` (the app adds Accept / Revise actions for that category).
+
+## 5. Decisions (ACCEPTED 2026-12-18)
 
 | # | Decision | Proposed |
 |---|---|---|
@@ -110,7 +122,7 @@ A task marked **split** goes to a coordinator agent: it reads the repo, adds sub
 
 | # | Work | Who | Time | Status |
 |---|---|---|---|---|
-| P0 | Owner accepts or changes D1–D7 | C | 5 min | todo |
+| P0 | Owner accepts or changes D1–D7 | C | 5 min | DONE 2026-12-18: all accepted as proposed |
 | P1 | etd: capacity per machine (usage + slots + owner activity) in the Board's `Agent` records; `review` status and `etd task deliver`; Autopilot rules in the hook; `Stop` hook ending/blocking as in 3.4; budgets | A | 1½ days | todo |
 | P2 | etd: standing approvals (`etd autopilot allow/list/revoke`, Board ops), the dispatcher (3.3) with worktrees, pause on limits; tests with a fake clock | A | 1½ days | todo |
 | P3 | App: Autopilot card, Review section with Accept/Revise, Auto toggle, standing approvals screen, push actions; Mac Board window | B | 1½ days | todo |
