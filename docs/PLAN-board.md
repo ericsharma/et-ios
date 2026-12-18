@@ -106,6 +106,7 @@ A **Board** tab: **For you** (badge count, and a Home Screen widget later), **Ag
 | D4 | Pushes only for things for you |
 | D5 | Done and dropped tasks stay; lists hide them unless `--all` |
 | D6 | The `Stop` hook keeps an agent going for messages at most 3 times an hour per session; after that, messages wait for its next prompt |
+| D7 | A Live Activity per working agent goes through one APNs broadcast channel per agent (iOS 18): push-to-start subscribes the new activity to its agent's channel, so the phone never sends a per-activity token (6.1) |
 
 ## 5. Phases
 
@@ -123,3 +124,39 @@ A **Board** tab: **For you** (badge count, and a Home Screen widget later), **Ag
 - Ask any machine: `Request::Board { json }` with `{"by":{"kind":"you"},"op":{…}}` (a device is always "you"; the machine overwrites `by`). The answer is `Response::Board { json }` with `{"reply":"overview"|"tasks"|"task"|"added"|"changed"|"told"|"inbox"|"ok"|"error", …}`. Types: etd `crates/et-proto/src/board.rs` (the JSON is checked in its test `json_is_plain`).
 - Ops for the screens: `overview` (For you + Agents + counts), `list` (`all`, `for`, `project`), `show` (`id`: task, notes, messages), `change` (`id`, `change`: `{"do":"done","note":…}`, `give`, `note`, `drop`, `reopen`), `tell` (`to`, `task`, `text`).
 - et-link: one `RemoteHost::board(json: String) -> String`, and Swift `Codable` types for the replies, is enough; no uniffi records needed.
+
+### 6.1 Live Activities (T6): the token exchange
+
+One Live Activity per agent while it works (D7). Why channels: an activity started by a push gets its own update token only inside the app, in a short background wake, and the app has no connection to any machine then. With a channel, the hub needs one token per phone, and the phone sends it while it is connected anyway.
+
+1. **App → hub: the push-to-start token.** `Activity<BoardAgentAttributes>.pushToStartTokenUpdates` (hex), written on each attach into the same device file as the alert token: `~/.config/et/devices/<identifierForVendor>.json` gains `"activity_token": "<hex>"` (the `registerPushToken` command; the token can change, so the last attach wins). No token (Live Activities off, iOS < 18): no field, and that phone gets no Live Activities.
+2. **etd → push command: the events.** The Board's machine decides, from the hooks' states. `$ETD_ACTIVITY_COMMAND` (unset: no Live Activities) runs once per event, in order, also while the app is open, with `ETD_EVENT` (`start`, `update`, `end`), `ETD_AGENT` (`<machine>/<session>`), `ETD_MACHINE`, `ETD_SESSION`, `ETD_PROJECT`, `ETD_STATE`, `ETD_TASK` (`#21 <title>`, or empty), `ETD_SINCE` (epoch seconds of the state).
+   - **start**: the agent becomes `working` or `needs-you` and has no activity, or its activity is 8 h old (iOS has ended it).
+   - **update**: its state or its task changes.
+   - **end**: it is `gone` (`SessionEnd`), or `done`/`idle` for 30 minutes.
+3. **Push command → APNs** (`et-notify --activity`, nixos-config: it has the APNs key). Per environment (`development`/`production`) and agent one channel, kept in `~/.local/state/et-notify/activities.json`: `POST https://api-manage-broadcast.push.apple.com:2196/1/apps/xyz.ericsharma.et/channels` (sandbox: `api-manage-broadcast.sandbox.push.apple.com:2195`), body `{"message-storage-policy":1,"push-type":"LiveActivity"}`, the id in the reply header `apns-channel-id`.
+   - **start**: to each phone's `activity_token`, `POST /3/device/<token>`, `apns-push-type: liveactivity`, `apns-topic: xyz.ericsharma.et.push-type.liveactivity`, priority 10, the payload below.
+   - **update**: one broadcast, `POST https://api.push.apple.com/4/broadcasts/apps/xyz.ericsharma.et` (sandbox host for development), `apns-channel-id`, `apns-push-type: liveactivity`, `apns-expiration: 0`, priority 10 for `needs-you`, else 5 (5 is outside the update budget).
+   - **end**: the same broadcast with `"event":"end"`, the last content state and `dismissal-date` (now for `gone`, else in 15 minutes), then `DELETE /1/apps/xyz.ericsharma.et/channels` with `apns-channel-id` (at most 10,000 channels per environment).
+4. **The payload.** The app's types must decode exactly this: default `Codable`, no `Date` (it would decode seconds since 2001).
+
+   ```json
+   {"aps": {
+     "timestamp": 1766050000, "event": "start",
+     "attributes-type": "BoardAgentAttributes",
+     "attributes": {"agent": "trigkey/task-21", "machine": "trigkey", "session": "task-21", "project": "etd"},
+     "content-state": {"state": "working", "task": "#21 PLAN-board T6: etd sends Live Activity pushes for working agents", "since": 1766050000},
+     "alert": {"title": "trigkey/task-21", "body": "working: #21 PLAN-board T6: etd sends Live Activity pushes for working agents"},
+     "input-push-channel": "<channel id>"
+   }}
+   ```
+
+   ```swift
+   struct BoardAgentAttributes: ActivityAttributes {
+       struct ContentState: Codable, Hashable { var state: String; var task: String; var since: Int }
+       var agent: String; var machine: String; var session: String; var project: String
+   }
+   ```
+
+   Update and end carry `timestamp`, `event` and `content-state` only (end also `dismissal-date`). `state` is `working`, `needs-you`, `done` or `idle`. A tap opens the agent's session (`machine`, `session`).
+5. **Once, by the owner:** turn on Broadcast for the App ID `xyz.ericsharma.et` on developer.apple.com (Xcode cannot). Until then a channel cannot be made: et-notify logs it and no activity starts. B: `NSSupportsLiveActivities` in the app's Info.plist, and the activity's views in the widget extension.
