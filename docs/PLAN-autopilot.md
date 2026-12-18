@@ -115,6 +115,7 @@ As built (etd 5f44254), additions to the above; the names above are unchanged:
 - Accept of a task with a `branch`: the answer comes after the merge (`changed`, status `done`). If main has moved on, the task goes back to `doing` by the same agent with a message "rebase … and deliver again" (woken, or started again).
 - Revise when the agent's session has ended (Autopilot ends it after a delivery): etd starts the session `task-<id>` again with `claude --resume <claude_session>`.
 - A delivery's push also has `ETD_TASK`; every Board push about a task now carries `"task": N` (the category only on deliveries).
+- `allow` takes `on`: the machines its tasks may run on (absent: any), and each approval in `approvals` has it (etd c6c4270, Board #39). Auto-marked tasks of that project keep to the same machines. et-ios needs `on: ["mac-mini"]`: Linux machines cannot build it.
 
 ## 5. Decisions (ACCEPTED 2026-12-18)
 
