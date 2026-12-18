@@ -85,6 +85,15 @@ struct ETMacApp: App {
         .keyboardShortcut("l", modifiers: [.command, .shift])
         .handlesExternalEvents(matching: [])
 
+        // PLAN-board: the tasks and the agents, beside the terminals.
+        Window("Board", id: "board") {
+            BoardScene()
+                .environment(fleet)
+        }
+        .defaultSize(width: 720, height: 760)
+        .keyboardShortcut("b", modifiers: [.command, .shift])
+        .handlesExternalEvents(matching: [])
+
         Window("Debug Log", id: "log") {
             LogView()
                 .environment(fleet)

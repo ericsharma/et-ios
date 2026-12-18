@@ -40,6 +40,7 @@
 		47F9FA3B055E526E99C3DF25 /* SharedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 897E5EE0F90FB3B7D643E059 /* SharedFiles.swift */; };
 		485C6E8BDAB4AE9A181C3497 /* AgentsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31125BEB034B6160FB029BEA /* AgentsScreen.swift */; };
 		4CF65DB10F288E2D0C2D525B /* Bars.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19174F7966F0E207A7456BC3 /* Bars.swift */; };
+		4DF3AA0D24902CEB937B800B /* BoardWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28A6CA23F275C4DF3AB4A33 /* BoardWindow.swift */; };
 		5513D8628FF9265A5B7C110D /* DebugHooks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6567BD006FC3985DF01BE526 /* DebugHooks.swift */; };
 		5879F3DF4645B5CC2C3D2FD8 /* LogbookFriction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 389A9BBF5EFCF6530DE86D47 /* LogbookFriction.swift */; };
 		58F3229B35D71250C678BC3D /* Iroh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4880DD1374C363AFA5C69F37 /* Iroh.swift */; };
@@ -70,6 +71,7 @@
 		7E75886C82FBA663C296E12F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 65A00CC919987D56EC6D81C2 /* Assets.xcassets */; };
 		8048738618DF677BB649CB7C /* AgentProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EBFAF160549603DEED7B609 /* AgentProfiles.swift */; };
 		8401EF3426B8C649284DC663 /* MainWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89DB0886F532D6DAE2B499B3 /* MainWindow.swift */; };
+		840DC2A1F13DAE7720484DCC /* BoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB7D9E460B6457078623E7E /* BoardView.swift */; };
 		893A4346740B9772C37B287C /* MachinesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15F85597F66DBB0CC3A093AF /* MachinesView.swift */; };
 		8AA1FCBF13F3C0B6CBC659F5 /* LanProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A83B3623C9F253CE5DC2EA5E /* LanProxy.swift */; };
 		8E50BB99C62A6704C3313196 /* SharedFilesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E06F47B00D27F78A52913A1 /* SharedFilesViews.swift */; };
@@ -93,6 +95,7 @@
 		BABC2FB0F873A4FED7A1C90C /* ETWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 535BDDE298A5777EB0BE90A1 /* ETWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BBF20A5674819458A648B900 /* AgentProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EBFAF160549603DEED7B609 /* AgentProfiles.swift */; };
 		BFC56E0C4CE90C8544693723 /* AppInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A3A124DA65B9FD17453340 /* AppInfo.swift */; };
+		C5F0A49B094CE35641374DB9 /* BoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB7D9E460B6457078623E7E /* BoardView.swift */; };
 		C6BDE0BEC6ED9EB1DD2A0CE4 /* Agents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FB084C598E7F12E8BD77447 /* Agents.swift */; };
 		C7D22526ADD3F1CB22E245DD /* Overview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36A4263F016A81FE6C5B2B5E /* Overview.swift */; };
 		C8B75C969CC365668A042C04 /* EtLink in Frameworks */ = {isa = PBXBuildFile; productRef = E8BC1D28CF427FA6638A620D /* EtLink */; };
@@ -205,6 +208,7 @@
 		9BD3B63BE81D334271055BEF /* Logbook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Logbook.swift; sourceTree = "<group>"; };
 		9C2F45FF4381091649F20834 /* Fleet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fleet.swift; sourceTree = "<group>"; };
 		9FE7D921D5CAA4506B3FD10C /* SelectMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectMode.swift; sourceTree = "<group>"; };
+		A28A6CA23F275C4DF3AB4A33 /* BoardWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardWindow.swift; sourceTree = "<group>"; };
 		A4A3A124DA65B9FD17453340 /* AppInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppInfo.swift; sourceTree = "<group>"; };
 		A83B3623C9F253CE5DC2EA5E /* LanProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanProxy.swift; sourceTree = "<group>"; };
 		AAC2C774B86C691F339F5290 /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
@@ -212,6 +216,7 @@
 		AB4E99913D5A2D61FFCA4718 /* LogbookPlaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookPlaces.swift; sourceTree = "<group>"; };
 		C423DF1A7824BFB0B4AB4556 /* ETMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ETMacApp.swift; sourceTree = "<group>"; };
 		CB2856B21C534EA0CAE1C159 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		CEB7D9E460B6457078623E7E /* BoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardView.swift; sourceTree = "<group>"; };
 		CF2F817C4FB3FE99495AF097 /* ETShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ETShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D3251CE9C9BA08235AF09F96 /* Push.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Push.swift; sourceTree = "<group>"; };
 		D6CC926EA4B9A09DBF169449 /* BoardScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardScreen.swift; sourceTree = "<group>"; };
@@ -269,6 +274,7 @@
 			children = (
 				67BBBCF122B2B719B031933F /* AgentsSidebar.swift */,
 				19174F7966F0E207A7456BC3 /* Bars.swift */,
+				A28A6CA23F275C4DF3AB4A33 /* BoardWindow.swift */,
 				6567BD006FC3985DF01BE526 /* DebugHooks.swift */,
 				C423DF1A7824BFB0B4AB4556 /* ETMacApp.swift */,
 				75096092B60CEDCA629164FC /* FileSendViews.swift */,
@@ -333,6 +339,14 @@
 				403E6B4ADAD93FB4B62620DE /* LogbookWindow.swift */,
 			);
 			path = LogbookUI;
+			sourceTree = "<group>";
+		};
+		7268004EE581D9B6E4278330 /* BoardUI */ = {
+			isa = PBXGroup;
+			children = (
+				CEB7D9E460B6457078623E7E /* BoardView.swift */,
+			);
+			path = BoardUI;
 			sourceTree = "<group>";
 		};
 		8B80F39CEBE1012947B0EA45 /* FilesUI */ = {
@@ -441,6 +455,7 @@
 			children = (
 				47D532AE370A35E54D2B66B6 /* AgentsUI */,
 				1A0510A1E3A2494385A316D2 /* BoardKit */,
+				7268004EE581D9B6E4278330 /* BoardUI */,
 				5574B644B7B1C28307A638AF /* BoardWidget */,
 				8B80F39CEBE1012947B0EA45 /* FilesUI */,
 				6D7CBEBA9131311390533F9F /* LogbookUI */,
@@ -663,6 +678,8 @@
 				71DCD98736F4928BF2983F28 /* AppInfo.swift in Sources */,
 				4CF65DB10F288E2D0C2D525B /* Bars.swift in Sources */,
 				DF9A73EF91362295DA409858 /* BoardTypes.swift in Sources */,
+				C5F0A49B094CE35641374DB9 /* BoardView.swift in Sources */,
+				4DF3AA0D24902CEB937B800B /* BoardWindow.swift in Sources */,
 				5513D8628FF9265A5B7C110D /* DebugHooks.swift in Sources */,
 				8EAA58E1D8A3A674820C9F67 /* ETMacApp.swift in Sources */,
 				7A66CC527EA1D8C14DB89D3C /* FileSendViews.swift in Sources */,
@@ -714,6 +731,7 @@
 				CE664494B654B5E78A870609 /* BoardScreen.swift in Sources */,
 				425B751F6DA1375CAADD69D9 /* BoardSnapshot.swift in Sources */,
 				228A583C1A1C3B49A41A9F41 /* BoardTypes.swift in Sources */,
+				840DC2A1F13DAE7720484DCC /* BoardView.swift in Sources */,
 				FA52D4463DFC9BF3D96048D8 /* BrowserScreen.swift in Sources */,
 				D925AEB7EE1B1A2E8E25A3DF /* Copilot.swift in Sources */,
 				F8F1BACDD89A3936FDBA3DCA /* ETApp.swift in Sources */,

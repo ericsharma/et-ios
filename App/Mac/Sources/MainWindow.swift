@@ -41,6 +41,8 @@ struct MainWindow: View {
                     .help("Agents: every Claude, its login and usage limits")
                 Button { openWindow(id: "logbook") } label: { Label("Logbook", systemImage: "book.pages") }
                     .help("Logbook: every agent session, by project (⌘⇧L)")
+                Button { openWindow(id: "board") } label: { Label("Board", systemImage: "checklist") }
+                    .help("Board: tasks for you, agents, messages (⌘⇧B)")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button { showingNewSession = true } label: { Label("New Session", systemImage: "plus") }

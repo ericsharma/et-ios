@@ -72,7 +72,7 @@ struct LogbookScene: View {
     var body: some View {
         LogbookWindow(logbook: logbook, machines: fleet.machines) { session in
             let ref = SessionRef(machine: session.key.machine, name: session.mmSession)
-            let main = NSApp.windows.first { $0.isVisible && !["Logbook", "Debug Log", "Send Files"].contains($0.title) && $0.contentView != nil }
+            let main = NSApp.windows.first { $0.isVisible && !["Board", "Logbook", "Debug Log", "Send Files"].contains($0.title) && $0.contentView != nil }
             if let main {
                 fleet.requestedRef = ref
                 main.makeKeyAndOrderFront(nil)
