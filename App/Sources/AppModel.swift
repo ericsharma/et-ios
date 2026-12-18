@@ -83,6 +83,7 @@ final class AppModel {
         for line in Push.traceLines.suffix(8) { log.add("push trace: \(line)") }
         BoardRefresh.shared.wake = { [weak self] in await self?.boardHost() }
         BoardRefresh.shared.sleep = { [weak self] in self?.backToSleep() }
+        Push.shared.onBoardAction = { [weak self] id, change in self?.boardAction(id, change) }
         // Last: a tap that launched the app is delivered now, with the key
         // loaded and the session (if any) already starting.
         Push.shared.onOpen = { [weak self] request in self?.open(request) }
@@ -323,6 +324,27 @@ final class AppModel {
         }
         log.add("Board refresh: not connected after 20 s")
         return nil
+    }
+
+    /// Accept / Revise from a review push: connects if needed, sends the
+    /// change, and lets go again if the app is still in the background.
+    private func boardAction(_ id: UInt32, _ change: BoardChange) {
+        let work = UIApplication.shared.beginBackgroundTask(withName: "board action")
+        Task {
+            defer { UIApplication.shared.endBackgroundTask(work) }
+            guard let host = await boardHost() else {
+                log.add("Board action #\(id): not connected")
+                return
+            }
+            do {
+                _ = try await host.board(.change(id, change))
+                log.add("Board action #\(id): done")
+                await BoardModel.updateWidget(host: host)
+            } catch {
+                log.add("Board action #\(id) failed: \(error)")
+            }
+            backToSleep()
+        }
     }
 
     /// After a background refresh: closed again, as `.background` leaves it.

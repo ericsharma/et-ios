@@ -16,6 +16,10 @@ struct BoardSnapshot: Codable, Equatable, Sendable {
     var unread: Int
     /// Agents in the `working` state.
     var working: Int
+    /// Deliveries waiting on you; Autopilot agents running (PLAN-autopilot).
+    /// Optional: snapshots written before them still decode.
+    var review: Int?
+    var running: Int?
 
     static let widgetKind = "BoardForYou"
     /// Opens the Board (`AppModel.receive`).
@@ -55,7 +59,7 @@ struct BoardSnapshot: Codable, Equatable, Sendable {
     /// Writes it; false if nothing changed (no widget reload needed).
     @discardableResult
     func save() -> Bool {
-        if let old = Self.load(), old.forYou == forYou, old.unread == unread, old.working == working,
+        if let old = Self.load(), old.forYou == forYou, old.unread == unread, old.working == working, old.review == review, old.running == running,
            updated.timeIntervalSince(old.updated) < 15 * 60 {
             return false
         }

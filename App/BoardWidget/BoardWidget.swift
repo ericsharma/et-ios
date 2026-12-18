@@ -87,6 +87,7 @@ struct BoardWidgetView: View {
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
+                    if let review = snapshot.review, review > 0 { Label("\(review)", systemImage: "checkmark.seal.fill") }
                     if snapshot.working > 0 { Label("\(snapshot.working)", systemImage: "bolt.fill") }
                     if snapshot.unread > 0 { Label("\(snapshot.unread)", systemImage: "text.bubble.fill") }
                     Spacer()

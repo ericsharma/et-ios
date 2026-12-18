@@ -24,6 +24,21 @@ struct BoardView: View {
                 if let error = board.error {
                     Text(error).font(.footnote).foregroundStyle(.red)
                 }
+                if let autopilot = board.autopilot {
+                    Section {
+                        NavigationLink { AutopilotPage(board: board) } label: { AutopilotCard(autopilot: autopilot) }
+                    }
+                }
+                if !board.review.isEmpty {
+                    Section("To review") {
+                        ForEach(board.review) { task in
+                            NavigationLink(value: task.id) { TaskRow(task: task) }
+                                .swipeActions(edge: .leading) {
+                                    Button("Accept", systemImage: "checkmark") { Task { await board.change(task.id, .accept) } }.tint(.green)
+                                }
+                        }
+                    }
+                }
                 Section("For you") {
                     if board.forYou.isEmpty {
                         Text(board.loaded ? "Nothing waits on you" : "Loading…").foregroundStyle(.secondary)
@@ -127,6 +142,10 @@ final class BoardModel {
     private(set) var agents: [BoardAgent] = []
     private(set) var open: [BoardTask] = []
     private(set) var inbox: [BoardMessage] = []
+    /// Delivered, waiting on the owner (PLAN-autopilot §3.6).
+    private(set) var review: [BoardTask] = []
+    /// The `autopilot` reply; nil while this etd has no Autopilot.
+    private(set) var autopilot: BoardReply?
     private(set) var loaded = false
     var error: String?
     /// A short line over the screen ("Woke trigkey/claude").
@@ -144,12 +163,17 @@ final class BoardModel {
         Set(others.map { $0.project ?? "" }).sorted()
     }
 
+    /// Every project the Board's tasks and agents name, for approvals.
+    var knownProjects: [String] {
+        Set((open + forYou + review).compactMap(\.project) + agents.compactMap(\.project)).filter { !$0.isEmpty }.sorted()
+    }
+
     func tasks(in project: String) -> [BoardTask] {
         others.filter { ($0.project ?? "") == project }
     }
 
     private var others: [BoardTask] {
-        let mine = Set(forYou.map(\.id))
+        let mine = Set(forYou.map(\.id) + review.map(\.id))
         return open.filter { !mine.contains($0.id) }
     }
 
@@ -174,6 +198,9 @@ final class BoardModel {
             agents = overview.agents ?? []
             open = list.tasks ?? []
             self.inbox = inbox.messages ?? []
+            review = overview.review ?? []
+            // An etd without Autopilot refuses the op: no card.
+            autopilot = try? await ask(.autopilot)
             error = nil
             #if os(iOS)
             Self.feedWidget(overview)
@@ -196,7 +223,9 @@ final class BoardModel {
             updated: .now,
             forYou: (overview.forYou ?? []).map { .init(id: $0.id, title: $0.title, project: $0.project ?? "") },
             unread: overview.unread ?? 0,
-            working: (overview.agents ?? []).filter { $0.state == "working" }.count)
+            working: (overview.agents ?? []).filter { $0.state == "working" }.count,
+            review: overview.review?.count,
+            running: overview.autopilot?.running)
         BoardRefresh.shared.forYou = snapshot.forYou.count
         if snapshot.save() { WidgetCenter.shared.reloadTimelines(ofKind: BoardSnapshot.widgetKind) }
     }
@@ -242,6 +271,20 @@ final class BoardModel {
         await run(.add(title: title, body: body, forWho: forWho), "new task") != nil
     }
 
+    func setAutopilot(_ on: Bool) async {
+        await run(.autopilotSet(on: on), on ? "Autopilot on" : "Autopilot off")
+    }
+
+    @discardableResult
+    func allow(project: String, forWho: BoardWho?, perDay: Int, until: Date?) async -> Bool {
+        let until = until.map { UInt64($0.timeIntervalSince1970) }
+        return await run(.allow(project: project, forWho: forWho, perDay: perDay, until: until), "approval for \(project)") != nil
+    }
+
+    func revoke(_ id: UInt32) async {
+        await run(.revoke(id), "revoke approval #\(id)")
+    }
+
     func markRead() async {
         await run(.inbox(peek: false), "mark read")
     }
@@ -280,6 +323,22 @@ private struct TaskPage: View {
                     ForEach(task.refs ?? [], id: \.self) { ref in
                         Text(ref).font(.caption.monospaced()).textSelection(.enabled)
                     }
+                    if let branch = task.branch, !branch.isEmpty {
+                        Label(branch, systemImage: "arrow.triangle.branch").font(.caption.monospaced())
+                    }
+                }
+                if task.status.state == "review" {
+                    Section("Delivered") {
+                        Text(task.status.delivery ?? "").textSelection(.enabled)
+                        Text("Accept marks it done\(task.branch.map { $0.isEmpty ? "" : " and merges \($0)" } ?? ""). Revise sends your reply below to the same agent.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if board.autopilot != nil, !task.status.closed {
+                    Section {
+                        Toggle("Autopilot may run it", isOn: Binding(get: { task.auto ?? false }, set: { act(.auto($0)) }))
+                        Toggle("Priority", isOn: Binding(get: { task.priority ?? false }, set: { act(.priority($0)) }))
+                    }
                 }
                 Section("Thread") {
                     let lines = thread(task)
@@ -308,6 +367,11 @@ private struct TaskPage: View {
                 ToolbarItemGroup(placement: .boardActions) {
                     if task.status.closed {
                         Button("Reopen", systemImage: "arrow.uturn.backward") { act(.reopen) }
+                    } else if task.status.state == "review" {
+                        Button("Accept", systemImage: "checkmark.seal") { act(.accept) }
+                        Spacer()
+                        Button("Revise", systemImage: "arrow.uturn.left.circle") { act(.revise(takeReply())) }
+                            .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     } else {
                         if task.status.state != "doing" {
                             Menu("Start", systemImage: "play.circle") {
@@ -403,6 +467,146 @@ private struct TaskPage: View {
         let notes = (task.notes ?? []).map { Line(by: $0.by, at: $0.at, text: $0.text) }
         let said = messages.map { Line(by: "\($0.from) → \($0.to)", at: $0.at, text: $0.text) }
         return (notes + said).sorted { $0.at < $1.at }
+    }
+}
+
+// MARK: - Autopilot (PLAN-autopilot)
+
+private struct AutopilotCard: View {
+    let autopilot: BoardReply
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Label("Autopilot", systemImage: "bolt.horizontal.circle")
+                    .font(.headline)
+                    .foregroundStyle(autopilot.on == true ? Color.green : Color.secondary)
+                Spacer()
+                Text(autopilot.on == true ? "On" : "Off").foregroundStyle(.secondary)
+            }
+            ForEach(autopilot.machines ?? []) { machine in
+                Text(machineLine(machine)).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if let next = autopilot.next {
+                Text("Next: #\(next)").font(.caption)
+            }
+        }
+    }
+}
+
+/// "trigkey 1/1 · 5h 34% · wk 12%", or why it waits.
+private func machineLine(_ m: AutopilotMachine) -> String {
+    var parts = ["\(m.machine) \(m.running.count)/\(m.slots)"]
+    if let five = m.fiveHour { parts.append("5h \(Int(five.used))%") }
+    if let week = m.weekly { parts.append("wk \(Int(week.used))%") }
+    if let why = m.why, !why.isEmpty { parts.append(why) }
+    return parts.joined(separator: " · ")
+}
+
+private struct AutopilotPage: View {
+    let board: BoardModel
+    @State private var adding = false
+
+    var body: some View {
+        List {
+            if let error = board.error {
+                Text(error).font(.footnote).foregroundStyle(.red)
+            }
+            let autopilot = board.autopilot
+            Section {
+                Toggle("Autopilot", isOn: Binding(get: { autopilot?.on == true }, set: { on in Task { await board.setAutopilot(on) } }))
+            } footer: {
+                Text("Starts agents on approved tasks while a machine has unused Claude capacity: at most 80 % of the 5-hour window and 70 % of the weekly one. Deliveries wait for your Accept.")
+            }
+            Section("Machines") {
+                ForEach(autopilot?.machines ?? []) { machine in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(machineLine(machine)).font(.body.monospaced())
+                        if !machine.running.isEmpty {
+                            Text("Running " + machine.running.map { "#\($0)" }.joined(separator: ", ")).font(.caption)
+                        }
+                        if let until = machine.pausedUntil {
+                            Text("Paused until \(Date(timeIntervalSince1970: TimeInterval(until)).formatted(date: .omitted, time: .shortened))")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+            Section {
+                ForEach(autopilot?.approvals ?? []) { approval in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(approval.project.isEmpty ? "Every project" : approval.project).font(.headline)
+                        Text(approvalLine(approval)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .swipeActions {
+                        Button("Revoke", systemImage: "xmark.circle", role: .destructive) { Task { await board.revoke(approval.id) } }
+                    }
+                }
+                Button("Allow a project…", systemImage: "plus") { adding = true }
+            } header: {
+                Text("Standing approvals")
+            } footer: {
+                Text("Tasks in an approved project run without asking, up to the count per day. Other tasks run only with their Autopilot switch on.")
+            }
+        }
+        .navigationTitle("Autopilot")
+        .boardInlineTitle()
+        .sheet(isPresented: $adding) {
+            AllowSheet(projects: board.knownProjects) { project, perDay, until in
+                await board.allow(project: project, forWho: nil, perDay: perDay, until: until)
+            }
+        }
+    }
+
+    private func approvalLine(_ a: AutopilotApproval) -> String {
+        var parts = ["\(a.usedToday ?? 0) of \(a.perDay) today"]
+        if let who = a.forWho { parts.append("for \(who)") }
+        if let until = a.until {
+            parts.append("until \(Date(timeIntervalSince1970: TimeInterval(until)).formatted(date: .abbreviated, time: .omitted))")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct AllowSheet: View {
+    let projects: [String]
+    let allow: (String, Int, Date?) async -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var project = ""
+    @State private var perDay = 6
+    @State private var hasEnd = true
+    @State private var until = Date.now.addingTimeInterval(7 * 86400)
+    @State private var saving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Project", selection: $project) {
+                    ForEach(projects, id: \.self) { Text($0).tag($0) }
+                }
+                Stepper("\(perDay) tasks a day", value: $perDay, in: 1...50)
+                Toggle("Ends", isOn: $hasEnd)
+                if hasEnd {
+                    DatePicker("Until", selection: $until, in: Date.now..., displayedComponents: .date)
+                }
+            }
+            .navigationTitle("Allow a project")
+            .boardInlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Allow") {
+                        saving = true
+                        Task {
+                            if await allow(project, perDay, hasEnd ? until : nil) { dismiss() }
+                            saving = false
+                        }
+                    }
+                    .disabled(project.isEmpty || saving)
+                }
+            }
+            .onAppear { if project.isEmpty { project = projects.first ?? "" } }
+        }
     }
 }
 

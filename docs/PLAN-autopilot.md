@@ -104,7 +104,7 @@ Everything travels in the existing `Request::Board` JSON (no protocol change). N
 - `Op::Autopilot` → `Reply::Autopilot { on, machines: [{machine, slots, running: [task ids], five_hour: {used, resets}, weekly: {used, resets}, paused_until, why}], approvals: [Approval], next: Option<task id> }`. Usage `used` in percent, `resets` seconds since 1970.
 - `Op::AutopilotSet { on: bool }`, `Op::Allow { project, for: Option<Who>, per_day, until }` → `Reply::Added { id }`, `Op::Revoke { id }`. `Approval { id, project, for, per_day, until, used_today }`. Owner only; an agent gets an error.
 - Overview: `review: [Task]` (tasks in review, for the owner) and `autopilot: {on, running, free}` so the widget and the Board's header need no second call.
-- Pushes (D4 of PLAN-board): a task entering review pushes "#N delivered: <first line>" with `kind: board`, `task: N`, `category: review` (the app adds Accept / Revise actions for that category).
+- Pushes (D4 of PLAN-board): a task entering review pushes "#N delivered: <first line>". et-notify payload: `"aps": {"category": "review", …}`, top-level `"kind": "board"` and `"task": N` (a number). The app shows **Accept** and **Revise** (text input) on it and sends `{"do":"accept"}` / `{"do":"revise","text":…}` without opening.
 
 ## 5. Decisions (ACCEPTED 2026-12-18)
 
@@ -125,7 +125,7 @@ Everything travels in the existing `Request::Board` JSON (no protocol change). N
 | P0 | Owner accepts or changes D1–D7 | C | 5 min | DONE 2026-12-18: all accepted as proposed |
 | P1 | etd: capacity per machine (usage + slots + owner activity) in the Board's `Agent` records; `review` status and `etd task deliver`; Autopilot rules in the hook; `Stop` hook ending/blocking as in 3.4; budgets | A | 1½ days | todo |
 | P2 | etd: standing approvals (`etd autopilot allow/list/revoke`, Board ops), the dispatcher (3.3) with worktrees, pause on limits; tests with a fake clock | A | 1½ days | todo |
-| P3 | App: Autopilot card, Review section with Accept/Revise, Auto toggle, standing approvals screen, push actions; Mac Board window | B | 1½ days | todo |
+| P3 | App: Autopilot card, Review section with Accept/Revise, Auto toggle, standing approvals screen, push actions; Mac Board window | B | 1½ days | BUILT 2026-12-18 (et-ios), hidden until etd answers `autopilot`: Board → Autopilot card (machines, usage, next) → page with the on/off switch, machines, standing approvals (Allow a project…, swipe to revoke); To review section (swipe Accept); task page: delivery, Accept / Revise, Autopilot and Priority switches, branch; push category `review` with Accept / Revise actions; widget shows the review count. iPhone and Mac. Ships with the first etd that has P1 |
 | P4 | Owner turns it on for one project (et-ios) for 3 days, reviews deliveries from the phone | C | 3 days | todo |
 | P5 | Queue for the owner's own agents (3.4), coordinator (3.7), routines (3.8) | A, B | 2 days | todo |
 

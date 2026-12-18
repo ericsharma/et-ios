@@ -8,12 +8,14 @@ import Foundation
 typealias BoardWho = String
 
 struct BoardStatus: Decodable, Hashable, Sendable {
-    /// `open`, `doing`, `blocked`, `done`, `dropped`.
+    /// `open`, `doing`, `review`, `blocked`, `done`, `dropped`.
     var state: String
     var by: BoardWho?
     var since: UInt64?
     var why: String?
     var at: UInt64?
+    /// review: what the agent delivered (PLAN-autopilot §3.6).
+    var delivery: String?
 
     var closed: Bool { state == "done" || state == "dropped" }
 }
@@ -36,9 +38,13 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     var updated: UInt64
     var refs: [String]?
     var notes: [BoardNote]?
+    /// PLAN-autopilot: may run on its own; goes first; worktree branch.
+    var auto: Bool?
+    var priority: Bool?
+    var branch: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, body, project, status, by, created, updated, refs, notes
+        case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch
         case forWho = "for"
     }
 
@@ -99,12 +105,68 @@ struct BoardAgent: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// One login's usage window (PLAN-agents): percent used, reset time.
+struct BoardUsage: Decodable, Hashable, Sendable {
+    var used: Double
+    var resets: UInt64?
+}
+
+/// A machine as Autopilot sees it (PLAN-autopilot §3.1).
+struct AutopilotMachine: Decodable, Hashable, Sendable, Identifiable {
+    var machine: String
+    var slots: Int
+    var running: [UInt32]
+    var fiveHour: BoardUsage?
+    var weekly: BoardUsage?
+    var pausedUntil: UInt64?
+    var why: String?
+
+    var id: String { machine }
+
+    enum CodingKeys: String, CodingKey {
+        case machine, slots, running, weekly, why
+        case fiveHour = "five_hour"
+        case pausedUntil = "paused_until"
+    }
+}
+
+/// A standing approval (PLAN-autopilot §3.2).
+struct AutopilotApproval: Decodable, Hashable, Sendable, Identifiable {
+    var id: UInt32
+    var project: String
+    var forWho: BoardWho?
+    var perDay: Int
+    var until: UInt64?
+    var usedToday: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, project, until
+        case forWho = "for"
+        case perDay = "per_day"
+        case usedToday = "used_today"
+    }
+}
+
+/// The overview's short Autopilot line.
+struct AutopilotSummary: Decodable, Hashable, Sendable {
+    var on: Bool
+    var running: Int?
+    var free: Int?
+}
+
 /// `board::Reply`: one flat struct; `reply` says which fields are set.
 struct BoardReply: Decodable, Sendable {
     var reply: String
     var error: String?
     // overview
     var forYou: [BoardTask]?
+    var review: [BoardTask]?
+    // overview (summary); autopilot (`on`, machines, approvals, next)
+    var autopilot: AutopilotSummary?
+    var on: Bool?
+    var machines: [AutopilotMachine]?
+    var approvals: [AutopilotApproval]?
+    var next: UInt32?
     var agents: [BoardAgent]?
     var open: Int?
     var unread: Int?
@@ -122,6 +184,7 @@ struct BoardReply: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session
+        case review, autopilot, on, machines, approvals, next
         case forYou = "for_you"
     }
 }
@@ -145,6 +208,11 @@ enum BoardOp: Sendable {
     /// `task-<id>` (T4).
     case start(UInt32, on: String)
     case inbox(peek: Bool)
+    // PLAN-autopilot §4.1 (owner only)
+    case autopilot
+    case autopilotSet(on: Bool)
+    case allow(project: String, forWho: BoardWho?, perDay: Int, until: UInt64?)
+    case revoke(UInt32)
 
     var json: String {
         let op: [String: Any]
@@ -161,6 +229,14 @@ enum BoardOp: Sendable {
             op = tell
         case .start(let id, let on): op = ["op": "start", "id": id, "on": on]
         case .inbox(let peek): op = ["op": "inbox", "peek": peek]
+        case .autopilot: op = ["op": "autopilot"]
+        case .autopilotSet(let on): op = ["op": "autopilot_set", "on": on]
+        case .allow(let project, let forWho, let perDay, let until):
+            var allow: [String: Any] = ["op": "allow", "project": project, "per_day": perDay]
+            if let forWho { allow["for"] = forWho }
+            if let until { allow["until"] = until }
+            op = allow
+        case .revoke(let id): op = ["op": "revoke", "id": id]
         }
         let ask: [String: Any] = ["by": ["kind": "you"], "op": op]
         let data = (try? JSONSerialization.data(withJSONObject: ask)) ?? Data()
@@ -175,6 +251,11 @@ enum BoardChange: Sendable {
     case reopen
     case give(to: BoardWho)
     case note(String)
+    // PLAN-autopilot §3.6
+    case accept
+    case revise(String)
+    case auto(Bool)
+    case priority(Bool)
 
     var json: [String: Any] {
         switch self {
@@ -183,6 +264,10 @@ enum BoardChange: Sendable {
         case .reopen: ["do": "reopen"]
         case .give(let to): ["do": "give", "to": to]
         case .note(let text): ["do": "note", "text": text]
+        case .accept: ["do": "accept"]
+        case .revise(let text): ["do": "revise", "text": text]
+        case .auto(let on): ["do": "auto", "on": on]
+        case .priority(let on): ["do": "priority", "on": on]
         }
     }
 }

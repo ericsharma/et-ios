@@ -33,6 +33,26 @@ final class Push: NSObject {
         var board = false
     }
 
+    /// A Board push in category `review` (PLAN-autopilot §3.6): Accept, or
+    /// Revise with typed text, without opening the app.
+    static let reviewCategory = "review"
+
+    /// Set by AppModel: runs a Board change for an action on a push.
+    var onBoardAction: ((UInt32, BoardChange) -> Void)? {
+        didSet {
+            if let onBoardAction, let (id, change) = pendingAction {
+                pendingAction = nil
+                onBoardAction(id, change)
+            }
+        }
+    }
+    private var pendingAction: (UInt32, BoardChange)?
+
+    func boardAction(_ id: UInt32, _ change: BoardChange) {
+        Push.trace("board action #\(id) handler=\(onBoardAction != nil)")
+        if let onBoardAction { onBoardAction(id, change) } else { pendingAction = (id, change) }
+    }
+
     /// Set by AppModel; until then a tap is kept in `pendingOpen`.
     var onOpen: ((OpenRequest) -> Void)? {
         didSet {
@@ -89,6 +109,12 @@ final class Push: NSObject {
     /// not delivered to us.
     func becomeDelegate() {
         UNUserNotificationCenter.current().delegate = self
+        let accept = UNNotificationAction(identifier: "accept", title: "Accept", options: [.authenticationRequired])
+        let revise = UNTextInputNotificationAction(identifier: "revise", title: "Revise", options: [.authenticationRequired],
+                                                   textInputButtonTitle: "Send", textInputPlaceholder: "What to change")
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: Push.reviewCategory, actions: [accept, revise], intentIdentifiers: []),
+        ])
     }
 
     func register() {
@@ -122,8 +148,23 @@ extension Push: UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let request = Push.request(from: response.notification.request.content.userInfo)
+        let info = response.notification.request.content.userInfo
+        let request = Push.request(from: info)
         nonisolated(unsafe) let done = completionHandler
+        // Accept / Revise on a review push: no window to open.
+        let task = (info["task"] as? NSNumber)?.uint32Value
+        let change: BoardChange? = switch response.actionIdentifier {
+        case "accept": .accept
+        case "revise": (response as? UNTextInputNotificationResponse).map { .revise($0.userText) }
+        default: nil
+        }
+        if let task, let change {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { Push.shared.boardAction(task, change) }
+                done()
+            }
+            return
+        }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 Push.trace("didReceive tap")
