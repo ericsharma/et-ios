@@ -1,6 +1,6 @@
 # Plan: open home LAN web pages from E.T.
 
-Status: 2026-12-17. PROPOSED. Phase 2 of nixos-config `docs/plans/own-iroh-network.md` (Tailscale is gone; etd on our own relays is the way in). Work split as in [PLAN-files.md](PLAN-files.md): **A** = the trigkey Claude session (etd, et-link, nixos-config), **B** = the Mac agent (apps, builds), **C** = the owner (tests).
+Status: 2026-12-18. DONE (L1–L5; owner checked every LAN page over LTE). Phase 2 of nixos-config `docs/plans/own-iroh-network.md` (Tailscale is gone; etd on our own relays is the way in). Work split as in [PLAN-files.md](PLAN-files.md): **A** = the trigkey Claude session (etd, et-link, nixos-config), **B** = the Mac agent (apps, builds), **C** = the owner (tests).
 
 ## 1. Goal
 
