@@ -114,9 +114,14 @@ struct BoardReply: Decodable, Sendable {
     var task: BoardTask?
     // task, inbox
     var messages: [BoardMessage]?
+    /// told: what waking did (empty: nothing to do).
+    var wake: String?
+    // started
+    var machine: String?
+    var session: String?
 
     enum CodingKeys: String, CodingKey {
-        case reply, error, agents, open, unread, tasks, task, messages
+        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session
         case forYou = "for_you"
     }
 }
@@ -133,7 +138,12 @@ enum BoardOp: Sendable {
     case show(UInt32)
     case add(title: String, body: String, forWho: BoardWho)
     case change(UInt32, BoardChange)
-    case tell(to: BoardWho, task: UInt32?, text: String)
+    /// `wake`: if the agent is done or idle, etd types a line into its
+    /// session so it reads the message now (T4).
+    case tell(to: BoardWho, task: UInt32?, text: String, wake: Bool)
+    /// A new agent on machine `on` works on task `id`, in manymux session
+    /// `task-<id>` (T4).
+    case start(UInt32, on: String)
     case inbox(peek: Bool)
 
     var json: String {
@@ -145,10 +155,11 @@ enum BoardOp: Sendable {
         case .add(let title, let body, let forWho):
             op = ["op": "add", "task": ["title": title, "body": body, "for": forWho]]
         case .change(let id, let change): op = ["op": "change", "id": id, "change": change.json]
-        case .tell(let to, let task, let text):
-            var tell: [String: Any] = ["op": "tell", "to": to, "text": text]
+        case .tell(let to, let task, let text, let wake):
+            var tell: [String: Any] = ["op": "tell", "to": to, "text": text, "wake": wake]
             if let task { tell["task"] = task }
             op = tell
+        case .start(let id, let on): op = ["op": "start", "id": id, "on": on]
         case .inbox(let peek): op = ["op": "inbox", "peek": peek]
         }
         let ask: [String: Any] = ["by": ["kind": "you"], "op": op]

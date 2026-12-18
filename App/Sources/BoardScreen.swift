@@ -2,7 +2,8 @@ import SwiftUI
 
 /// ⋯ → Board (PLAN-board T3): what is for you, what each agent does, the
 /// open tasks by project, and messages to you. A task page has the thread,
-/// Reply, Done, Give to and Drop.
+/// Reply, Start, Done, Give to and Drop. A message from here wakes an idle
+/// agent (T4).
 struct BoardScreen: View {
     let session: SessionController
     let done: () -> Void
@@ -64,7 +65,13 @@ struct BoardScreen: View {
             .navigationTitle("Board")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: UInt32.self) { id in
-                TaskPage(board: board, id: id)
+                TaskPage(board: board, id: id, machines: session.machines.map(\.name)) { machine, name in
+                    // A session just started: list it first, so the page keeps it.
+                    Task {
+                        await session.refreshMachines()
+                        openSession(machine: machine, name: name)
+                    }
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done", action: done) }
@@ -83,6 +90,19 @@ struct BoardScreen: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if let notice = board.notice {
+                Text(notice)
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.bottom, 16)
+                    .task(id: notice) {
+                        try? await Task.sleep(for: .seconds(3))
+                        if board.notice == notice { board.notice = nil }
+                    }
+            }
+        }
         .task { await board.watch() }
     }
 
@@ -96,7 +116,11 @@ struct BoardScreen: View {
     }
 
     private func open(_ agent: BoardAgent) {
-        session.openMm(machine: agent.machine, name: agent.session)
+        openSession(machine: agent.machine, name: agent.session)
+    }
+
+    private func openSession(machine: String, name: String) {
+        session.openMm(machine: machine, name: name)
         done()
     }
 }
@@ -110,6 +134,8 @@ final class BoardModel {
     private(set) var inbox: [BoardMessage] = []
     private(set) var loaded = false
     var error: String?
+    /// A short line over the screen ("Woke trigkey/claude").
+    var notice: String?
     private let host: () -> IrohHost?
     private let log: (String) -> Void
 
@@ -178,9 +204,21 @@ final class BoardModel {
         await run(.change(id, change), "change #\(id)")
     }
 
+    /// The owner's tap is the go-ahead to wake an idle agent (D3), so every
+    /// message from the app asks etd to wake it.
     @discardableResult
     func tell(to: BoardWho, task: UInt32?, text: String) async -> Bool {
-        await run(.tell(to: to, task: task, text: text), "message to \(to)") != nil
+        guard let reply = await run(.tell(to: to, task: task, text: text, wake: true), "message to \(to)") else { return false }
+        notice = reply.wake.flatMap { $0.isEmpty ? nil : $0 } ?? "Sent to \(to)"
+        return true
+    }
+
+    /// A new agent on `machine` for task `id`; returns its manymux session.
+    func start(_ id: UInt32, on machine: String) async -> (machine: String, session: String)? {
+        guard let reply = await run(.start(id, on: machine), "start #\(id)"),
+              let machine = reply.machine, let session = reply.session else { return nil }
+        log("Board: started #\(id) on \(machine) (\(session))")
+        return (machine, session)
     }
 
     @discardableResult
@@ -204,6 +242,8 @@ final class BoardModel {
 private struct TaskPage: View {
     let board: BoardModel
     let id: UInt32
+    let machines: [String]
+    let openSession: (String, String) -> Void
     @State private var task: BoardTask?
     @State private var messages: [BoardMessage] = []
     @State private var reply = ""
@@ -253,6 +293,16 @@ private struct TaskPage: View {
                     if task.status.closed {
                         Button("Reopen", systemImage: "arrow.uturn.backward") { act(.reopen) }
                     } else {
+                        if task.status.state != "doing" {
+                            Menu("Start", systemImage: "play.circle") {
+                                Section("Start an agent on") {
+                                    ForEach(machines, id: \.self) { machine in
+                                        Button(machine) { start(on: machine) }
+                                    }
+                                }
+                            }
+                            Spacer()
+                        }
                         Button("Done", systemImage: "checkmark.circle") { act(.done(note: takeReply())) }
                         Spacer()
                         Menu("Give to", systemImage: "arrowshape.turn.up.right") {
@@ -290,6 +340,15 @@ private struct TaskPage: View {
         Task {
             await board.change(id, change)
             await load()
+        }
+    }
+
+    private func start(on machine: String) {
+        Task {
+            guard let started = await board.start(id, on: machine) else { return }
+            // etd makes the manymux session after it answers.
+            try? await Task.sleep(for: .seconds(2))
+            openSession(started.machine, started.session)
         }
     }
 
