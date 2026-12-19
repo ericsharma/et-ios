@@ -40,6 +40,7 @@ terminal.
 3. **Dev info out of the chrome.** Build label and connection path go to the menu footer.
 4. **One toast at a time**, one style, highest priority wins: connection > bell > summary > upload > notice.
 5. **Same layout on iPad and Mac**: sidebar open → no tabs; sidebar hidden → tabs.
+6. **One list of agents**: the Board (U8).
 
 ## 3. Changes
 
@@ -56,10 +57,11 @@ terminal.
 | M2 | Mac: tab row only with the sidebar hidden | DONE |
 | M3 | Mac: Agents in its own window (⌘⇧A), like Board and Logbook | DONE |
 | M4 | Mac: Files section collapsible, closed by default; no "No sessions" rows | DONE |
+| U8 | Board takes in Agents (owner's yes): agent rows get model and context, agents with no Board hook are listed too, a Usage section has each login's 5h and weekly meters; Board → Usage has resets, machines, what works. The Agents screen, ⋯ → Agents, the Mac's Agents row and window (⌘⇧A) are gone; the Mac's Board row has the fullest 5h meter | DONE |
 
 ## 4. Left as is, on purpose
 
 - **The iOS key row** (✎ ⌶ ⋯ · mic · paste ✨ ⏎): it is the main input and each button is used.
 - **The Mac input bar**: styled like the iOS key row at the owner's request (a508b35).
-- **Board, Agents and Logbook stay three screens.** They overlap (each lists running agents), but merging them changes what they are. Open question for the owner.
+- **Logbook stays apart from the Board.** It is the history of each session (transcripts); the Board is what happens now.
 - **tmux mode and SSH servers** stay, one level down (⋯ → tmux sessions; server list). Open question: remove them?

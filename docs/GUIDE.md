@@ -7,7 +7,8 @@ E.T. puts your tmux session on iPhone and iPad: every tmux window is its own ful
 ## Where things are
 
 - **Header:** ‹ back to Machines, the machine (tap to move), the session, the speaker, and ⋯.
-- **⋯ menu:** New session · Board, Agents, Logbook, Files, Browser, tmux sessions · Settings · the build.
+- **⋯ menu:** New session · Board, Logbook, Files, Browser, tmux sessions · Settings · the build.
+- **Board:** what waits on you, every agent (model and context), each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
 - **Settings:** Network, Dictation words, Read aloud, This device's key, Debug log, Servers.
 - **Toasts:** one at a time over the terminal; the connection comes first, then bells, summaries, uploads.
 

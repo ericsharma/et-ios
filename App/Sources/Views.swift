@@ -311,8 +311,8 @@ struct SessionView: View {
     @State private var showLog = false
     @State private var showSettings = false
     @State private var showLogbook = false
-    @State private var showAgents = false
-    /// Made on first use (PLAN-agents).
+    /// Made on first use (PLAN-agents); the Board and the strip over a
+    /// terminal show it.
     @State private var agents: Agents?
     @State private var showFiles = false
     @State private var showBrowser = false
@@ -408,7 +408,7 @@ struct SessionView: View {
             BrowserScreen(session: session) { showBrowser = false }
         }
         .fullScreenCover(isPresented: $showBoard) {
-            BoardScreen(session: session) { showBoard = false }
+            BoardScreen(session: session, agents: agents) { showBoard = false }
         }
         .onChange(of: session.state) { _, state in
             // Connected: the widget's "For you" gets fresh (PLAN-board T6).
@@ -423,11 +423,6 @@ struct SessionView: View {
         }
         .fullScreenCover(isPresented: $showLogbook) {
             LogbookScreen(session: session) { showLogbook = false }
-        }
-        .sheet(isPresented: $showAgents) {
-            if let agents {
-                AgentsScreen(agents: agents, open: { session.openMm(machine: $0.machine, name: $0.mmSession) }) { showAgents = false }
-            }
         }
         .onAppear {
             if agents == nil, session.server.isIroh {
@@ -514,7 +509,6 @@ struct SessionView: View {
                 let ready = session.state == .connected && session.mode == .manymux
                 Section {
                     Button(boardTitle, systemImage: "checklist") { showBoard = true }.disabled(!ready)
-                    Button("Agents", systemImage: "person.2.wave.2") { showAgents = true }.disabled(!ready)
                     Button("Logbook", systemImage: "book.pages") { showLogbook = true }.disabled(!ready)
                     Button("Files", systemImage: "folder") { showFiles = true }.disabled(!ready)
                     Button("Browser", systemImage: "globe") { showBrowser = true }.disabled(!ready)

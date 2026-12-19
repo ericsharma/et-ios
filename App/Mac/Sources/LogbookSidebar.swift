@@ -65,32 +65,19 @@ struct PlaceRow<Trailing: View>: View {
 }
 
 /// Brings a main window forward with the session, or opens one: what the
-/// Board, Logbook and Agents windows do to show a terminal.
+/// Board and Logbook windows do to show a terminal.
 @MainActor
 func showInMainWindow(_ ref: SessionRef, fleet: Fleet, openWindow: OpenWindowAction) {
-    let others = ["Board", "Logbook", "Agents", "Debug Log", "Send Files"]
-    let main = NSApp.windows.first { $0.isVisible && !others.contains($0.title) && $0.contentView != nil }
+    // The Board window takes the title of its page: a task is "#12".
+    let others = ["Board", "Usage", "Autopilot", "Logbook", "Debug Log", "Send Files"]
+    let main = NSApp.windows.first {
+        $0.isVisible && !others.contains($0.title) && !$0.title.hasPrefix("#") && $0.contentView != nil
+    }
     if let main {
         fleet.requestedRef = ref
         main.makeKeyAndOrderFront(nil)
     } else {
         openWindow(value: ref)
-    }
-}
-
-/// The Agents window (⌘⇧A, PLAN-ui-cleanup M3): beside the terminals, as
-/// the Board and the Logbook are.
-struct AgentsScene: View {
-    @Environment(Fleet.self) private var fleet
-    @Environment(Logbook.self) private var logbook
-    @Environment(Agents.self) private var agents
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        AgentsPage(agents: agents, title: { logbook.title(for: $0) }) { agent in
-            showInMainWindow(SessionRef(machine: agent.machine, name: agent.mmSession), fleet: fleet, openWindow: openWindow)
-        }
-        .frame(minWidth: 560, minHeight: 420)
     }
 }
 

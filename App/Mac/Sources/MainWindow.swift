@@ -32,7 +32,7 @@ struct MainWindow: View {
         .navigationTitle(title)
         .navigationSubtitle(selection.map { Nicknames.shared.machine($0.machine) } ?? "")
         .toolbar {
-            // Board, Agents and Logbook are at the top of the sidebar.
+            // Board and Logbook are at the top of the sidebar.
             ToolbarItem(placement: .primaryAction) {
                 Button { showingNewSession = true } label: { Label("New Session", systemImage: "plus") }
                     .help("New Session (⌘T)")
@@ -170,7 +170,6 @@ struct Sidebar: View {
             // Places first, then machines (PLAN-ui-cleanup M1).
             Section {
                 BoardRow()
-                AgentsRow()
                 LogbookRow()
             }
             ForEach(fleet.machines) { machine in

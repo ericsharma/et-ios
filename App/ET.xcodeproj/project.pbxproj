@@ -39,7 +39,6 @@
 		44546852A16838D9010F6492 /* ETCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3EC677F4C4423E9C7AF25E72 /* ETCore */; };
 		45D6BA62083244C784927078 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAC2C774B86C691F339F5290 /* Views.swift */; };
 		47F9FA3B055E526E99C3DF25 /* SharedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 897E5EE0F90FB3B7D643E059 /* SharedFiles.swift */; };
-		485C6E8BDAB4AE9A181C3497 /* AgentsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31125BEB034B6160FB029BEA /* AgentsScreen.swift */; };
 		4CF65DB10F288E2D0C2D525B /* Bars.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19174F7966F0E207A7456BC3 /* Bars.swift */; };
 		4DF3AA0D24902CEB937B800B /* BoardWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28A6CA23F275C4DF3AB4A33 /* BoardWindow.swift */; };
 		5513D8628FF9265A5B7C110D /* DebugHooks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6567BD006FC3985DF01BE526 /* DebugHooks.swift */; };
@@ -111,6 +110,7 @@
 		DF9A73EF91362295DA409858 /* BoardTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57F6FFFF0C0B5C9E37662DBE /* BoardTypes.swift */; };
 		E2E339472FEE44A38543E597 /* AgentsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7822CB1BC190CADBE6753CDF /* AgentsViews.swift */; };
 		E3F3A6EA309793FC5CA41A49 /* AgentsSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67BBBCF122B2B719B031933F /* AgentsSidebar.swift */; };
+		E3F5BE6C2A9DBD6487B1E935 /* SessionAgentStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760116F01416D4C746323B71 /* SessionAgentStrip.swift */; };
 		E82A4932EA0D6AFA8F92AF9E /* Nicknames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BAEF5D9D9F6E2D1930C94BD /* Nicknames.swift */; };
 		E8DCE9C2F73F714AE6BBCAA6 /* LogbookTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCA81B266760544B175CB11 /* LogbookTypes.swift */; };
 		E9E11AA1FFD106C37C885F01 /* LogbookReportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDB766205ACA88AFE4503F86 /* LogbookReportViews.swift */; };
@@ -170,7 +170,6 @@
 		23D00D38126433369DDB5E17 /* Copilot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Copilot.swift; sourceTree = "<group>"; };
 		2DCA81B266760544B175CB11 /* LogbookTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookTypes.swift; sourceTree = "<group>"; };
 		2FB084C598E7F12E8BD77447 /* Agents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agents.swift; sourceTree = "<group>"; };
-		31125BEB034B6160FB029BEA /* AgentsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentsScreen.swift; sourceTree = "<group>"; };
 		36A4263F016A81FE6C5B2B5E /* Overview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Overview.swift; sourceTree = "<group>"; };
 		36C085050613D51A5F16E4D3 /* ShareView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareView.swift; sourceTree = "<group>"; };
 		389A9BBF5EFCF6530DE86D47 /* LogbookFriction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookFriction.swift; sourceTree = "<group>"; };
@@ -200,6 +199,7 @@
 		6FBEC799A622722D593EB86B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		747ECEA05C1D9344EE1626D8 /* LogbookViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookViews.swift; sourceTree = "<group>"; };
 		75096092B60CEDCA629164FC /* FileSendViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSendViews.swift; sourceTree = "<group>"; };
+		760116F01416D4C746323B71 /* SessionAgentStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionAgentStrip.swift; sourceTree = "<group>"; };
 		775D2BD71278DE9B66655A0C /* EtLink */ = {isa = PBXFileReference; lastKnownFileType = folder; name = EtLink; path = ../Vendor/etd/apple/EtLink; sourceTree = SOURCE_ROOT; };
 		7822CB1BC190CADBE6753CDF /* AgentsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentsViews.swift; sourceTree = "<group>"; };
 		84694A6364E84BA9ACFD2E2B /* FilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesView.swift; sourceTree = "<group>"; };
@@ -373,7 +373,6 @@
 		8CC7CBC42751C95F504943AC /* Sources */ = {
 			isa = PBXGroup;
 			children = (
-				31125BEB034B6160FB029BEA /* AgentsScreen.swift */,
 				AB367F7DC192EBCCA06508BC /* AppModel.swift */,
 				C0701240A03FC823C619920C /* BoardRefresh.swift */,
 				D6CC926EA4B9A09DBF169449 /* BoardScreen.swift */,
@@ -390,6 +389,7 @@
 				D3251CE9C9BA08235AF09F96 /* Push.swift */,
 				68B7189D418370DCE2A29810 /* QRScanner.swift */,
 				9FE7D921D5CAA4506B3FD10C /* SelectMode.swift */,
+				760116F01416D4C746323B71 /* SessionAgentStrip.swift */,
 				0B7EB4283A5F1B4E8DAE0DCE /* SessionController.swift */,
 				D4B240045A63A4ACF76F2A19 /* SettingsScreen.swift */,
 				DD862AA08B0790FEA8C32121 /* Speaker.swift */,
@@ -730,7 +730,6 @@
 			files = (
 				8048738618DF677BB649CB7C /* AgentProfiles.swift in Sources */,
 				A1E2E857AFDCDADAE26AEBF0 /* Agents.swift in Sources */,
-				485C6E8BDAB4AE9A181C3497 /* AgentsScreen.swift in Sources */,
 				E2E339472FEE44A38543E597 /* AgentsViews.swift in Sources */,
 				66C925D75EC77293B6451EAB /* AppInfo.swift in Sources */,
 				7B7A1AB52E7AAEB0D5283959 /* AppModel.swift in Sources */,
@@ -764,6 +763,7 @@
 				3A3285F4C8B435AFADFA4F39 /* Push.swift in Sources */,
 				31F3F13EE8608AD5117FAEC7 /* QRScanner.swift in Sources */,
 				39EA59E5D48AE69A7807B9A0 /* SelectMode.swift in Sources */,
+				E3F5BE6C2A9DBD6487B1E935 /* SessionAgentStrip.swift in Sources */,
 				5DDBE00FB490CBC8C3CE2B31 /* SessionController.swift in Sources */,
 				2BA4BFB56BFFDCDE69626339 /* SettingsScreen.swift in Sources */,
 				EBD84653806CD1F4B3F10156 /* ShareStore.swift in Sources */,

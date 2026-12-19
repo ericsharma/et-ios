@@ -4,12 +4,15 @@ import WidgetKit
 #endif
 
 /// The Board (PLAN-board T3, T4): what is for you, what each agent does,
-/// the open tasks by project, and messages to you. A task page has the
-/// thread, Reply, Start, Done, Give to and Drop. A message from here wakes
-/// an idle agent. The iPhone shows it full screen (⋯ → Board), the Mac in
-/// its own window (⌘⇧B).
+/// the logins' usage, the open tasks by project, and messages to you. A
+/// task page has the thread, Reply, Start, Done, Give to and Drop. A
+/// message from here wakes an idle agent. The iPhone shows it full screen
+/// (⋯ → Board), the Mac in its own window (⌘⇧B). It took in the Agents
+/// screen (PLAN-ui-cleanup U8): Usage has the rest.
 struct BoardView: View {
     let board: BoardModel
+    /// Every machine's agent processes and logins; nil off an iroh server.
+    var agents: Agents?
     let machines: () -> [String]
     /// Opens a manymux session; `fresh`: just started, so list it first.
     let openSession: (_ machine: String, _ name: String, _ fresh: Bool) -> Void
@@ -56,10 +59,12 @@ struct BoardView: View {
                         }
                     }
                 }
-                if !board.agents.isEmpty {
+                if !board.agents.isEmpty || !unlisted.isEmpty {
                     Section("Agents") {
                         ForEach(board.agents) { agent in
-                            Button { open(agent) } label: { BoardAgentRow(agent: agent) }
+                            Button { open(agent) } label: {
+                                BoardAgentRow(agent: agent, process: agents?.agent(machine: agent.machine, mmSession: agent.session))
+                            }
                                 .buttonStyle(.plain)
                                 .swipeActions {
                                     Button("Message", systemImage: "text.bubble") { messaging = agent }.tint(.blue)
@@ -68,6 +73,19 @@ struct BoardView: View {
                                     Button("Open session", systemImage: "terminal") { open(agent) }
                                     Button("Message", systemImage: "text.bubble") { messaging = agent }
                                 }
+                        }
+                        ForEach(unlisted) { agent in
+                            Button { openSession(agent.machine, agent.mmSession, false) } label: { ProcessRow(agent: agent) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if let agents {
+                    Section("Usage") {
+                        // A login E.T. cannot read is a note on the Usage page.
+                        ForEach(agents.accounts.filter { $0.account.email != nil }) { LoginRow(usage: $0) }
+                        NavigationLink { UsagePage(agents: agents) } label: {
+                            Text(agents.accounts.isEmpty ? "Logins and machines" : "Resets, machines, what works")
                         }
                     }
                 }
@@ -118,6 +136,14 @@ struct BoardView: View {
             }
         }
         .task { await board.watch() }
+        .task { await agents?.watch() }
+    }
+
+    /// Running agents the Board does not list (no Board hook, e.g. Codex).
+    private var unlisted: [Agents.Agent] {
+        guard let agents else { return [] }
+        let listed = Set(board.agents.map(\.name))
+        return agents.running.filter { !listed.contains("\($0.machine)/\($0.mmSession)") }
     }
 
     private func taskLink(_ task: BoardTask) -> some View {
@@ -633,6 +659,8 @@ private struct TaskRow: View {
 
 private struct BoardAgentRow: View {
     let agent: BoardAgent
+    /// The same agent in its machine's process list: model and context.
+    var process: Agents.Agent?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -642,7 +670,7 @@ private struct BoardAgentRow: View {
                 Spacer()
                 Text(boardAgo(agent.seen)).font(.caption).foregroundStyle(.secondary)
             }
-            let what = [agent.state, agent.project].compactMap { $0 }.filter { !$0.isEmpty }
+            let what = [agent.state, agent.project, process?.modelName, process?.contextText].compactMap { $0 }.filter { !$0.isEmpty }
             if !what.isEmpty {
                 Text(what.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
             }
@@ -658,6 +686,25 @@ private struct BoardAgentRow: View {
         case "needs-you": .orange
         case "done": .blue
         default: .gray
+        }
+    }
+}
+
+/// A running agent the Board does not list, in the shape of its rows.
+private struct ProcessRow: View {
+    let agent: Agents.Agent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Circle().fill(agent.status == "busy" ? .green : .gray).frame(width: 8, height: 8)
+                Text("\(agent.machine)/\(agent.mmSession)").font(.body.monospaced())
+                Spacer()
+                if let profile = agent.profile { AgentMark(profile: profile, size: 14) }
+            }
+            let what = [agent.status, agent.modelName, agent.contextText, LogbookSession.tilde(agent.cwd)]
+            Text(what.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 }

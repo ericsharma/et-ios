@@ -86,21 +86,12 @@ struct ETMacApp: App {
         .keyboardShortcut("l", modifiers: [.command, .shift])
         .handlesExternalEvents(matching: [])
 
-        // PLAN-ui-cleanup M3: every agent and its limits, beside the terminals.
-        Window("Agents", id: "agents") {
-            AgentsScene()
-                .environment(fleet)
-                .environment(logbook)
-                .environment(agents)
-        }
-        .defaultSize(width: 980, height: 720)
-        .keyboardShortcut("a", modifiers: [.command, .shift])
-        .handlesExternalEvents(matching: [])
-
-        // PLAN-board: the tasks and the agents, beside the terminals.
+        // PLAN-board: the tasks, the agents and their usage, beside the
+        // terminals.
         Window("Board", id: "board") {
             BoardScene()
                 .environment(fleet)
+                .environment(agents)
         }
         .defaultSize(width: 720, height: 760)
         .keyboardShortcut("b", modifiers: [.command, .shift])

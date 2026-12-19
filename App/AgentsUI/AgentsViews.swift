@@ -64,7 +64,7 @@ struct UsageBar: View {
 
 // MARK: - Page parts
 
-/// One look for every block of the Agents page.
+/// One look for every block of the Usage page.
 private extension View {
     func agentsCard() -> some View {
         padding(14)
@@ -173,7 +173,7 @@ struct AccountCard: View {
                     .menuIndicator(.hidden)
                     .buttonStyle(.plain)
                     .fixedSize()
-                    .help("Hide this login (an old one) from the Agents page")
+                    .help("Hide this login (an old one) from the Board")
                 }
             }
             if usage.limits.isEmpty {
@@ -293,14 +293,41 @@ struct AgentRow: View {
     }
 }
 
-/// Every machine's agents, the logins they use with their limits, and
-/// what E.T. can do with each agent where.
-struct AgentsPage: View {
+/// A login in one row of the Board: who, and its first two meters
+/// (5-hour and weekly). Two lines when one is too narrow.
+struct LoginRow: View {
+    let usage: Agents.AccountUsage
+
+    private var profile: AgentProfile? { AgentProfile.profile(id: usage.agent) }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { who; Spacer(minLength: 8); meters }
+            VStack(alignment: .leading, spacing: 4) { who; meters.padding(.leading, 28) }
+        }
+    }
+
+    private var who: some View {
+        HStack(spacing: 10) {
+            if let profile { AgentMark(profile: profile, size: 18) }
+            Text(usage.account.email ?? usage.machines.map(Nicknames.shared.machine).joined(separator: ", "))
+                .lineLimit(1).truncationMode(.middle)
+        }
+    }
+
+    @ViewBuilder private var meters: some View {
+        if usage.limits.isEmpty {
+            Text(usage.usageError ?? "No usage yet").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        } else {
+            HStack(spacing: 12) { ForEach(usage.limits.prefix(2)) { UsageMeter(limit: $0, compact: true) } }
+        }
+    }
+}
+
+/// Board → Usage (PLAN-ui-cleanup U8): each login with every limit and
+/// when it resets, the machines that did not answer, and what works where.
+struct UsagePage: View {
     let agents: Agents
-    /// Claude's title for an agent (from the Logbook), if known.
-    var title: (Agents.Agent) -> String? = { _ in nil }
-    /// Opens the agent's terminal.
-    let open: (Agents.Agent) -> Void
 
     var body: some View {
         ScrollView {
@@ -314,8 +341,8 @@ struct AgentsPage: View {
                                                description: Text("No machine of the network is connected."))
                     }
                 } else {
-                    running
                     usage
+                    machines
                     if !agents.installed.isEmpty {
                         AgentsBlock(title: "What works", subtitle: "per machine") {
                             WhatWorks(installed: agents.installed)
@@ -327,106 +354,51 @@ struct AgentsPage: View {
             .frame(maxWidth: 1100, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .navigationTitle("Usage")
+        .boardInlineTitle()
         .task { await agents.watch() }
     }
 
-    // MARK: Header
-
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                // The window or the navigation bar says "Agents".
-                HStack(spacing: 8) {
-                    chip("\(agents.running.count) running", systemImage: "terminal")
-                    chip("\(agents.running.filter { $0.status == "busy" }.count) busy", systemImage: "bolt.fill", tint: .green)
-                    if let tightest {
-                        chip("\(tightest.profile.shortName) \(tightest.limit.compactLabel) \(Int(tightest.limit.percent.rounded()))%",
-                             systemImage: "gauge.with.dots.needle.67percent",
-                             tint: tightest.limit.percent >= 90 ? .red : tightest.limit.percent >= 70 ? .orange : .secondary)
-                            .help("The most used limit: \(tightest.account)")
-                    }
-                    let problems = problems
-                    if !problems.isEmpty {
-                        chip("\(problems.count) to look at", systemImage: "exclamationmark.triangle.fill", tint: .orange)
-                            .help(problems.joined(separator: "\n"))
-                    }
-                }
+        HStack {
+            if let refreshed = agents.refreshed {
+                Text("Updated \(refreshed.formatted(date: .omitted, time: .shortened))")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 6) {
-                Button {
-                    Task { await agents.refresh() }
-                } label: {
-                    if agents.refreshing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label("Refresh", systemImage: "arrow.clockwise")
-                    }
-                }
-                .disabled(agents.refreshing)
-                if let refreshed = agents.refreshed {
-                    Text("Updated \(refreshed.formatted(date: .omitted, time: .shortened))")
-                        .font(.caption2).foregroundStyle(.secondary)
+            Button {
+                Task { await agents.refresh() }
+            } label: {
+                if agents.refreshing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label("Refresh", systemImage: "arrow.clockwise")
                 }
             }
+            .disabled(agents.refreshing)
         }
     }
 
-    private func chip(_ text: String, systemImage: String, tint: Color = .secondary) -> some View {
-        Label(text, systemImage: systemImage)
-            .font(.caption.weight(.medium))
-            .labelStyle(ChipLabelStyle(tint: tint))
-            .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(.quaternary.opacity(0.5), in: Capsule())
-    }
+    // MARK: Machines
 
-    /// The most used limit of all shown logins.
-    private var tightest: (limit: Agents.Limit, profile: AgentProfile, account: String)? {
-        agents.accounts.flatMap { usage in
-            usage.limits.compactMap { limit in
-                AgentProfile.profile(id: usage.agent).map { (limit, $0, usage.account.email ?? usage.id) }
-            }
-        }
-        .max { $0.0.percent < $1.0.percent }
-    }
-
-    /// Machines that did not answer, and shown logins with no limits.
-    private var problems: [String] {
-        agents.machines.compactMap { machine in machine.error.map { "\(Nicknames.shared.machine(machine.name)): \($0)" } }
-            + agents.accounts.filter { $0.limits.isEmpty && $0.usageError != nil }.map {
-                "\($0.account.email ?? AgentProfile.profile(id: $0.agent)?.name ?? $0.id): \($0.usageError ?? "")"
-            }
-    }
-
-    // MARK: Running now
-
-    private var running: some View {
-        let withAgents = agents.machines.filter { machine in machine.agents.contains { !$0.isOrphan } }
-        let quiet = agents.machines.filter { machine in machine.error == nil && !machine.agents.contains { !$0.isOrphan } }
+    /// Machines that did not answer, and agents whose session ended.
+    @ViewBuilder private var machines: some View {
         let failed = agents.machines.filter { $0.error != nil }
-        return AgentsBlock(title: "Running now", subtitle: "tap to open its terminal") {
-            VStack(alignment: .leading, spacing: 0) {
-                if withAgents.isEmpty {
-                    Text("No agent runs in a session.").font(.callout).foregroundStyle(.secondary).padding(.vertical, 6)
-                }
-                ForEach(Array(withAgents.enumerated()), id: \.element.id) { index, machine in
-                    if index > 0 { Divider().padding(.vertical, 8) }
-                    machineBlock(machine)
-                }
-                if !failed.isEmpty || !quiet.isEmpty {
-                    Divider().padding(.vertical, 8)
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(failed) { machine in
-                            AgentsNotice(text: "\(Nicknames.shared.machine(machine.name)): \(machine.error ?? "")" + Self.fix(for: machine.error))
-                        }
-                        if !quiet.isEmpty {
-                            AgentsNotice(text: "Nothing running on " + quiet.map { Nicknames.shared.machine($0.name) }.joined(separator: ", "),
-                                         systemImage: "moon.zzz", tint: .secondary)
-                        }
+        let orphaned = agents.machines.filter { $0.agents.contains(where: \.isOrphan) }
+        if !failed.isEmpty || !orphaned.isEmpty {
+            AgentsBlock(title: "Machines") {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(failed) { machine in
+                        AgentsNotice(text: "\(Nicknames.shared.machine(machine.name)): \(machine.error ?? "")" + Self.fix(for: machine.error))
+                    }
+                    ForEach(orphaned) { machine in
+                        let count = machine.agents.filter(\.isOrphan).count
+                        AgentsNotice(text: "\(Nicknames.shared.machine(machine.name)): \(count) agent process\(count == 1 ? "" : "es") with no session",
+                                     systemImage: "moon.zzz", tint: .secondary)
                     }
                 }
+                .agentsCard()
             }
-            .agentsCard()
         }
     }
 
@@ -435,38 +407,6 @@ struct AgentsPage: View {
         guard let error else { return "" }
         if error.contains("jq is not installed") { return ". Install jq there to see its agents." }
         return ""
-    }
-
-    private func machineBlock(_ machine: Agents.Machine) -> some View {
-        let live = machine.agents.filter { !$0.isOrphan }
-        let orphans = machine.agents.filter(\.isOrphan)
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Image(systemName: "desktopcomputer").font(.caption).foregroundStyle(.secondary)
-                Text(Nicknames.shared.machine(machine.name)).font(.subheadline.weight(.semibold))
-                Text("\(live.count)").font(.caption2.weight(.semibold).monospacedDigit())
-                    .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(.quaternary, in: Capsule())
-            }
-            .padding(.bottom, 2)
-            ForEach(live) { agent in
-                Button { open(agent) } label: {
-                    AgentRow(agent: agent, title: title(agent),
-                             limits: agents.limits(machine: machine.name, agent: agent.agent), opens: true)
-                }
-                .buttonStyle(AgentRowButtonStyle())
-                .help("Open \(agent.machine)/\(agent.mmSession)")
-            }
-            if !orphans.isEmpty {
-                DisclosureGroup {
-                    ForEach(orphans) { AgentRow(agent: $0, title: title($0)) }
-                } label: {
-                    Text("\(orphans.count) agent process\(orphans.count == 1 ? "" : "es") with no session")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(.top, 4)
-            }
-        }
     }
 
     // MARK: Usage
@@ -478,7 +418,7 @@ struct AgentsPage: View {
         let cards = shown.filter { $0.account.email != nil }
         let unreadable = shown.filter { $0.account.email == nil }
         let hidden = agents.hiddenAccounts
-        return AgentsBlock(title: "Usage", subtitle: "each login once, with the machines that use it") {
+        return AgentsBlock(title: "Logins", subtitle: "each once, with the machines that use it") {
             VStack(alignment: .leading, spacing: 14) {
                 if cards.isEmpty {
                     Text("No logins yet.").font(.callout).foregroundStyle(.secondary).agentsCard()
@@ -549,31 +489,6 @@ struct CardGrid<Item: Identifiable, Card: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-    }
-}
-
-private struct ChipLabelStyle: LabelStyle {
-    let tint: Color
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) {
-            configuration.icon.foregroundStyle(tint)
-            configuration.title
-        }
-    }
-}
-
-/// A row that opens something: a soft highlight on hover and press.
-private struct AgentRowButtonStyle: ButtonStyle {
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 8)
-            .background(Color.primary.opacity(configuration.isPressed ? 0.1 : hovering ? 0.05 : 0),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .padding(.horizontal, -8)
-            .onHover { hovering = $0 }
     }
 }
 

@@ -682,12 +682,3 @@ final class Agents {
       '{noClaude: $noClaude, account: $account, plan: $plan, usage: $usage, agents: $agents, agy: $agy, grok: $grok}'
     """#
 }
-
-extension Logbook {
-    /// Claude's title for an agent: its transcript's, else the live one in
-    /// its manymux session (the session id changes on /clear).
-    func title(for agent: Agents.Agent) -> String? {
-        sessions.first { $0.key.machine == agent.machine && $0.key.sessionId == agent.sessionId }?.title
-            ?? sessions.first { $0.key.machine == agent.machine && $0.mmSession == agent.mmSession && $0.isLive && !agent.mmSession.isEmpty }?.title
-    }
-}
