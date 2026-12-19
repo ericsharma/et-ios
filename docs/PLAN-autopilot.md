@@ -51,7 +51,14 @@ Every 2 minutes, and on each Board change (Sailry's wake, deduplicated):
 
 1. List eligible tasks, oldest first, priority tasks first (D5).
 2. For each free slot, best machine first (the task's project checked out there, most headroom): **Start** as T4 does — manymux session `task-<id>`, `claude` with the task as the first prompt — plus the Autopilot rules (3.5) and a git **worktree** (`~/<repo>-task-<id>`, branch `task-<id>`) when another agent is in the same repo (D6).
-3. Record it on the task: `doing by <machine>/task-<id>`, a note "Autopilot started (5h: 34 % used)".
+3. Record it on the task: `starting for <machine>/task-<id>`, a note "Autopilot started (5h: 34 % used)". The agent's first hook makes it `doing`.
+
+**One agent per task** (etd, 2026-12-19). Autopilot started #23 on gmktec three times, and #38 and #41 hung at Claude Code's folder-trust question with no hook. So:
+
+- `starting` holds the task like `doing`: no other agent claims, reopens, gives or blocks it; only that agent or the owner does.
+- No hook in 10 min: `blocked`, and the hub **ends that manymux session**, so it cannot wake up later beside the next agent.
+- Before a task's next agent starts (Autopilot, `etd task start`, a revision), etd ends every earlier `<machine>/task-<id>` session the Board does not know to have ended, and a leftover `task-<id>` session on the target machine. One that cannot be ended stops the start.
+- The hooks of an Autopilot session check the Board: a new claude process whose task is not its own (blocked or held by another agent) gets "STOP" as context, its prompts are refused, and the session ends.
 
 A rate-limit error or a usage window over the limit pauses that machine until the reset time.
 
@@ -99,7 +106,7 @@ A task marked **split** goes to a coordinator agent: it reads the repo, adds sub
 Everything travels in the existing `Request::Board` JSON (no protocol change). New fields are optional, so an older etd or app ignores them.
 
 - `Task`: `auto: bool` (default false), `priority: bool` (default false), `branch: String` (worktree branch, empty: main), `budget: {calls, limit_calls, started}` while running.
-- `Status`: new `{"state":"review","by":<who>,"at":<u64>,"delivery":<text>}` between doing and done.
+- `Status`: new `{"state":"review","by":<who>,"at":<u64>,"delivery":<text>}` between doing and done; new `{"state":"starting","by":<who>,"since":<u64>}` between open and doing (§3.3, one agent per task).
 - `Change`: `{"do":"deliver","note":…}` (agent; → review), `{"do":"accept"}` (owner; → done, merges `branch`), `{"do":"revise","text":…}` (owner; → doing, the text goes to the same session as a message with wake), `{"do":"auto","on":bool}`, `{"do":"priority","on":bool}`.
 - `Op::Autopilot` → `Reply::Autopilot { on, machines: [{machine, slots, running: [task ids], five_hour: {used, resets}, weekly: {used, resets}, paused_until, why}], approvals: [Approval], next: Option<task id> }`. Usage `used` in percent, `resets` seconds since 1970.
 - `Op::AutopilotSet { on: bool }`, `Op::Allow { project, for: Option<Who>, per_day, until }` → `Reply::Added { id }`, `Op::Revoke { id }`. `Approval { id, project, for, per_day, until, used_today }`. Owner only; an agent gets an error.
