@@ -1,5 +1,4 @@
 import ETCore
-import ETSSH
 import SwiftUI
 
 struct RootView: View {
@@ -40,7 +39,7 @@ struct PairingSheet: View {
                 LabeledContent("ID", value: String(pending.ticket.endpointId.prefix(8)))
                     .font(.body.monospaced())
             } footer: {
-                Text("Check that the ID matches the start of the one `etd pair` printed. After pairing, this iPhone can use tmux and run commands on \(pending.ticket.hostName).")
+                Text("Check that the ID matches the start of the one `etd pair` printed. After pairing, this iPhone can open sessions and run commands on \(pending.ticket.hostName).")
             }
             if let status = model.pairingStatus {
                 Section { Text(status).foregroundStyle(model.isPairing ? Color.secondary : Color.red) }
@@ -64,7 +63,6 @@ struct PairingSheet: View {
 struct ServerListView: View {
     @Environment(AppModel.self) private var model
     @State private var editing: ServerConfig?
-    @State private var adding = false
     @State private var scanning = false
 
     var body: some View {
@@ -73,12 +71,8 @@ struct ServerListView: View {
                 // No servers yet: the scanner is the start screen.
                 VStack(spacing: 0) {
                     PairScannerView()
-                    HStack {
-                        Button("Paste pairing link") { pastePairingLink() }
-                        Spacer()
-                        Button("Add SSH server") { adding = true }
-                    }
-                    .padding()
+                    Button("Paste pairing link") { pastePairingLink() }
+                        .padding()
                 }
             } else {
                 serverList
@@ -89,11 +83,7 @@ struct ServerListView: View {
             Menu {
                 Button("Scan QR code", systemImage: "qrcode.viewfinder") { scanning = true }
                 Button("Paste pairing link", systemImage: "link") { pastePairingLink() }
-                Button("Add SSH server", systemImage: "terminal") { adding = true }
             } label: { Image(systemName: "plus") }
-        }
-        .sheet(isPresented: $adding) {
-            NavigationStack { ServerEditView(server: nil) }
         }
         .sheet(item: $editing) { server in
             NavigationStack { ServerEditView(server: server) }
@@ -144,32 +134,19 @@ extension ServerListView {
     }
 }
 
+/// A server comes from pairing; only its name can change.
 struct ServerEditView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let server: ServerConfig?
-
+    let server: ServerConfig
     @State private var name = ""
-    @State private var host = ""
-    @State private var port = "22"
-    @State private var user = ""
-    @State private var tmuxPath = ""
 
     var body: some View {
-        if let server, let endpointId = server.irohEndpointId {
-            irohForm(server, endpointId: endpointId)
-        } else {
-            sshForm
-        }
-    }
-
-    /// iroh servers come from pairing; only the name can change.
-    private func irohForm(_ server: ServerConfig, endpointId: String) -> some View {
         Form {
             Section("Server") {
                 TextField("Name", text: $name)
                 LabeledContent("Machine", value: server.host)
-                LabeledContent("etd ID", value: String(endpointId.prefix(8))).font(.body.monospaced())
+                LabeledContent("etd ID", value: String((server.irohEndpointId ?? "").prefix(8))).font(.body.monospaced())
             }
         }
         .navigationTitle("Edit server")
@@ -186,104 +163,6 @@ struct ServerEditView: View {
             }
         }
         .onAppear { name = server.name }
-    }
-
-    private var sshForm: some View {
-        Form {
-            Section("Server") {
-                TextField("Host or IP (e.g. trigkey)", text: $host)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                TextField("User", text: $user)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("Port", text: $port).keyboardType(.numberPad)
-                TextField("Name (optional)", text: $name)
-            }
-            Section {
-                TextField("tmux path (found automatically)", text: $tmuxPath)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .font(.body.monospaced())
-            } header: { Text("Advanced") }
-            Section {
-                KeyBox()
-            } header: {
-                Text("Add this key on the server")
-            } footer: {
-                Text("Append it to ~/.ssh/authorized_keys for this user on the server.")
-            }
-        }
-        .navigationTitle(server == nil ? "Add server" : "Edit server")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { save() }
-                    .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty || user.isEmpty || Int(port) == nil)
-            }
-        }
-        .onAppear {
-            guard let server else { return }
-            name = server.name
-            host = server.host
-            port = String(server.port)
-            user = server.user
-            tmuxPath = server.tmuxPath ?? ""
-        }
-    }
-
-    private func save() {
-        var updated = server ?? ServerConfig(host: "", user: "")
-        let newHost = host.trimmingCharacters(in: .whitespaces)
-        let newPort = Int(port) ?? 22
-        // A different address is a different machine: forget the pinned key.
-        if updated.host != newHost || updated.port != newPort { updated.hostKey = nil }
-        updated.name = name.trimmingCharacters(in: .whitespaces)
-        updated.host = newHost
-        updated.port = newPort
-        updated.user = user.trimmingCharacters(in: .whitespaces)
-        updated.tmuxPath = tmuxPath.isEmpty ? nil : tmuxPath
-        model.save(updated)
-        dismiss()
-    }
-}
-
-struct KeyBox: View {
-    @Environment(AppModel.self) private var model
-    @State private var copied = false
-
-    var body: some View {
-        if let error = model.identityError {
-            Text("Key error: \(error)").foregroundStyle(.red)
-        } else {
-            Text(model.publicKey)
-                .font(.caption.monospaced())
-                .textSelection(.enabled)
-            HStack {
-                Button(copied ? "Copied" : "Copy") {
-                    UIPasteboard.general.string = model.publicKey
-                    copied = true
-                }
-                Spacer()
-                ShareLink(item: model.publicKey)
-            }
-            .buttonStyle(.borderless)
-        }
-    }
-}
-
-struct KeyView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Form {
-            Section {
-                KeyBox()
-            } footer: {
-                Text(model.identity?.isHardwareBacked == true
-                     ? "Stored in this iPhone's Secure Enclave. It can't be copied off the device. One key for all servers."
-                     : "Software key (no Secure Enclave available).")
-            }
-        }
-        .navigationTitle("This device's key")
     }
 }
 
@@ -323,7 +202,6 @@ struct SessionView: View {
     /// A running "hold the speaker" summary, and when it started.
     @State private var summaryTask: Task<Void, Never>?
     @State private var summaryStarted: Date?
-    @State private var newSessionName = ""
     @State private var voice = VoiceInput()
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var sidebar: NavigationSplitViewVisibility = .all
@@ -336,12 +214,12 @@ struct SessionView: View {
                 // iPad, full width (SPEC §5.9): window list beside the terminal.
                 NavigationSplitView(columnVisibility: $sidebar) {
                     WindowSidebar(session: session)
-                        .navigationTitle(session.server.displayName + (session.sessionName.map { " · \($0)" } ?? ""))
+                        .navigationTitle(session.server.displayName)
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button { session.showNewWindow = true } label: { Image(systemName: "plus") }
                                     .disabled(session.state != .connected)
-                                    .accessibilityLabel(session.mode == .manymux ? "New session" : "New window")
+                                    .accessibilityLabel("New session")
                             }
                         }
                 } detail: {
@@ -367,20 +245,7 @@ struct SessionView: View {
         .background(Color(Theme.background))
         .background { ShortcutKeys(session: session, toggleSidebar: toggleSidebar) }
         .sheet(isPresented: $session.showNewWindow) {
-            if session.mode == .manymux {
-                NavigationStack { MmSpawnSheet(session: session, agents: agents) }
-            } else {
-                NavigationStack { NewWindowSheet(session: session) }
-            }
-        }
-        .fullScreenCover(isPresented: $session.showOverview) {
-            OverviewView(session: session)
-        }
-        .alert("Trust this server?", isPresented: .constant(session.pendingHostKey != nil), presenting: session.pendingHostKey) { _ in
-            Button("Trust") { session.answerHostKey(trust: true) }
-            Button("Cancel", role: .cancel) { session.answerHostKey(trust: false) }
-        } message: { key in
-            Text("First connection to \(session.server.host).\n\n\(key.algorithm)\n\(key.fingerprint)\n\nCheck it on the server with: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub")
+            NavigationStack { MmSpawnSheet(session: session, agents: agents) }
         }
         .sheet(item: Binding(get: { session.state == .connected ? model.incomingFile : nil },
                              set: { if $0 == nil { model.incomingFile = nil } })) { file in
@@ -412,7 +277,7 @@ struct SessionView: View {
         }
         .onChange(of: session.state) { _, state in
             // Connected: the widget's "For you" gets fresh (PLAN-board T6).
-            if state == .connected, session.server.isIroh {
+            if state == .connected {
                 Task { await BoardModel.updateWidget(host: session.archiveHost()) }
             }
         }
@@ -425,7 +290,7 @@ struct SessionView: View {
             LogbookScreen(session: session) { showLogbook = false }
         }
         .onAppear {
-            if agents == nil, session.server.isIroh {
+            if agents == nil {
                 agents = Agents(hosts: { [session] in session.directHosts() }, log: { [session] in session.log.add($0) })
             }
         }
@@ -456,13 +321,7 @@ struct SessionView: View {
                 if session.state != .connected {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
                 }
-                if session.mode == .manymux {
-                    mmTitle
-                } else {
-                    Text(session.server.displayName + (session.sessionName.map { " · \($0)" } ?? ""))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                }
+                mmTitle
                 Text("Hi Isabel 👋")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.accent)
@@ -473,7 +332,7 @@ struct SessionView: View {
                     speakerButton
                 }
                 // The Machines screen has no tab row, so no tab-row +.
-                if session.mode == .manymux, session.currentWindow == nil {
+                if session.currentWindow == nil {
                     Button { session.showNewWindow = true } label: {
                         Image(systemName: "plus").font(.title3)
                     }
@@ -483,7 +342,7 @@ struct SessionView: View {
                 moreMenu
             }
             .padding(.horizontal, 12)
-            if tabs, !session.windows.isEmpty, session.mode == .tmux || session.currentWindow != nil {
+            if tabs, !session.windows.isEmpty, session.currentWindow != nil {
                 WindowTabs(session: session)
             }
         }
@@ -496,24 +355,15 @@ struct SessionView: View {
     /// connection's path (PLAN-ui-cleanup U2). The same on iPhone and iPad.
     private var moreMenu: some View {
         Menu {
+            let ready = session.state == .connected
             Section {
-                Button(session.mode == .manymux ? "New session…" : "New window…", systemImage: "plus") { session.showNewWindow = true }
-                    .disabled(session.state != .connected)
-                if session.mode == .tmux {
-                    Button("Overview", systemImage: "square.grid.2x2") { session.showOverview = true }
-                        .disabled(session.windows.isEmpty)
-                }
+                Button("New session…", systemImage: "plus") { session.showNewWindow = true }.disabled(!ready)
             }
-            if session.server.isIroh {
-                // These read the network through the Machines connection.
-                let ready = session.state == .connected && session.mode == .manymux
-                Section {
-                    Button(boardTitle, systemImage: "checklist") { showBoard = true }.disabled(!ready)
-                    Button("Logbook", systemImage: "book.pages") { showLogbook = true }.disabled(!ready)
-                    Button("Files", systemImage: "folder") { showFiles = true }.disabled(!ready)
-                    Button("Browser", systemImage: "globe") { showBrowser = true }.disabled(!ready)
-                    modeButton
-                }
+            Section {
+                Button(boardTitle, systemImage: "checklist") { showBoard = true }.disabled(!ready)
+                Button("Logbook", systemImage: "book.pages") { showLogbook = true }.disabled(!ready)
+                Button("Files", systemImage: "folder") { showFiles = true }.disabled(!ready)
+                Button("Browser", systemImage: "globe") { showBrowser = true }.disabled(!ready)
             }
             Section {
                 if session.isDisconnected {
@@ -574,17 +424,6 @@ struct SessionView: View {
             Text(session.server.displayName + " · Machines")
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
-        }
-    }
-
-    /// iroh servers: between the Machines screen and tmux.
-    @ViewBuilder private var modeButton: some View {
-        if session.server.isIroh {
-            if session.mode == .manymux {
-                Button("tmux sessions", systemImage: "rectangle.split.3x1") { session.setMode(.tmux) }
-            } else {
-                Button("Machines", systemImage: "desktopcomputer") { session.setMode(.manymux) }
-            }
         }
     }
 
@@ -679,12 +518,12 @@ struct SessionView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if session.mode == .manymux, session.currentWindow == nil, !session.machines.isEmpty {
+        if session.currentWindow == nil, !session.machines.isEmpty {
             MachinesView(session: session)
                 .overlay(alignment: .top) { topToast }
         } else {
             VStack(spacing: 0) {
-                if session.mode == .manymux, session.state == .connected, let agents, let mm = session.currentWindow?.mm {
+                if session.state == .connected, let agents, let mm = session.currentWindow?.mm {
                     SessionAgentStrip(agents: agents, machine: mm.machine, name: mm.name)
                 }
                 stateContent
@@ -694,16 +533,12 @@ struct SessionView: View {
 
     @ViewBuilder private var stateContent: some View {
         switch session.state {
-        case .connecting where !session.windows.isEmpty && session.approvalURL == nil:
+        case .connecting where !session.windows.isEmpty:
             terminalArea
         case .failed where !session.windows.isEmpty:
             terminalArea
         case .connecting(let message):
-            if let url = session.approvalURL {
-                ApprovalView(host: session.server.displayName, banner: session.authBanner ?? "", url: url)
-            } else {
-                centered { ProgressView(); Text(message).foregroundStyle(.secondary) }
-            }
+            centered { ProgressView(); Text(message).foregroundStyle(.secondary) }
         case .failed(let message):
             centered {
                 Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(Theme.active)
@@ -711,34 +546,7 @@ struct SessionView: View {
                 Button("Retry") { session.reconnect() }.buttonStyle(.borderedProminent)
                 Button("Debug log") { showLog = true }
             }
-        case .choosingSession(let sessions):
-            List {
-                if sessions.isEmpty {
-                    Section {
-                        Text("No tmux sessions found on \(session.server.displayName). If you expected one, check the debug log for the TMUX_TMPDIR it used.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                Section("Sessions on \(session.server.displayName)") {
-                    ForEach(sessions) { info in
-                        Button { session.chooseSession(info.name) } label: {
-                            HStack {
-                                Text(info.name).font(.body.monospaced())
-                                Spacer()
-                                Text("\(info.windowCount) windows\(info.attachedClients > 0 ? " · attached" : "")")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                Section("New session") {
-                    TextField("Name", text: $newSessionName)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Create") { session.chooseSession(newSessionName, create: true) }
-                        .disabled(newSessionName.isEmpty)
-                }
-            }
-        case .connected, .restoring, .disconnected:
+        case .connected, .disconnected:
             terminalArea
         }
     }
@@ -795,7 +603,6 @@ struct SessionView: View {
         }
         .animation(.snappy, value: voice.state)
         .overlay(alignment: .top) { topToast }
-        .onChange(of: Push.shared.pendingWindowName) { session.openPendingWindow() }
         .alert("Dictation", isPresented: Binding(get: { voice.error != nil }, set: { if !$0 { voice.error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -863,8 +670,6 @@ struct SessionView: View {
                 Text("Disconnected").font(.footnote)
                 Button("Reconnect") { session.reconnect() }.buttonStyle(.borderedProminent).controlSize(.small)
             }
-        case .restoring(let done, let total):
-            banner(color: .orange) { ProgressView().controlSize(.small); Text("Restoring \(done)/\(total)").font(.footnote) }
         default:
             banner(color: .orange) { ProgressView().controlSize(.small); Text("Reconnecting…").font(.footnote) }
         }
@@ -928,12 +733,10 @@ struct WindowTabs: View {
                         .contextMenu {
                             if let link = page.mm {
                                 Button("Rename…") { nicknaming = .session(machine: link.machine, name: link.name) }
-                                Button("Rename on Machine…") { newName = page.name; renaming = page }
-                            } else {
-                                Button("Rename…") { newName = page.name; renaming = page }
                             }
-                            Button(page.mm == nil ? "New window…" : "New session…") { session.showNewWindow = true }
-                            Button(page.mm == nil ? "Close window…" : "End session…", role: .destructive) { closing = page }
+                            Button("Rename on Machine…") { newName = page.name; renaming = page }
+                            Button("New session…") { session.showNewWindow = true }
+                            Button("End session…", role: .destructive) { closing = page }
                         }
                     }
                     Button { session.showNewWindow = true } label: {
@@ -946,18 +749,17 @@ struct WindowTabs: View {
                 }
                 .padding(.horizontal, 12)
             }
-            .alert(renaming?.mm == nil ? "Rename window" : "Rename on machine", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            .alert("Rename on machine", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Name", text: $newName)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Rename") { if let page = renaming { session.renameWindow(page, to: newName) } }
                 Button("Cancel", role: .cancel) {}
             }
             .nicknameAlert($nicknaming)
-            .confirmationDialog("Close \(closing?.displayName ?? "")?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }), titleVisibility: .visible) {
-                Button(closing?.mm == nil ? "Close window" : "End session", role: .destructive) { if let page = closing { session.closeWindow(page) } }
+            .confirmationDialog("End \(closing?.displayName ?? "")?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }), titleVisibility: .visible) {
+                Button("End session", role: .destructive) { if let page = closing { session.closeWindow(page) } }
             } message: {
-                Text(closing?.mm == nil ? "This kills the window and everything running in it, on the server."
-                     : "This stops the program in the session, on \(closing?.mm?.machine ?? "its machine").")
+                Text("This stops the program in the session, on \(closing?.mm?.machine ?? "its machine").")
             }
             .onChange(of: session.currentWindowID) { _, id in
                 withAnimation { proxy.scrollTo(id, anchor: .center) }
@@ -985,42 +787,6 @@ struct WindowPager: View {
         .onChange(of: session.currentWindowID) {
             UISelectionFeedbackGenerator().selectionChanged()
         }
-    }
-}
-
-/// Shown while the server holds the login for approval, as Tailscale SSH
-/// does in "check" mode. The login continues by itself once approved.
-struct ApprovalView: View {
-    let host: String
-    let banner: String
-    let url: URL
-    @Environment(\.openURL) private var openURL
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "person.badge.shield.checkmark").font(.system(size: 44)).foregroundStyle(Theme.accent)
-            Text("Approve this login").font(.title3.weight(.semibold))
-            Text("\(host) wants you to confirm it's you before the connection continues.")
-                .multilineTextAlignment(.center).foregroundStyle(.secondary)
-            Button {
-                openURL(url)
-            } label: {
-                Label("Approve in browser", systemImage: "safari").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent).controlSize(.large)
-            HStack(spacing: 8) {
-                ProgressView()
-                Text("Waiting for approval. Come back here when you're done.").font(.footnote).foregroundStyle(.secondary)
-            }
-            if !banner.isEmpty {
-                Text(banner).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10).background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-                    .textSelection(.enabled)
-            }
-        }
-        .padding(28)
-        .frame(maxWidth: 480, maxHeight: .infinity)
     }
 }
 
@@ -1052,9 +818,6 @@ struct WindowSidebar: View {
                         }
                     }
                     Spacer()
-                    if page.mm == nil {
-                        Text("\(page.index)").font(.caption.monospaced()).foregroundStyle(.tertiary)
-                    }
                 }
                 .tag(Optional(page.id))
             }
@@ -1078,11 +841,10 @@ struct ShortcutKeys: View {
                 Button("Window \(n)") { session.selectWindow(at: n - 1) }
                     .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: .command)
             }
-            Button("New window") { session.showNewWindow = true }.keyboardShortcut("t", modifiers: .command)
+            Button("New session") { session.showNewWindow = true }.keyboardShortcut("t", modifiers: .command)
             Button("Compose") {
                 if let page = session.currentWindow { session.composeRequest = ComposeRequest(page: page, text: "") }
             }.keyboardShortcut("k", modifiers: .command)
-            Button("Overview") { if session.mode == .tmux { session.showOverview.toggle() } }.keyboardShortcut("o", modifiers: .command)
             Button("Toggle sidebar", action: toggleSidebar).keyboardShortcut("\\", modifiers: .command)
         }
         .opacity(0)

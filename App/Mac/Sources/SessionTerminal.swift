@@ -1,6 +1,5 @@
 import AppKit
 import ETCore
-import ETSSH
 @preconcurrency import SwiftTerm
 import SwiftUI
 

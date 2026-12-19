@@ -2,12 +2,12 @@
 
 Oct 15, 2026 · [living version](https://claude.ai/code/artifact/c37eb59e-e071-412f-9695-b5aa07ba5200)
 
-E.T. puts your tmux session on iPhone and iPad: every tmux window is its own full-screen terminal, and nearly everything is one tap, one swipe, or one word away.
+E.T. puts the sessions of every machine you own on iPhone and iPad: each session is its own full-screen terminal, and nearly everything is one tap, one swipe, or one word away. It connects through etd (pair once with `etd pair`); there is no SSH and no tmux.
 
 ## Where things are
 
 - **Header:** ‹ back to Machines, the machine (tap to move), the session, the speaker, and ⋯.
-- **⋯ menu:** New session · Board, Logbook, Files, Browser, tmux sessions · Settings · the build.
+- **⋯ menu:** New session · Board, Logbook, Files, Browser · Settings · the build.
 - **Board:** what waits on you, every agent (model and context), each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
 - **Settings:** Network, Dictation words, Read aloud, This device's key, Debug log, Servers.
 - **Toasts:** one at a time over the terminal; the connection comes first, then bells, summaries, uploads.
@@ -39,7 +39,7 @@ Two fingers move you around; one finger is for the text.
 | Tap the terminal | Bring up the keyboard |
 | Long-press text | Select it, with a Copy menu |
 | Tap a tab | Jump to that window |
-| Long-press a tab | Rename, close, or create a window |
+| Long-press a tab | Rename or end the session, or start a new one |
 
 In full-screen programs like vim or htop, two-finger scrolling scrolls inside the program instead.
 
@@ -50,7 +50,7 @@ Speak, type, paste, or send a picture; it all lands in the window you're looking
 - **Mic:** tap, talk as long as you like (pauses don't lose anything), tap to stop. Your words appear live in a bubble, then go into the terminal without pressing Enter.
 - **Edit after dictating:** when dictation ends, an **Edit** button appears. Tap it to move the text into the editor; ignore it and the text stays put.
 - **Keyboard mic:** the iPhone keyboard's own dictation works too, with the same Edit button.
-- **Names (repos, files, tools):** E.T.'s mic learns the names on your servers: git repos and their files on the tmux host and on hosts your windows ssh into, window names, and odd words on screen. Say "key row dot swift" and you get `KeyRow.swift`; in a Claude window, "at source slash auth dot ts" becomes `@src/auth.ts`. Add your own under **⋯ → Settings → Dictation words** (with "sounds like" for names it keeps mishearing); the same screen has a box to try a transcript. Two quicker ways to add names: on that screen, tap the mic next to "sounds like" and say the name the way you normally do; or after tapping **Edit**, fix a misheard name in the editor and tap the **Learn** chip that appears above the text. The keyboard's mic can't be taught names; only E.T.'s mic.
+- **Names (repos, files, tools):** E.T.'s mic learns the names on your servers: git repos and their files on every machine, session names, and odd words on screen. Say "key row dot swift" and you get `KeyRow.swift`; in a Claude window, "at source slash auth dot ts" becomes `@src/auth.ts`. Add your own under **⋯ → Settings → Dictation words** (with "sounds like" for names it keeps mishearing); the same screen has a box to try a transcript. Two quicker ways to add names: on that screen, tap the mic next to "sounds like" and say the name the way you normally do; or after tapping **Edit**, fix a misheard name in the editor and tap the **Learn** chip that appears above the text. The keyboard's mic can't be taught names; only E.T.'s mic.
 - **Editor (✎):** a roomy box for longer messages. Send, or long-press Send for *Send without Enter*. Multi-line text reaches Claude as one message.
 - **Key wheel (⋯):** spin it, tap a key, and it stays open for repeats. Long-press **ctrl** to lock it on. Long-press ⋯ to swap between the Shell and Claude key sets (Claude windows get esc, ⇧tab, 1 2 3 automatically).
 - **Paste:** one tap, no permission prompt; multi-line pastes arrive as one block.
@@ -71,13 +71,12 @@ Select mode freezes the window as text, so output can't scroll away while you pi
 
 The toolbar adds **One line** (joins wrapped lines, handy for long commands), **Editor** (quote the selection back to Claude), and **Screen** (select everything visible). Tap a tab or swipe two fingers to leave select mode and paste in another window.
 
-## Windows
+## Sessions
 
-Every tmux window is a tab, and you can manage them all without touching a prefix key.
+The Machines screen lists every machine's sessions; a session is a tab, and two fingers move through all of them.
 
-- **Overview (⋯ → Overview, ⌘O):** every window as a live thumbnail. Tap to jump; long-press to rename, close, or start a new one.
-- **New window (+ at the end of the tabs):** give it a name and, optionally, commands to run, such as `ssh gmktec` then `claude`. Save it as a **template** to recreate it in one tap.
-- **Sizing:** the window you're viewing fits the device you're holding, and your laptop gets its size back when you leave.
+- **New session (+ on Machines or at the end of the tabs, ⌘T):** pick the machine and the agent or a shell.
+- **Long-press a tab:** rename or end the session.
 - **Dots on tabs:** blue means new output, red means a bell.
 
 ## Notifications
@@ -98,9 +97,8 @@ On a full-width iPad, your windows live in a sidebar; the ▤ button hides it (t
 | --- | --- |
 | ⌘[ / ⌘] | Previous / next window |
 | ⌘1 … ⌘9 | Window by position |
-| ⌘T | New window |
+| ⌘T | New session |
 | ⌘K | Open the editor |
-| ⌘O | Overview |
 | ⌘\\ | Show or hide the sidebar |
 
 Hold ⌘ anywhere to see the list. Every other key, including Ctrl and Esc, goes straight to the terminal.
@@ -109,8 +107,7 @@ Hold ⌘ anywhere to see the list. Every other key, including Ctrl and Esc, goes
 
 E.T. keeps the connection alive for you, so there's rarely anything to manage.
 
-- **Opens where you left off:** launches straight into your last server, session, and window.
+- **Opens where you left off:** launches straight into your network.
 - **Reconnects itself:** after switching networks or coming back to the app, the last screen stays dimmed until it's live again.
-- **Tailscale approval:** when Tailscale asks you to confirm it's you, tap **Approve in browser**; E.T. waits and finishes the login.
 - **Which build am I on?** At the bottom of the ⋯ menu, such as `b 10-15 21:45 · direct`.
 - **Something off?** ⋯ → Settings → Debug log → Share.

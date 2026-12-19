@@ -1,7 +1,6 @@
 import struct EtLink.AgentProfile
 import func EtLink.agentProfiles
 import ETCore
-import ETSSH
 import Foundation
 import Observation
 import UIKit
@@ -16,42 +15,25 @@ struct ComposeRequest: Identifiable {
     var dictated = false
 }
 
-/// One tmux window shown as a page.
+/// One manymux session shown as a page.
 @MainActor @Observable
 final class WindowPage: Identifiable {
     let id: WindowID
     var index: Int
     var name: String
-    var pane: PaneID
-    /// The pane's foreground program, e.g. "bash", "ssh", "claude".
+    /// The session's program, e.g. "bash", "claude".
     var currentCommand: String
     var hasActivity = false
     var hasBell = false
     /// Keyboard dictation started here; showing "Edit first / Into terminal".
     var dictationPrompt = false
     @ObservationIgnored let terminal: TerminalHost
-    /// Output that arrived while history was being restored (SPEC §2.4).
-    @ObservationIgnored var buffered: [[UInt8]]? = nil
-    /// tmux resized this window since we last copied its screen; our copy
-    /// may have drifted (see SessionController.repaint).
-    @ObservationIgnored var needsRepaint = false
-    @ObservationIgnored var repaintTask: Task<Void, Never>?
-    /// manymux: the program's terminal title (Claude Code's current task).
+    /// The program's terminal title (Claude Code's current task).
     var title = ""
-    /// manymux: attached view-only (no typing, no resize).
+    /// Attached view-only (no typing, no resize).
     var readOnly = false
-    /// Set for a manymux session page; nil for a tmux window.
+    /// The session the page shows.
     @ObservationIgnored let mm: MmPage?
-
-    init(info: WindowInfo, terminal: TerminalHost) {
-        id = info.id
-        index = info.index
-        name = info.name
-        pane = info.activePane
-        currentCommand = info.currentCommand
-        self.terminal = terminal
-        mm = nil
-    }
 
     /// manymux: this device's nickname for the session, if any.
     var mmNickname: String? {
@@ -65,7 +47,6 @@ final class WindowPage: Identifiable {
         self.id = id
         index = 0
         name = mm.name
-        pane = PaneID(-1)
         currentCommand = ""
         self.terminal = terminal
         self.mm = mm
@@ -104,27 +85,19 @@ final class MmPage {
     }
 }
 
-/// Connects to one server, attaches to a tmux session in control mode, and
-/// keeps one `WindowPage` per tmux window.
+/// Connects to one etd over iroh (the hub) and its network's machines,
+/// and keeps one `WindowPage` per manymux session on any of them.
 @MainActor @Observable
 final class SessionController {
-    /// iroh servers start on the manymux Machines screen; tmux is behind
-    /// its "tmux" entry. SSH servers are tmux only.
-    enum Mode { case tmux, manymux }
-
     enum State: Equatable {
         case connecting(String)
-        case choosingSession([SessionInfo])
-        case restoring(done: Int, total: Int)
         case connected
         case failed(String)
         case disconnected
     }
 
     private(set) var server: ServerConfig
-    private(set) var mode: Mode
     private(set) var state: State = .connecting("Connecting…")
-    private(set) var sessionName: String?
     private(set) var windows: [WindowPage] = []
     var currentWindowID: WindowID? {
         didSet {
@@ -136,11 +109,8 @@ final class SessionController {
                 mode.page.terminal.view.clearSelection()
                 selectMode = nil
             }
-            if let old = windows.first(where: { $0.id == oldValue }) { release(old) }
-            if let page = currentWindow { claim(page) }
             clearBadges()
-            if let page = currentWindow, page.needsRepaint { scheduleRepaint(page, after: 0) }
-            if mode == .manymux { mmCurrentChanged() }
+            mmCurrentChanged()
             for page in windows where page.id != currentWindowID { page.terminal.dismissDictationPrompt() }
             // Keep the keyboard up across a switch if it was up.
             if let old = windows.first(where: { $0.id == oldValue }), old.terminal.view.isFirstResponder {
@@ -148,22 +118,12 @@ final class SessionController {
             }
         }
     }
-    /// Set while asking the user to trust a new host key.
-    private(set) var pendingHostKey: HostKey?
-    /// Text the server sent during login, for example Tailscale SSH asking
-    /// the user to approve the connection in a browser.
-    private(set) var authBanner: String?
-    /// The first https link in `authBanner`.
-    private(set) var approvalURL: URL?
     /// Set to open the compose editor.
     var composeRequest: ComposeRequest? {
         didSet { if composeRequest != nil { keyWheelOpen = false } }
     }
     var showNewWindow = false {
         didSet { if showNewWindow { keyWheelOpen = false } }
-    }
-    var showOverview = false {
-        didSet { if showOverview { keyWheelOpen = false } }
     }
     /// Select mode for a window, while open.
     var selectMode: SelectModeRequest?
@@ -182,33 +142,22 @@ final class SessionController {
     /// Key-row presets the user picked, by window name (SPEC §5.4).
     private var presetChoices: [String: KeyPreset] = [:]
 
-    @ObservationIgnored private let identity: SSHIdentity
     @ObservationIgnored let log: DebugLog
-    @ObservationIgnored private let onServerChanged: (ServerConfig) -> Void
-    @ObservationIgnored private var hostKeyAnswer: CheckedContinuation<Bool, Never>?
-    @ObservationIgnored private var connection: (any HostConnection)?
-    /// Set for iroh servers: shows "direct" or "relay" in the header.
+    /// The hub: the etd this server names.
+    @ObservationIgnored private var connection: IrohHost?
+    /// "direct" or "relay", for the ⋯ menu's footer.
     private(set) var pathLabel: String?
     @ObservationIgnored private var pathTask: Task<Void, Never>?
-    @ObservationIgnored private var tmux: TmuxInstall?
-    @ObservationIgnored private var client: TmuxClient?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var terminalSize: (cols: Int, rows: Int)?
-    @ObservationIgnored private var sentSize: (cols: Int, rows: Int)?
     @ObservationIgnored private var resizeTask: Task<Void, Never>?
-    @ObservationIgnored private var reloadTask: Task<Void, Never>?
-    @ObservationIgnored private var pendingReload: Task<Void, Never>?
-    @ObservationIgnored private var loggedFirstInput = false
-    @ObservationIgnored private var restoreLines = 2000
-    /// Set by `disconnect()` so the end of the control client isn't treated
-    /// as a lost connection.
+    /// Set by `disconnect()` so a closed connection isn't treated as a
+    /// lost one.
     @ObservationIgnored private var intentionalDisconnect = false
     @ObservationIgnored private var reconnectStarted: Date?
     @ObservationIgnored private var reconnectAttempt = 0
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
-    /// Windows E.T. sized to the phone with resize-window (see claim).
-    @ObservationIgnored private var claimed: Set<WindowID> = []
 
     // manymux (PLAN-manymux §3)
     /// The hub's own host name (trigkey).
@@ -254,13 +203,9 @@ final class SessionController {
     @ObservationIgnored private var mmConnecting: Set<String> = []
     @ObservationIgnored private var mmLastTry: [String: Date] = [:]
 
-    init(server: ServerConfig, identity: SSHIdentity, log: DebugLog,
-         onServerChanged: @escaping (ServerConfig) -> Void) {
+    init(server: ServerConfig, log: DebugLog) {
         self.server = server
-        self.identity = identity
         self.log = log
-        self.onServerChanged = onServerChanged
-        mode = server.isIroh ? .manymux : .tmux
         if let saved = UserDefaults.standard.dictionary(forKey: presetKey) as? [String: String] {
             presetChoices = saved.compactMapValues(KeyPreset.init(rawValue:))
         }
@@ -321,100 +266,13 @@ final class SessionController {
     private func run() async {
         state = .connecting(isReconnecting ? "Reconnecting…" : "Connecting to \(server.host)…")
         do {
-            let connection: any HostConnection
-            if let endpointId = server.irohEndpointId {
-                log.add("Connecting to \(server.host) over iroh (\(endpointId.prefix(8)))")
-                if !IrohLink.shared.isStarted { state = .connecting("Starting network…") }
-                let host = try await IrohLink.shared.connect(endpointId: endpointId, relayURL: server.irohRelayURL)
-                connection = host
-                watchPath(host)
-            } else {
-                log.add("Connecting to \(server.user)@\(server.host):\(server.port)")
-                connection = try await SSHConnection.connect(
-                    server, identity: identity,
-                    trustNewHostKey: { [weak self] key in await self?.askToTrust(key) ?? false },
-                    onAuthBanner: { [weak self] text in
-                        Task { @MainActor in self?.received(banner: text) }
-                    })
-            }
-            authBanner = nil
-            approvalURL = nil
-            self.connection = connection
-            if mode == .manymux, let host = connection as? IrohHost {
-                try await startManymux(host)
-                return
-            }
-            state = .connecting("Finding tmux…")
-            let tmux = try await connection.findTmux()
-            self.tmux = tmux
-            log.add("tmux: \(tmux.path) (\(tmux.version)), TMUX_TMPDIR=\(tmux.tmpDir ?? "default")")
-
-            let sessions = try await connection.listSessions(tmux: tmux)
-            log.add("Sessions: \(sessions.map(\.name))")
-            if sessions.isEmpty {
-                // Never create a session silently; a wrong socket would look
-                // exactly like this. The picker offers "New session".
-                state = .choosingSession([])
-            } else if let current = sessionName, sessions.contains(where: { $0.name == current }) {
-                await attach(.attach(current), name: current)
-            } else if sessions.count == 1 {
-                await attach(.attach(sessions[0].name), name: sessions[0].name)
-            } else if let last = server.lastSession, sessions.contains(where: { $0.name == last }) {
-                await attach(.attach(last), name: last)
-            } else {
-                state = .choosingSession(sessions)
-            }
-        } catch {
-            fail(error)
-        }
-    }
-
-    func chooseSession(_ name: String, create: Bool = false) {
-        tasks.append(Task { await self.attach(create ? .attachOrCreate(name) : .attach(name), name: name) })
-    }
-
-    private func attach(_ target: ControlTarget, name: String) async {
-        guard let connection, let tmux else { return }
-        state = .connecting("Attaching to \(name)…")
-        do {
-            let opened = try await connection.openControlChannel(tmux: tmux, target: target)
-            tasks.append(Task { [log] in
-                for await text in opened.stderr { log.add("tmux stderr: \(text)") }
-            })
-            let client = TmuxClient(channel: opened.channel)
-            self.client = client
-            await client.setErrorHandler { [weak self] error in
-                Task { @MainActor in self?.log.add("Command failed: \(error)") }
-            }
-            await client.start()
-            tasks.append(Task {
-                for await event in client.events { self.handle(event) }
-                self.connectionEnded()
-            })
-            sessionName = name
-            server.lastSession = name
-            onServerChanged(server)
-            log.add("Attached to session \(name)")
-
-            if let size = terminalSize {
-                try await client.command(TmuxCommand.refreshClientSize(columns: size.cols, rows: size.rows))
-                sentSize = size
-            }
-            try await serializedReload(restoreAll: true)
-            if client === self.client {
-                state = .connected
-                isReconnecting = false
-                reconnectStarted = nil
-                reconnectAttempt = 0
-                log.add("Ready: \(windows.count) windows")
-                releaseStaleClaims()
-                if let page = currentWindow { claim(page) }
-                detachStaleClients()
-                startHeartbeat()
-                openPendingWindow()
-                Task { await discoverVocabulary() }
-                Task { await registerPushToken() }
-            }
+            guard let endpointId = server.irohEndpointId else { throw HostError.notPaired }
+            log.add("Connecting to \(server.host) over iroh (\(endpointId.prefix(8)))")
+            if !IrohLink.shared.isStarted { state = .connecting("Starting network…") }
+            let host = try await IrohLink.shared.connect(endpointId: endpointId, relayURL: server.irohRelayURL)
+            watchPath(host)
+            connection = host
+            try await startManymux(host)
         } catch {
             fail(error)
         }
@@ -427,16 +285,12 @@ final class SessionController {
         isReconnecting = false
         reconnectStarted = nil
         reconnectAttempt = 0
-        // Give claimed windows back to the other clients (the laptop).
-        let release = Array(claimed)
-        claimed.removeAll()
-        saveClaims()
-        closeConnection(releasing: release)
+        closeConnection()
         if !isDisconnected { state = .disconnected }
         log.add("Disconnected")
     }
 
-    private func closeConnection(releasing windows: [WindowID] = []) {
+    private func closeConnection() {
         let heartbeat = heartbeatTask
         heartbeatTask?.cancel()
         heartbeatTask = nil
@@ -445,12 +299,10 @@ final class SessionController {
         for task in tasks { task.cancel() }
         tasks.removeAll()
         mmRefreshTask?.cancel()
-        let client = client
         let connection = connection
         let attachments = mmAttachedPages.compactMap { releaseMm($0) }
         let events = Array(mmEventFeeds.values)
         let members = Array(mmHosts.values)
-        let wasManymux = mode == .manymux && connection != nil
         mmEventFeeds = [:]
         mmHosts = [:]
         mmHostNames = [:]
@@ -458,7 +310,6 @@ final class SessionController {
         mmConnecting = []
         mmLastTry = [:]
         networkLoaded = nil
-        self.client = nil
         self.connection = nil
         // iOS may suspend the app right after backgrounding: finish the
         // "no longer open" calls first, or pushes stay muted up to 60 s.
@@ -466,9 +317,9 @@ final class SessionController {
         Task {
             defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
             await heartbeat?.value
-            if wasManymux, let connection {
+            if let connection {
                 // No longer open: pushes resume right away.
-                let hosts = members + [connection as? IrohHost].compactMap { $0 }.filter { hub in !members.contains { $0 === hub } }
+                let hosts = members + [connection].filter { hub in !members.contains { $0 === hub } }
                 await withTaskGroup(of: Void.self) { group in
                     for host in hosts {
                         group.addTask {
@@ -482,24 +333,8 @@ final class SessionController {
             for attachment in attachments { await attachment.detach() }
             for feed in events { await feed.close() }
             for host in members { await host.close() }
-            if let client {
-                for id in windows { await client.post(TmuxCommand.releaseWindowSize(id)) }
-                // No longer open: notifications resume right away.
-                await client.post(Self.heartbeatClear)
-                // Let the writer send them before the channel closes.
-                try? await Task.sleep(for: .milliseconds(200))
-            }
-            await client?.close()
             await connection?.close()
         }
-    }
-
-    private func connectionEnded() {
-        guard client != nil else { return }
-        log.add("Control client ended")
-        client = nil
-        state = .disconnected
-        if !intentionalDisconnect { scheduleReconnect() }
     }
 
     /// Polls the iroh path ("direct" / "relay") for the header.
@@ -525,153 +360,29 @@ final class SessionController {
             return
         }
         isReconnecting = false
-        var message = Self.describe(error, server: server)
-        if let banner = authBanner, approvalURL == nil {
-            message += "\n\nThe server said:\n" + banner
-        }
-        approvalURL = nil
-        state = .failed(message)
+        state = .failed(Self.describe(error, server: server))
     }
 
-    /// LAN addresses need iOS's Local Network permission (Tailscale's don't).
-    static func isPrivateAddress(_ host: String) -> Bool {
-        host.hasPrefix("192.168.") || host.hasPrefix("10.") || host.hasSuffix(".local")
-            || (host.hasPrefix("172.") && (16...31).contains(Int(host.split(separator: ".").dropFirst().first ?? "") ?? 0))
-    }
-
-    /// Network trouble worth retrying, as opposed to auth or host-key problems.
+    /// Network trouble worth retrying, as opposed to not being paired.
     static func isTransient(_ error: Error) -> Bool {
-        switch error {
-        case SSHConnectionError.unreachable, SSHConnectionError.timedOut, TmuxError.disconnected: true
-        case is SSHConnectionError: false
-        case HostError.notPaired: false
-        default: true
-        }
+        if case HostError.notPaired = error { return false }
+        return true
     }
 
     static func describe(_ error: Error, server: ServerConfig) -> String {
         switch error {
-        case SSHConnectionError.unreachable(let detail):
-            Self.isPrivateAddress(server.host)
-                ? "Can't reach \(server.host). If this is the first time on this device, allow it in Settings → Privacy & Security → Local Network → E.T.\n\n(\(detail))"
-                : "Can't reach \(server.host). Check your network or VPN.\n\n(\(detail))"
-        case SSHConnectionError.authenticationFailed:
-            "\(server.host) didn't accept this app's key. Add it to ~/.ssh/authorized_keys for \(server.user)."
-        case SSHConnectionError.hostKeyRejected:
-            "Host key not trusted."
-        case SSHConnectionError.timedOut:
-            "\(server.host) answered but the SSH login didn't finish in time. If it asked you to approve the login, retry and approve within 5 minutes."
-        case SSHConnectionError.hostKeyChanged(_, let presented):
-            "\(server.host)'s host key changed (now \(presented.fingerprint)). Not connecting. If this is expected, delete and re-add the server."
         case HostError.notPaired:
             "This iPhone is not paired with \(server.host), or it was removed. Run `etd pair` on \(server.host)."
         case HostError.unreachable(let detail):
             "Can't reach \(server.host).\n\n(\(detail))"
         case HostError.closed(let detail), HostError.other(let detail):
             detail
-        case SSHConnectionError.tmuxNotFound(let output) where server.isIroh:
-            "tmux not found on \(server.host).\n\netd said:\n\(output)"
-        case SSHConnectionError.tmuxNotFound(let output):
-            "tmux not found on \(server.host). Set its path in the server settings.\n\nDiscovery output:\n\(output)"
-        case TmuxError.disconnected:
-            "The tmux session ended."
         default:
             "\(error)"
         }
     }
 
-    // MARK: - Login banner
-
-    private func received(banner text: String) {
-        log.add("Server message: \(text.trimmingCharacters(in: .whitespacesAndNewlines))")
-        authBanner = (authBanner.map { $0 + "\n" } ?? "") + text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if approvalURL == nil, let url = Self.firstHTTPSURL(in: text) {
-            approvalURL = url
-            state = .connecting("Waiting for approval…")
-        }
-    }
-
-    /// True while the server holds the login for the user to approve it.
-    var isAwaitingApproval: Bool {
-        if case .connecting = state, approvalURL != nil { return true }
-        return false
-    }
-
-    static func firstHTTPSURL(in text: String) -> URL? {
-        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-        let range = NSRange(text.startIndex..., in: text)
-        return detector?.matches(in: text, range: range)
-            .compactMap(\.url)
-            .first { $0.scheme == "https" }
-    }
-
-    // MARK: - Host key
-
-    private func askToTrust(_ key: HostKey) async -> Bool {
-        pendingHostKey = key
-        let trusted = await withCheckedContinuation { hostKeyAnswer = $0 }
-        if trusted {
-            // Save now, so a later failure (for example the key not yet in
-            // authorized_keys) doesn't ask again on the next attempt.
-            server.hostKey = key
-            onServerChanged(server)
-            log.add("Pinned host key \(key.fingerprint)")
-        } else {
-            log.add("Host key \(key.fingerprint) not trusted")
-        }
-        return trusted
-    }
-
-    func answerHostKey(trust: Bool) {
-        pendingHostKey = nil
-        hostKeyAnswer?.resume(returning: trust)
-        hostKeyAnswer = nil
-    }
-
-    // MARK: - Windows
-
-    /// Re-reads the window list and restores new or changed windows. With
-    /// `restoreAll` (attach / reconnect) every window is restored and
-    /// progress is shown in `state`.
-    private func reloadWindows(restoreAll: Bool = false) async throws {
-        guard let client else { return }
-        let infos = TmuxCommand.parseWindowList(try await client.command(TmuxCommand.listWindows()))
-            .sorted { $0.index < $1.index }
-        var pages: [WindowPage] = []
-        var toRestore: [WindowPage] = []
-        for info in infos {
-            if let page = windows.first(where: { $0.id == info.id }) {
-                page.index = info.index
-                page.name = info.name
-                page.currentCommand = info.currentCommand
-                if page.pane != info.activePane {
-                    page.pane = info.activePane
-                    toRestore.append(page)
-                }
-                pages.append(page)
-            } else {
-                let page = WindowPage(info: info, terminal: TerminalHost(log: log))
-                wire(page)
-                pages.append(page)
-                toRestore.append(page)
-            }
-        }
-        // Reconnect: existing pages keep their views but get fresh content.
-        if restoreAll {
-            toRestore = pages
-        }
-        windows = pages
-        if currentWindowID == nil || !pages.contains(where: { $0.id == currentWindowID }) {
-            currentWindowID = (infos.first(where: \.isActive) ?? infos.first)?.id
-        }
-
-        // Visible window first, then the rest (SPEC §2.4).
-        toRestore.sort { a, _ in a.id == currentWindowID }
-        for (i, page) in toRestore.enumerated() {
-            if restoreAll { state = .restoring(done: i, total: toRestore.count) }
-            try await restore(page)
-        }
-    }
+    // MARK: - Pages
 
     /// Connects a new page's terminal to the controller.
     private func wire(_ page: WindowPage) {
@@ -697,119 +408,7 @@ final class SessionController {
         }
     }
 
-    /// Runs reloads one at a time. Two overlapping reloads would interleave
-    /// restores of the same pane.
-    private func serializedReload(restoreAll: Bool = false) async throws {
-        let previous = reloadTask
-        let task = Task { () -> Void in
-            await previous?.value
-            do { try await reloadWindows(restoreAll: restoreAll) } catch {
-                log.add("Reload failed: \(error)")
-                if restoreAll { throw error }
-            }
-        }
-        reloadTask = Task { _ = try? await task.value }
-        try await task.value
-    }
-
-    private func scheduleReload() {
-        pendingReload?.cancel()
-        pendingReload = Task {
-            try? await Task.sleep(for: .milliseconds(100))
-            guard !Task.isCancelled else { return }
-            try? await serializedReload()
-        }
-    }
-
-    /// Re-copies a window's screen from tmux after a resize (debounced).
-    private func scheduleRepaint(_ page: WindowPage, after delay: Double) {
-        page.repaintTask?.cancel()
-        page.repaintTask = Task {
-            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            guard !Task.isCancelled, state == .connected, page.needsRepaint else { return }
-            page.needsRepaint = false
-            do { try await restore(page) } catch { log.add("Repaint failed: \(error)") }
-        }
-    }
-
-    /// Replays a pane's history and screen into its terminal (SPEC §2.4).
-    private func restore(_ page: WindowPage) async throws {
-        guard let client else { return }
-        page.needsRepaint = false
-        page.buffered = []
-        defer {
-            for chunk in page.buffered ?? [] { page.terminal.feed(chunk) }
-            page.buffered = nil
-        }
-        let pane = page.pane
-        guard let paneState = PaneState(try await client.command(TmuxCommand.paneState(pane: pane))) else { return }
-
-        var bytes: [UInt8] = Array("\u{1b}c".utf8) // full reset
-        if paneState.alternateScreen {
-            // Normal screen + history first, then switch to the alternate screen.
-            if let normal = try? await client.command(
-                "capture-pane -p -e -J -a -t \(pane) -S -\(restoreLines)") {
-                bytes += Self.join(normal.lines)
-            }
-            bytes += Array("\u{1b}[0m\r\n\u{1b}[?1049h\u{1b}[H".utf8)
-            let screen = try await client.command("capture-pane -p -e -t \(pane)")
-            bytes += Self.join(screen.lines)
-        } else {
-            let history = try await client.command(TmuxCommand.captureHistory(pane: pane, lines: restoreLines))
-            bytes += Self.join(history.lines)
-        }
-        bytes += Array("\u{1b}[0m\u{1b}[\(paneState.cursorY + 1);\(paneState.cursorX + 1)H".utf8)
-        // The reset cleared the program's modes (arrow-key mode, mouse
-        // reporting, hidden cursor); put them back.
-        bytes += Array(paneState.modeSequences.utf8)
-        // tmux doesn't report bracketed paste; keep what the program set.
-        if page.terminal.terminal.bracketedPasteMode { bytes += Array("\u{1b}[?2004h".utf8) }
-        page.terminal.reset(with: bytes)
-    }
-
-    private static func join(_ lines: [[UInt8]]) -> [UInt8] {
-        var out: [UInt8] = []
-        for (i, line) in lines.enumerated() {
-            if i > 0 { out += Array("\u{1b}[0m\r\n".utf8) }
-            out += line
-        }
-        return out
-    }
-
     // MARK: - Events
-
-    private func handle(_ event: ControlEvent) {
-        switch event {
-        case .output(let pane, let data), .extendedOutput(let pane, _, let data):
-            guard let page = windows.first(where: { $0.pane == pane }) else { return }
-            if page.buffered != nil {
-                page.buffered!.append(data)
-            } else {
-                page.terminal.feed(data)
-            }
-            if page.id != currentWindowID {
-                page.hasActivity = true
-            }
-        case .windowRenamed(let id, let name):
-            log.add("event: \(event)")
-            windows.first { $0.id == id }?.name = name
-        case .windowAdd, .windowClose, .unlinkedWindowClose, .windowPaneChanged, .sessionChanged:
-            log.add("event: \(event)")
-            scheduleReload()
-        case .layoutChange(let id, _, _, _):
-            // tmux resized the window; the program in it redraws for the new
-            // size, but tmux never sends us its screen, so ours drifts. Copy
-            // tmux's screen once things settle (now for the visible window,
-            // on switch for the rest).
-            guard let page = windows.first(where: { $0.id == id }) else { return }
-            page.needsRepaint = true
-            if page.id == currentWindowID { scheduleRepaint(page, after: 0.4) }
-        case .exit(let reason):
-            log.add("tmux %exit \(reason ?? "")")
-        default:
-            log.add("event: \(event)")
-        }
-    }
 
     /// A command finished or Claude wants input (both ring the bell; see
     /// nixos-config et-notify). In the app: vibrate and show a banner.
@@ -829,25 +428,11 @@ final class SessionController {
 
     /// Opens the window a tapped notification named, once it exists.
     func openPendingWindow() {
-        if mode == .manymux {
-            if let target = Push.shared.pendingManymux {
-                // startManymux calls this again once connected.
-                guard state == .connected, hubName != nil else { return }
-                Push.shared.pendingManymux = nil
-                openMm(machine: mmMachineName(for: target.machine), name: target.session)
-            } else if Push.shared.pendingWindowName != nil {
-                setMode(.tmux)
-            }
-            return
-        }
-        if Push.shared.pendingManymux != nil, server.isIroh {
-            setMode(.manymux)
-            return
-        }
-        guard let name = Push.shared.pendingWindowName,
-              let page = windows.first(where: { $0.name == name }) else { return }
-        Push.shared.pendingWindowName = nil
-        currentWindowID = page.id
+        guard let target = Push.shared.pendingManymux else { return }
+        // startManymux calls this again once connected.
+        guard state == .connected, hubName != nil else { return }
+        Push.shared.pendingManymux = nil
+        openMm(machine: mmMachineName(for: target.machine), name: target.session)
     }
 
     /// Writes this phone's push token to ~/.config/et/devices on the server,
@@ -877,21 +462,11 @@ final class SessionController {
         currentWindowID = windows[position].id
     }
 
-    /// Two-finger swipe: next or previous window, no wrap-around.
+    /// Two-finger swipe: the next or previous session, in one ring of
+    /// every session on every machine.
     func switchWindow(next: Bool) {
-        guard let i = windows.firstIndex(where: { $0.id == currentWindowID }) else { return }
-        // manymux: one ring of every session on every machine.
-        if mode == .manymux {
-            guard windows.count > 1 else { return }
-            currentWindowID = windows[(i + (next ? 1 : -1) + windows.count) % windows.count].id
-            return
-        }
-        let j = next ? i + 1 : i - 1
-        guard windows.indices.contains(j) else {
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            return
-        }
-        currentWindowID = windows[j].id
+        guard let i = windows.firstIndex(where: { $0.id == currentWindowID }), windows.count > 1 else { return }
+        currentWindowID = windows[(i + (next ? 1 : -1) + windows.count) % windows.count].id
     }
 
     // MARK: - Image upload
@@ -921,20 +496,10 @@ final class SessionController {
     @ObservationIgnored private var shareJobsSending: Set<String> = []
     @ObservationIgnored private var shareJobsFailed: Set<String> = []
 
-    /// A photo from the key row. A manymux session gets it pasted (Claude
-    /// sees an image); a tmux window gets it sent like a file.
+    /// A photo from the key row: pasted into the session (Claude sees an
+    /// image).
     func uploadImage(_ data: Data, fileExtension: String, to page: WindowPage) {
-        if page.mm != nil {
-            pasteMm(data, ext: fileExtension, to: page)
-            return
-        }
-        do {
-            let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false))
-                .replacingOccurrences(of: ":", with: "")
-            sendFiles([try Self.stage(data, name: "image-\(stamp).\(fileExtension)")], to: page, staged: true)
-        } catch {
-            flashUpload("Couldn't send: \(error.localizedDescription)")
-        }
+        pasteMm(data, ext: fileExtension, to: page)
     }
 
     /// Files to ~/etd-downloads on the window's machine (PLAN-files F6),
@@ -969,27 +534,13 @@ final class SessionController {
         }
     }
 
-    /// Where a window's files go: a manymux session's machine (etd types
-    /// the paths there); for a tmux window, the machine its ssh points at
-    /// when that is a machine of the network, else this server.
+    /// Where a page's files go: its session's machine (etd types the
+    /// paths there).
     private func sendTarget(for page: WindowPage) async throws -> (host: IrohHost, machine: String, session: String?) {
-        if let mm = page.mm {
-            let (host, api) = try route(mm.machine)
-            guard api == nil else { throw HostError.other("\(mm.machine) is reached by ssh; files can't be sent there yet") }
-            return (host, mm.machine, mm.name)
-        }
-        guard let hub = connection as? IrohHost else {
-            throw HostError.other("Sending files needs etd on \(server.displayName)")
-        }
-        if page.currentCommand == "ssh", let client,
-           let destination = try? await sshDestination(of: page, client: client) {
-            let name = String(destination.split(separator: "@").last ?? Substring(destination))
-            if networkMachines.contains(where: { $0.name == name }), let routed = try? route(name), routed.machine == nil {
-                return (routed.host, name, nil)
-            }
-            log.add("\(destination) isn't a machine of the network: sending to \(server.displayName)")
-        }
-        return (hub, hubName ?? server.displayName, nil)
+        guard let mm = page.mm else { throw SummaryError.notConnected }
+        let (host, api) = try route(mm.machine)
+        guard api == nil else { throw HostError.other("\(mm.machine) is reached by ssh; files can't be sent there yet") }
+        return (host, mm.machine, mm.name)
     }
 
     /// Progress of a send, in the status line.
@@ -1014,7 +565,7 @@ final class SessionController {
     }
 
     static func shellQuoted(_ path: String) -> String {
-        path.allSatisfy { $0.isLetter || $0.isNumber || "/._-~".contains($0) } ? path : TmuxCommand.quote(path)
+        path.allSatisfy { $0.isLetter || $0.isNumber || "/._-~".contains($0) } ? path : Shell.quote(path)
     }
 
     /// A copy of `data` in our temporary folder, for `sendFiles`.
@@ -1037,45 +588,12 @@ final class SessionController {
         return folder
     }
 
-    /// The host an ssh session in this window points at ("gmktec",
-    /// "user@host"), from the ssh process's arguments.
-    private func sshDestination(of page: WindowPage, client: TmuxClient) async throws -> String? {
-        guard let connection else { return nil }
-        let pidReply = try await client.command("display-message -p -t \(page.pane) '#{pane_pid}'")
-        guard let pid = pidReply.textLines.first.flatMap({ Int($0) }) else { return nil }
-        let (output, _) = try await connection.run("for p in $(pgrep -P \(pid)); do ps -o args= -p $p; done")
-        guard let line = output.split(separator: "\n").map(String.init).first(where: { $0.hasPrefix("ssh ") }) else { return nil }
-        return Self.sshDestination(fromArguments: line.split(separator: " ").map(String.init))
-    }
-
-    /// Picks the destination out of `ssh [options] destination [command]`.
-    static func sshDestination(fromArguments args: [String]) -> String? {
-        let takesValue = Set("BbcDEeFIiJLlmOoPpQRSWw")
-        var i = 1
-        while i < args.count {
-            let arg = args[i]
-            if arg.hasPrefix("-") {
-                if arg.count == 2, let flag = arg.last, takesValue.contains(flag) { i += 1 }
-                i += 1
-                continue
-            }
-            return arg
-        }
-        return nil
-    }
-
     // MARK: - "E.T. is open" signal for push notifications
 
-    // et-notify (nixos-config) skips pushes while E.T. is open. tmux can't
-    // tell a live control client from one whose SSH session lingers after
-    // iOS killed the app (control commands don't update client_activity),
-    // so E.T. touches a heartbeat file every 20 s while connected and
-    // removes it when it disconnects. et-notify treats E.T. as open only
-    // if the file is under a minute old.
+    // et-notify (nixos-config) skips pushes while E.T. is open: etd's
+    // `Foreground` for 60 s, renewed every 20 s, or on an older etd a
+    // heartbeat file under a minute old.
 
-    private static let heartbeatTouch =
-        "run-shell -b 'mkdir -p ~/.local/state/et-notify && touch ~/.local/state/et-notify/foreground'"
-    private static let heartbeatClear = "run-shell -b 'rm -f ~/.local/state/et-notify/foreground'"
     private static let heartbeatTouchScript = "mkdir -p ~/.local/state/et-notify && touch ~/.local/state/et-notify/foreground"
     private static let heartbeatClearScript = "rm -f ~/.local/state/et-notify/foreground"
 
@@ -1088,75 +606,6 @@ final class SessionController {
             guard !Task.isCancelled else { return }
             _ = try? await host.run(heartbeatTouchScript)
         }
-    }
-
-    private func startHeartbeat() {
-        heartbeatTask?.cancel()
-        guard let client else { return }
-        heartbeatTask = Task {
-            while !Task.isCancelled {
-                await client.post(Self.heartbeatTouch)
-                try? await Task.sleep(for: .seconds(20))
-            }
-        }
-    }
-
-    /// Detaches E.T.'s own leftover control clients (TERM=et-ios) from
-    /// sessions that ended without closing, e.g. when iOS killed the app.
-    private func detachStaleClients() {
-        guard let client else { return }
-        Task {
-            do {
-                guard let me = try await client.command("display-message -p '#{client_name}'").textLines.first else { return }
-                let rows = try await client.command("list-clients -F '#{client_name} #{client_termname}'").textLines
-                for row in rows {
-                    let parts = row.split(separator: " ")
-                    guard parts.count == 2, parts[1] == "et-ios", parts[0] != me else { continue }
-                    log.add("Detaching stale E.T. client \(parts[0])")
-                    await client.post("detach-client -t \(TmuxCommand.quote(String(parts[0])))")
-                }
-            } catch {
-                log.add("Stale client check failed: \(error)")
-            }
-        }
-    }
-
-    // MARK: - Window size
-
-    // tmux's window-size "latest" sizes a window for the client that last
-    // typed in it, and E.T.'s commands don't count. A window last used on
-    // the laptop stays laptop-wide, so programs draw past the phone's edge.
-    // So E.T. claims the window it shows (resize-window = fixed size) and
-    // releases it (unset window-size = back to automatic) when it stops.
-
-    private var claimsKey: String { "claims.\(server.id.uuidString)" }
-
-    private func claim(_ page: WindowPage) {
-        guard let client, let size = terminalSize else { return }
-        claimed.insert(page.id)
-        saveClaims()
-        Task { await client.post(TmuxCommand.claimWindowSize(page.id, columns: size.cols, rows: size.rows)) }
-    }
-
-    private func release(_ page: WindowPage) {
-        guard let client, claimed.remove(page.id) != nil else { return }
-        saveClaims()
-        Task { await client.post(TmuxCommand.releaseWindowSize(page.id)) }
-    }
-
-    /// Claims left over from a connection that ended without releasing.
-    private func releaseStaleClaims() {
-        guard let client else { return }
-        let stale = (UserDefaults.standard.array(forKey: claimsKey) as? [Int] ?? []).map(WindowID.init)
-        for id in stale where id != currentWindowID && windows.contains(where: { $0.id == id }) {
-            Task { await client.post(TmuxCommand.releaseWindowSize(id)) }
-        }
-        claimed = []
-        saveClaims()
-    }
-
-    private func saveClaims() {
-        UserDefaults.standard.set(claimed.map(\.rawValue), forKey: claimsKey)
     }
 
     // MARK: - Presets
@@ -1188,44 +637,14 @@ final class SessionController {
 
     // MARK: - Windows (new, rename, close)
 
-    /// SPEC §6.4: create the window without switching the server's current
-    /// window, then type each command into its shell.
-    func createWindow(name: String, commands: [String]) {
-        guard let client, !name.isEmpty else { return }
-        Task {
-            do {
-                let reply = try await client.command(TmuxCommand.newWindow(name: name))
-                guard let (window, pane) = TmuxCommand.parseNewWindow(reply) else { return }
-                log.add("Created window \(name) \(window)")
-                for line in commands {
-                    for c in TmuxCommand.sendKeys(pane: pane, bytes: Array(line.utf8) + [0x0D]) {
-                        await client.post(c)
-                    }
-                }
-                try await serializedReload()
-                currentWindowID = window
-            } catch {
-                log.add("New window failed: \(error)")
-            }
-        }
-    }
-
     func renameWindow(_ page: WindowPage, to name: String) {
-        if let link = page.mm {
-            renameMm(machine: link.machine, name: link.name, to: name)
-            return
-        }
-        guard let client, !name.isEmpty else { return }
-        Task { await client.post(TmuxCommand.renameWindow(page.id, to: name)) }
+        guard let link = page.mm else { return }
+        renameMm(machine: link.machine, name: link.name, to: name)
     }
 
     func closeWindow(_ page: WindowPage) {
-        if let link = page.mm {
-            endMm(machine: link.machine, name: link.name)
-            return
-        }
-        guard let client else { return }
-        Task { await client.post(TmuxCommand.killWindow(page.id)) }
+        guard let link = page.mm else { return }
+        endMm(machine: link.machine, name: link.name)
     }
 
     // MARK: - Input and size
@@ -1234,25 +653,12 @@ final class SessionController {
         // Anything typed after dictation means the dictated text is no
         // longer at the end of the input line, so Edit can't take it back.
         page.terminal.dismissDictationPrompt()
-        if let link = page.mm {
-            guard !page.readOnly else { return }
-            guard let input = link.input else {
-                log.add("Input dropped: \(page.name) not attached")
-                return
-            }
-            input.yield(bytes)
+        guard let link = page.mm, !page.readOnly else { return }
+        guard let input = link.input else {
+            log.add("Input dropped: \(page.name) not attached")
             return
         }
-        guard let client else {
-            log.add("Input dropped: not connected")
-            return
-        }
-        if !loggedFirstInput {
-            loggedFirstInput = true
-            log.add("First input: \(bytes.count) bytes to \(page.name) (\(page.pane))")
-        }
-        let commands = TmuxCommand.sendKeys(pane: page.pane, bytes: bytes)
-        Task { for c in commands { await client.post(c) } }
+        input.yield(bytes)
     }
 
     /// E.T.'s mic finished: type the text into the window (no Enter), then
@@ -1264,45 +670,30 @@ final class SessionController {
         page.terminal.offerEdit(text)
     }
 
-    /// Hints for the speech recognizer: window names and common commands.
-    /// The window's last "Next:" paragraph, for the speaker button. Reads
-    /// the pane from tmux (screen plus recent history, wrapped lines
-    /// joined), which is right even if our copy of a full-screen program
-    /// drifted; falls back to our copy. A miss logs the screen's tail.
+    /// The window's last "Next:" paragraph, for the speaker button, from
+    /// the terminal's copy. A miss logs the screen's tail.
     func nextStep(in page: WindowPage) async -> String? {
-        var tmuxText: String?
-        if let client {
-            tmuxText = try? await client.command("capture-pane -p -J -t \(page.pane) -S -300").textLines.joined(separator: "\n")
-        }
-        if let text = tmuxText, let next = NextStep.extract(from: text) { return next }
-        let local = page.terminal.frozenText().text
-        if let next = NextStep.extract(from: local) { return next }
-        let tail = (tmuxText ?? local).split(separator: "\n", omittingEmptySubsequences: false).suffix(15)
-        log.add("No Next: in \(page.name) (\(tmuxText == nil ? "local copy" : "tmux")). Last lines:\n" + tail.joined(separator: "\n"))
+        let text = page.terminal.frozenText().text
+        if let next = NextStep.extract(from: text) { return next }
+        let tail = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(15)
+        log.add("No Next: in \(page.name). Last lines:\n" + tail.joined(separator: "\n"))
         return nil
     }
 
     /// Claude's whole last reply in the window, summarized for listening.
     func summarizeLastReply(in page: WindowPage) async throws -> String {
-        let text: String
-        if page.mm != nil {
-            text = page.terminal.frozenText().text
-        } else {
-            guard let client else { throw SummaryError.notConnected }
-            text = (try? await client.command("capture-pane -p -J -t \(page.pane) -S -300").textLines.joined(separator: "\n"))
-                ?? page.terminal.frozenText().text
-        }
+        let text = page.terminal.frozenText().text
         guard let reply = ClaudeReply.extract(from: text) else { throw SummaryError.noReply }
         return try await summarize(reply)
     }
 
-    /// Asks the summary model (SummarySettings) via curl on the tmux server.
+    /// Asks the summary model (SummarySettings) via curl on the hub.
     func summarize(_ text: String) async throws -> String {
         try await complete(system: SummarySettings.prompt, user: text, maxTokens: 200)
     }
 
     /// One chat completion on the summary model (SummarySettings), via curl
-    /// on the tmux server: summaries and the Copilot.
+    /// on the hub: summaries and the Copilot.
     func complete(system: String, user text: String, maxTokens: Int) async throws -> String {
         guard let connection else { throw SummaryError.notConnected }
         let provider = SummarySettings.provider
@@ -1325,9 +716,9 @@ final class SessionController {
         var script = "set --; k=; m=; "
         if SummarySettings.isConfigured {
             // Set in the app.
-            script += "u=\(TmuxCommand.quote(SummarySettings.url)); "
+            script += "u=\(Shell.quote(SummarySettings.url)); "
             if !SummarySettings.keyFile.isEmpty {
-                script += "f=\(TmuxCommand.quote(SummarySettings.keyFile)); k=$(sed -n 's/^[A-Za-z_]*KEY=//p' \"$f\" | head -1); " +
+                script += "f=\(Shell.quote(SummarySettings.keyFile)); k=$(sed -n 's/^[A-Za-z_]*KEY=//p' \"$f\" | head -1); " +
                     "[ -n \"$k\" ] || k=$(cat \"$f\"); "
             }
         } else {
@@ -1345,7 +736,7 @@ final class SessionController {
         }
         // Model names are plain [A-Za-z0-9._-], safe inside sed.
         script += "[ -n \"$k\" ] && set -- -H \"Authorization: Bearer $k\"; " +
-            "printf %s \(TmuxCommand.quote(payload)) | base64 -d | " +
+            "printf %s \(Shell.quote(payload)) | base64 -d | " +
             "sed \"s/__ET_MODEL__/$m/\" | " +
             "curl -sS -m 120 -H 'Content-Type: application/json' \"$@\" -d @- \"$u\""
         let started = Date()
@@ -1383,38 +774,18 @@ final class SessionController {
         return summary
     }
 
-    /// Claude's transcript for the window, from the machine Claude runs on
-    /// (the window's ssh host, else the tmux server). Picks the transcript
-    /// holding the last prompt on screen.
+    /// Claude's transcript for the page, from the machine Claude runs on.
+    /// Picks the transcript holding the last prompt on screen.
     func transcript(for page: WindowPage) async throws -> (host: String, turns: [Transcript.Turn]) {
-        guard let connection else { throw SummaryError.notConnected }
-        let screen: String
-        if page.mm != nil {
-            // The terminal's copy: attach asked for 1000 lines of history.
-            screen = page.terminal.frozenText().text
-        } else {
-            guard let client else { throw SummaryError.notConnected }
-            screen = (try? await client.command("capture-pane -p -J -t \(page.pane) -S -300").textLines.joined(separator: "\n"))
-                ?? page.terminal.frozenText().text
-        }
+        guard let link = page.mm else { throw SummaryError.notConnected }
+        // The terminal's copy: attach asked for 1000 lines of history.
+        let screen = page.terminal.frozenText().text
         let needle = ClaudeReply.lastPrompt(from: screen).flatMap(Transcript.needle(fromPrompt:))
         let script = Transcript.fetchScript(needle: needle)
-        var host = server.displayName
+        let host = link.machine
         let started = Date()
-        let output: String
-        let code: Int
-        if let link = page.mm {
-            // On the session's own machine (ExecOn for machines other than the hub).
-            host = link.machine
-            (output, code) = try await mmRun(script, on: link.machine)
-        } else {
-            var command = script
-            if page.currentCommand == "ssh", let client, let destination = try await sshDestination(of: page, client: client) {
-                host = destination
-                command = "printf '%s\\n' \(TmuxCommand.quote(script)) | ssh -o BatchMode=yes -o ConnectTimeout=5 \(TmuxCommand.quote(destination)) sh"
-            }
-            (output, code) = try await connection.run(command)
-        }
+        // On the session's own machine (ExecOn for machines other than the hub).
+        let (output, code) = try await mmRun(script, on: link.machine)
         if code == 3, output.contains("ET_NO_TRANSCRIPT") { throw SummaryError.failed("No Claude transcripts on \(host)") }
         guard code == 0, let fetched = Transcript.decodeFetchOutput(output) else {
             log.add("Transcript fetch failed on \(host) (exit \(code)): \(output.prefix(300))")
@@ -1437,8 +808,8 @@ final class SessionController {
         Speaker.shared.speak(text)
     }
 
-    /// mp3 from the speech model at ET_TTS_URL in the server's summary.env,
-    /// via curl on the tmux server; nil if none is set up.
+    /// mp3 from the speech model at ET_TTS_URL in the hub's summary.env,
+    /// via curl there; nil if none is set up.
     func speech(for text: String) async throws -> Data? {
         guard let connection else { throw SummaryError.notConnected }
         let body: [String: Any] = [
@@ -1452,7 +823,7 @@ final class SessionController {
             "[ -n \"$u\" ] && break; done; " +
             "[ -n \"$u\" ] || { echo ET_NO_TTS_CONFIG; exit 3; }; " +
             "[ -n \"$k\" ] && set -- -H \"Authorization: Bearer $k\"; t=$(mktemp) || exit 4; " +
-            "printf %s \(TmuxCommand.quote(payload)) | base64 -d | curl -sSf -m 60 -H 'Content-Type: application/json' \"$@\" -d @- -o \"$t\" \"$u\" " +
+            "printf %s \(Shell.quote(payload)) | base64 -d | curl -sSf -m 60 -H 'Content-Type: application/json' \"$@\" -d @- -o \"$t\" \"$u\" " +
             "&& base64 < \"$t\"; c=$?; rm -f \"$t\"; exit $c"
         let started = Date()
         let (output, code) = try await connection.run(script)
@@ -1476,46 +847,9 @@ final class SessionController {
         Vocabulary.shared.refreshFromScreens(windowNames: windows.map(\.name) + [server.host], screens: screens)
     }
 
-    /// Finds git repos and their files for dictation (Vocabulary): on the
-    /// tmux host (pane directories first), and on each host a window has
-    /// ssh'd to, reached from the tmux host with its own keys.
+    /// Finds git repos and their files for dictation (Vocabulary).
     func discoverVocabulary() async {
-        if mode == .manymux {
-            await discoverMmVocabulary()
-            return
-        }
-        guard let connection, let client else { return }
-        Vocabulary.shared.setDiscoveryStatus("Searching \(server.displayName)…")
-        do {
-            let format = TmuxCommand.quote("#{pane_pid} #{pane_current_path}")
-            let reply = try await client.command("list-panes -s -F \(format)")
-            var pids: [Int] = []
-            var dirs: [String] = []
-            for line in reply.textLines {
-                let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
-                if let pid = parts.first.flatMap({ Int($0) }) { pids.append(pid) }
-                if parts.count == 2, !dirs.contains(parts[1]) { dirs.append(parts[1]) }
-            }
-            var destinations: [(label: String, args: [String])] = []
-            if !pids.isEmpty {
-                let ssh = try await connection.run(VocabDiscovery.sshScript(pids: pids)).output
-                for line in ssh.split(separator: "\n") where line.hasPrefix("S ") {
-                    if let dest = VocabDiscovery.destination(fromSSH: String(line.dropFirst(2))),
-                       !destinations.contains(where: { $0.label == dest.label }) {
-                        destinations.append(dest)
-                    }
-                }
-            }
-            let script = VocabDiscovery.searchScript(localDirs: dirs, destinations: Array(destinations.prefix(6)))
-            let output = try await connection.run(script).output
-            let host = server.displayName
-            let repos = VocabDiscovery.parse(output, localLabel: host)
-            Vocabulary.shared.setRepos(repos, hosts: [host] + destinations.prefix(6).map(\.label))
-            log.add("Dictation names: \(repos.count) repos on \(([host] + destinations.map(\.label)).joined(separator: ", "))")
-        } catch {
-            Vocabulary.shared.setDiscoveryStatus("Search failed: \(error.localizedDescription)")
-            log.add("Dictation name search failed: \(error)")
-        }
+        await discoverMmVocabulary()
     }
 
     /// Pastes clipboard text into the window. When the program asked for
@@ -1554,16 +888,7 @@ final class SessionController {
         resizeTask = Task {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
-            if mode == .manymux {
-                mmResized()
-                return
-            }
-            guard let client, let size = terminalSize else { return }
-            if let sent = sentSize, sent == size { return }
-            sentSize = size
-            log.add("Resize \(size.cols)x\(size.rows)")
-            await client.post(TmuxCommand.refreshClientSize(columns: size.cols, rows: size.rows))
-            if let page = currentWindow { claim(page) }
+            mmResized()
         }
     }
 }
@@ -1571,26 +896,11 @@ final class SessionController {
 // MARK: - manymux (PLAN-manymux §3, §4 B3)
 
 extension SessionController {
-    /// Moves between the Machines screen (manymux) and tmux. Reconnects.
-    func setMode(_ newMode: Mode) {
-        guard mode != newMode, newMode == .tmux || server.isIroh else { return }
-        log.add("Mode: \(newMode == .tmux ? "tmux" : "manymux")")
-        disconnect()
-        currentWindowID = nil
-        windows = []
-        mmPages = [:]
-        mmMachine = nil
-        machines = []
-        sessionName = nil
-        mode = newMode
-        reconnect()
-    }
-
     /// Where a machine's calls go: the hub and network machines answer for
     /// themselves (`machine: nil`); machines reached by ssh from the hub
     /// go through the hub by name (until they join the network, N6).
     private func route(_ machine: String) throws -> (host: IrohHost, machine: String?) {
-        guard let hub = connection as? IrohHost else { throw SummaryError.notConnected }
+        guard let hub = connection else { throw SummaryError.notConnected }
         if machine == hubName { return (hub, nil) }
         guard networkMachines.contains(where: { $0.name == machine }) else { return (hub, machine) }
         guard let host = mmHosts[machine] else {
@@ -1603,7 +913,7 @@ extension SessionController {
     /// by name: the Files screen asks each.
     func directHosts() -> [String: IrohHost] {
         var hosts = mmHosts
-        if let hub = connection as? IrohHost, let hubName { hosts[hubName] = hub }
+        if let hub = connection, let hubName { hosts[hubName] = hub }
         return hosts
     }
 
@@ -1621,7 +931,7 @@ extension SessionController {
     /// archive if it is connected, else the hub.
     func archiveHost() -> IrohHost? {
         let hosts = directHosts()
-        return network?.archive.lazy.compactMap { hosts[$0] }.first ?? connection as? IrohHost
+        return network?.archive.lazy.compactMap { hosts[$0] }.first ?? connection
     }
 
     /// The network's machines other than the hub, by name.
@@ -1652,7 +962,7 @@ extension SessionController {
             try? await Task.sleep(for: .milliseconds(200))
         }
         await refreshMachines()
-        guard (connection as? IrohHost) === host else { return }
+        guard connection === host else { return }
         state = .connected
         isReconnecting = false
         reconnectStarted = nil
@@ -1668,7 +978,7 @@ extension SessionController {
         tasks.append(Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
-                guard !Task.isCancelled, (self.connection as? IrohHost) === host else { return }
+                guard !Task.isCancelled, self.connection === host else { return }
                 await self.refreshMachines()
             }
         })
@@ -1709,14 +1019,14 @@ extension SessionController {
         networkLoaded = Date()
         do {
             let info = try await hub.network()
-            guard (connection as? IrohHost) === hub else { return }
+            guard connection === hub else { return }
             if info != network {
                 log.add("Network \(info.name): \(info.members.map { "\($0.name)\($0.isMachine ? "" : " (device)")" }.joined(separator: ", "))")
                 network = info
             }
             networkError = nil
         } catch {
-            guard (connection as? IrohHost) === hub else { return }
+            guard connection === hub else { return }
             if networkError == nil { log.add("Network: \(error)") }
             networkError = Self.describeMm(error)
         }
@@ -1725,7 +1035,7 @@ extension SessionController {
     /// Connects to each network machine that has no connection (one try
     /// per 15 s each), and drops machines that left the network.
     private func connectNetworkMachines() {
-        guard let hub = connection as? IrohHost else { return }
+        guard let hub = connection else { return }
         let members = networkMachines
         for name in mmHosts.keys where !members.contains(where: { $0.name == name }) {
             log.add("\(name) left the network")
@@ -1741,7 +1051,7 @@ extension SessionController {
                 do {
                     let host = try await IrohLink.shared.connect(endpointId: member.endpointId, relayURL: member.relayUrls.first)
                     let hostName = try await host.hostName()
-                    guard (self.connection as? IrohHost) === hub, self.networkMachines.contains(member) else {
+                    guard self.connection === hub, self.networkMachines.contains(member) else {
                         await host.close()
                         return
                     }
@@ -1783,7 +1093,7 @@ extension SessionController {
         let names = machines.filter { $0.error == nil }.map(\.name)
         guard !names.isEmpty else { return }
         Vocabulary.shared.setDiscoveryStatus("Searching \(names.joined(separator: ", "))…")
-        let script = VocabDiscovery.searchScript(localDirs: [], destinations: [])
+        let script = VocabDiscovery.searchScript
         var repos: [DiscoveredRepo] = []
         var searched: [String] = []
         for name in names {
@@ -1804,7 +1114,7 @@ extension SessionController {
     }
 
     private func mmConnectionEnded(_ host: IrohHost, error: any Error) {
-        guard (connection as? IrohHost) === host else { return }
+        guard connection === host else { return }
         log.add("Connection ended: \(error)")
         closeConnection()
         state = .disconnected
@@ -1815,7 +1125,7 @@ extension SessionController {
     /// Order: the hub, the network's machines by name, then the machines
     /// the hub reaches by ssh. A machine that fails shows its error.
     func refreshMachines() async {
-        guard let host = connection as? IrohHost, let hub = hubName else { return }
+        guard let host = connection, let hub = hubName else { return }
         if networkLoaded.map({ Date().timeIntervalSince($0) > 30 }) ?? true { await loadNetwork(host) }
         connectNetworkMachines()
         let networkNames = networkMachines.map(\.name)
@@ -1843,7 +1153,7 @@ extension SessionController {
             for await item in group { out.append(item) }
             return out.sorted { $0.0 < $1.0 }.map(\.1)
         }
-        guard (connection as? IrohHost) === host else { return }
+        guard connection === host else { return }
         if listed != machines { machines = listed }
         syncPages()
         publishForShare()
@@ -1853,7 +1163,7 @@ extension SessionController {
     /// One machine's list, after one of its events; the others stay as
     /// they are. A machine not on the screen yet gets the full list.
     private func refreshMachine(_ name: String) async {
-        guard let host = connection as? IrohHost else { return }
+        guard let host = connection else { return }
         guard machines.contains(where: { $0.name == name }) else {
             await refreshMachines()
             return
@@ -1866,7 +1176,7 @@ extension SessionController {
         } catch {
             listed = MmMachine(name: name, sessions: [], error: Self.listError(error, direct: direct))
         }
-        guard (connection as? IrohHost) === host, let i = machines.firstIndex(where: { $0.name == name }) else { return }
+        guard connection === host, let i = machines.firstIndex(where: { $0.name == name }) else { return }
         if machines[i] != listed { machines[i] = listed }
         syncPages()
         publishForShare()
@@ -1880,7 +1190,7 @@ extension SessionController {
     /// Machines screen: compares the hub's checkpoint with the ring.
     private func checkCheckpoint(_ host: IrohHost) async {
         guard let hub = hubName, let output = try? await host.run("mm checkpoint show").output else { return }
-        guard (connection as? IrohHost) === host else { return }
+        guard connection === host else { return }
         var running: Set<String> = []
         for machine in machines {
             for session in machine.sessions {
@@ -1898,7 +1208,7 @@ extension SessionController {
     /// Starts the saved sessions that are not running (running ones are
     /// left alone), shows what it printed, and lists again.
     func restoreCheckpoint() {
-        guard let host = connection as? IrohHost, !mmRestoring else { return }
+        guard let host = connection, !mmRestoring else { return }
         mmRestoring = true
         Task {
             defer { mmRestoring = false }
@@ -1946,7 +1256,6 @@ extension SessionController {
     /// first, then each machine in `machines()` order, sessions in list
     /// order. The visible page stays even if a list misses it.
     private func syncPages() {
-        guard mode == .manymux else { return }
         var pages: [WindowPage] = []
         var keep: Set<String> = []
         for machine in machines {
@@ -2108,7 +1417,7 @@ extension SessionController {
     }
 
     private func attachMm(_ page: WindowPage) {
-        guard let hub = connection as? IrohHost, let link = page.mm, state == .connected else { return }
+        guard let hub = connection, let link = page.mm, state == .connected else { return }
         let host: IrohHost, machine: String?
         do {
             (host, machine) = try route(link.machine)
@@ -2214,7 +1523,7 @@ extension SessionController {
     private func mmAttachEnded(_ page: WindowPage, hub: IrohHost, error: any Error) {
         log.add("Attach \(page.name) ended: \(error)")
         releaseMm(page)
-        guard (connection as? IrohHost) === hub, state == .connected, let link = page.mm else { return }
+        guard connection === hub, state == .connected, let link = page.mm else { return }
         if case HostError.closed = error, link.retries < 3 {
             link.retries += 1
             Task {
@@ -2252,7 +1561,7 @@ extension SessionController {
     /// feed of the machine it happened on, so a bell counts once.
     private func startMmEvents(_ host: IrohHost, machine: String, hub: IrohHost) {
         let alive = { [weak self] in
-            guard let self, (self.connection as? IrohHost) === hub else { return false }
+            guard let self, self.connection === hub else { return false }
             return host === hub || self.mmHosts[machine] === host
         }
         tasks.append(Task {
@@ -2471,13 +1780,13 @@ extension SessionController {
 extension SessionController {
     /// The member list again, for the Network screen.
     func reloadNetwork() async {
-        guard let hub = connection as? IrohHost else { return }
+        guard let hub = connection else { return }
         await loadNetwork(hub)
     }
 
     /// An invite link from the hub: `machine` for `etd join <link>`, else a phone or tablet.
     func invite(machine: Bool) async throws -> String {
-        guard let hub = connection as? IrohHost else { throw SummaryError.notConnected }
+        guard let hub = connection else { throw SummaryError.notConnected }
         let url = try await hub.invite(machine: machine)
         log.add("Invite (\(machine ? "machine" : "device")) from \(hubName ?? server.host)")
         return url

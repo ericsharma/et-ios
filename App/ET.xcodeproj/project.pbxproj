@@ -27,7 +27,7 @@
 		273834FD679594F0EFD222D3 /* Manymux.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE76CB262FB7EA0605C99EB /* Manymux.swift */; };
 		2A2EBF9E28BA7866D10E4FAB /* FilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84694A6364E84BA9ACFD2E2B /* FilesView.swift */; };
 		2BA4BFB56BFFDCDE69626339 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4B240045A63A4ACF76F2A19 /* SettingsScreen.swift */; };
-		2DD2565AA79A7249D6DAD7BA /* ETSSH in Frameworks */ = {isa = PBXBuildFile; productRef = A2F4FF65C9B840ED48A51F46 /* ETSSH */; };
+		2DD2565AA79A7249D6DAD7BA /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = E016E05FBF8DE467C1BC1F30 /* SwiftTerm */; };
 		31F3F13EE8608AD5117FAEC7 /* QRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68B7189D418370DCE2A29810 /* QRScanner.swift */; };
 		33C9F905C59A473EF37C1B8D /* BoardSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 217D5996FB1264DC2A97ACF8 /* BoardSnapshot.swift */; };
 		39EA59E5D48AE69A7807B9A0 /* SelectMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FE7D921D5CAA4506B3FD10C /* SelectMode.swift */; };
@@ -44,20 +44,17 @@
 		5513D8628FF9265A5B7C110D /* DebugHooks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6567BD006FC3985DF01BE526 /* DebugHooks.swift */; };
 		5879F3DF4645B5CC2C3D2FD8 /* LogbookFriction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 389A9BBF5EFCF6530DE86D47 /* LogbookFriction.swift */; };
 		58F3229B35D71250C678BC3D /* Iroh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4880DD1374C363AFA5C69F37 /* Iroh.swift */; };
-		5AC1A9D6FB41AED39BB517BE /* EtLink in Frameworks */ = {isa = PBXBuildFile; productRef = C0F7D98EDB67C93A9368F37B /* EtLink */; };
-		5AF0ADD6EBFE20C5D372C10F /* Templates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E147244B49816415D5E26BA /* Templates.swift */; };
 		5BB8151EB62B196B778C7930 /* ETShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CF2F817C4FB3FE99495AF097 /* ETShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		5DDBE00FB490CBC8C3CE2B31 /* SessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7EB4283A5F1B4E8DAE0DCE /* SessionController.swift */; };
-		5DE693A03488FB808900B1A7 /* EtLink in Frameworks */ = {isa = PBXBuildFile; productRef = D46BA93F57438C4C1A4131E4 /* EtLink */; };
 		5E1F84249444DFC50010EADD /* ShareView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36C085050613D51A5F16E4D3 /* ShareView.swift */; };
 		5FFC18A617691A32579CB24C /* BoardTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57F6FFFF0C0B5C9E37662DBE /* BoardTypes.swift */; };
 		66C925D75EC77293B6451EAB /* AppInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A3A124DA65B9FD17453340 /* AppInfo.swift */; };
-		67169DC0BE388E8F72DC49C4 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = E016E05FBF8DE467C1BC1F30 /* SwiftTerm */; };
+		67169DC0BE388E8F72DC49C4 /* EtLink in Frameworks */ = {isa = PBXBuildFile; productRef = E8BC1D28CF427FA6638A620D /* EtLink */; };
 		67C604DB4A8A22B61AB66066 /* LogbookTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCA81B266760544B175CB11 /* LogbookTypes.swift */; };
 		68664758EC86B0B913F56E2E /* Logbook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD3B63BE81D334271055BEF /* Logbook.swift */; };
 		6A226C0A622AFF40D7590C07 /* LogbookViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 747ECEA05C1D9344EE1626D8 /* LogbookViews.swift */; };
 		6B128CFD4ED9E0EF0E133C37 /* LogbookWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 403E6B4ADAD93FB4B62620DE /* LogbookWindow.swift */; };
-		6BF6D002CAD9907E777E8EED /* ETSSH in Frameworks */ = {isa = PBXBuildFile; productRef = 11602F37CD401485C3D66840 /* ETSSH */; };
+		6BF6D002CAD9907E777E8EED /* EtLink in Frameworks */ = {isa = PBXBuildFile; productRef = C0F7D98EDB67C93A9368F37B /* EtLink */; };
 		6F005C5539A7B64474934977 /* ETCore in Frameworks */ = {isa = PBXBuildFile; productRef = ACB31B6DE076A6AEE0E31967 /* ETCore */; };
 		7019904934883F3AD44F1675 /* Speaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD862AA08B0790FEA8C32121 /* Speaker.swift */; };
 		71DCD98736F4928BF2983F28 /* AppInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A3A124DA65B9FD17453340 /* AppInfo.swift */; };
@@ -79,15 +76,14 @@
 		8EAA58E1D8A3A674820C9F67 /* ETMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C423DF1A7824BFB0B4AB4556 /* ETMacApp.swift */; };
 		907A38E66E596E6ACFB94585 /* Nicknames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BAEF5D9D9F6E2D1930C94BD /* Nicknames.swift */; };
 		92D2F2431FD1402AC2FB77A5 /* VolumeButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6643B444DEC1C52098247355 /* VolumeButtons.swift */; };
-		9413772FB394D001E403D5CF /* ETOnboarding in Frameworks */ = {isa = PBXBuildFile; productRef = 6C698F4751908DE96FEAE403 /* ETOnboarding */; };
-		9883DC46C85AE06C00277FC1 /* ETSSH in Frameworks */ = {isa = PBXBuildFile; productRef = A3FE42A77BFB03B651F1C8C3 /* ETSSH */; };
+		9883DC46C85AE06C00277FC1 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 78E36ABFF9A6F111E6BC39DD /* SwiftTerm */; };
 		9B3281F7CC7C23E7CE5C9E30 /* LogbookPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4E99913D5A2D61FFCA4718 /* LogbookPlaces.swift */; };
 		A06F1581902B41B80E0A68DC /* SharedFilesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E06F47B00D27F78A52913A1 /* SharedFilesViews.swift */; };
 		A1E2E857AFDCDADAE26AEBF0 /* Agents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FB084C598E7F12E8BD77447 /* Agents.swift */; };
 		A6CF789B277F4329F0C57693 /* SessionTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44366E16603D79FB4DCAF6D2 /* SessionTerminal.swift */; };
 		A773868D83637C7ACBA83714 /* VocabMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 591C2444EF4A2214A0249778 /* VocabMatcher.swift */; };
 		AFBD6ED3CA178EF307E0ACC3 /* LogbookFindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8E51E9392C1F3B7DA1189B4 /* LogbookFindings.swift */; };
-		B3B645CBAE52AC315F4D26D1 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 78E36ABFF9A6F111E6BC39DD /* SwiftTerm */; };
+		B3B645CBAE52AC315F4D26D1 /* EtLink in Frameworks */ = {isa = PBXBuildFile; productRef = D46BA93F57438C4C1A4131E4 /* EtLink */; };
 		B49C06222B399FE2F004842A /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63189CD29B6FB5728F823465 /* Setup.swift */; };
 		B7B2B9BE3BD4B283F11398E5 /* VocabMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 591C2444EF4A2214A0249778 /* VocabMatcher.swift */; };
 		B91524F762D7CF4EA5380B9D /* LogbookTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCA81B266760544B175CB11 /* LogbookTypes.swift */; };
@@ -98,8 +94,7 @@
 		BFC56E0C4CE90C8544693723 /* AppInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A3A124DA65B9FD17453340 /* AppInfo.swift */; };
 		C5F0A49B094CE35641374DB9 /* BoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB7D9E460B6457078623E7E /* BoardView.swift */; };
 		C6BDE0BEC6ED9EB1DD2A0CE4 /* Agents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FB084C598E7F12E8BD77447 /* Agents.swift */; };
-		C7D22526ADD3F1CB22E245DD /* Overview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36A4263F016A81FE6C5B2B5E /* Overview.swift */; };
-		C8B75C969CC365668A042C04 /* EtLink in Frameworks */ = {isa = PBXBuildFile; productRef = E8BC1D28CF427FA6638A620D /* EtLink */; };
+		C8B75C969CC365668A042C04 /* ETOnboarding in Frameworks */ = {isa = PBXBuildFile; productRef = 6C698F4751908DE96FEAE403 /* ETOnboarding */; };
 		CC6DD9AADF5AD28D448B6473 /* LogbookFriction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 389A9BBF5EFCF6530DE86D47 /* LogbookFriction.swift */; };
 		CD028CCEE71367B262A7184D /* AgentsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7822CB1BC190CADBE6753CDF /* AgentsViews.swift */; };
 		CE664494B654B5E78A870609 /* BoardScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6CC926EA4B9A09DBF169449 /* BoardScreen.swift */; };
@@ -170,7 +165,6 @@
 		23D00D38126433369DDB5E17 /* Copilot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Copilot.swift; sourceTree = "<group>"; };
 		2DCA81B266760544B175CB11 /* LogbookTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookTypes.swift; sourceTree = "<group>"; };
 		2FB084C598E7F12E8BD77447 /* Agents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agents.swift; sourceTree = "<group>"; };
-		36A4263F016A81FE6C5B2B5E /* Overview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Overview.swift; sourceTree = "<group>"; };
 		36C085050613D51A5F16E4D3 /* ShareView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareView.swift; sourceTree = "<group>"; };
 		389A9BBF5EFCF6530DE86D47 /* LogbookFriction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookFriction.swift; sourceTree = "<group>"; };
 		3A02635506A8CBB96DC1C6C9 /* ET-mac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ET-mac.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -188,7 +182,6 @@
 		57F6FFFF0C0B5C9E37662DBE /* BoardTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardTypes.swift; sourceTree = "<group>"; };
 		591C2444EF4A2214A0249778 /* VocabMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabMatcher.swift; sourceTree = "<group>"; };
 		5E06F47B00D27F78A52913A1 /* SharedFilesViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedFilesViews.swift; sourceTree = "<group>"; };
-		5E147244B49816415D5E26BA /* Templates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Templates.swift; sourceTree = "<group>"; };
 		63189CD29B6FB5728F823465 /* Setup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Setup.swift; sourceTree = "<group>"; };
 		6567BD006FC3985DF01BE526 /* DebugHooks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugHooks.swift; sourceTree = "<group>"; };
 		65A00CC919987D56EC6D81C2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -242,8 +235,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				44546852A16838D9010F6492 /* ETCore in Frameworks */,
-				6BF6D002CAD9907E777E8EED /* ETSSH in Frameworks */,
-				5AC1A9D6FB41AED39BB517BE /* EtLink in Frameworks */,
+				6BF6D002CAD9907E777E8EED /* EtLink in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -252,9 +244,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				6F005C5539A7B64474934977 /* ETCore in Frameworks */,
-				9883DC46C85AE06C00277FC1 /* ETSSH in Frameworks */,
-				B3B645CBAE52AC315F4D26D1 /* SwiftTerm in Frameworks */,
-				5DE693A03488FB808900B1A7 /* EtLink in Frameworks */,
+				9883DC46C85AE06C00277FC1 /* SwiftTerm in Frameworks */,
+				B3B645CBAE52AC315F4D26D1 /* EtLink in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -263,10 +254,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				EEBCAA1A936538064AF9140F /* ETCore in Frameworks */,
-				2DD2565AA79A7249D6DAD7BA /* ETSSH in Frameworks */,
-				67169DC0BE388E8F72DC49C4 /* SwiftTerm in Frameworks */,
-				C8B75C969CC365668A042C04 /* EtLink in Frameworks */,
-				9413772FB394D001E403D5CF /* ETOnboarding in Frameworks */,
+				2DD2565AA79A7249D6DAD7BA /* SwiftTerm in Frameworks */,
+				67169DC0BE388E8F72DC49C4 /* EtLink in Frameworks */,
+				C8B75C969CC365668A042C04 /* ETOnboarding in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -385,7 +375,6 @@
 				5138868F50A2A58985ECCF8A /* LogbookScreen.swift */,
 				15F85597F66DBB0CC3A093AF /* MachinesView.swift */,
 				10890B81C05CE555FD81D008 /* NetworkView.swift */,
-				36A4263F016A81FE6C5B2B5E /* Overview.swift */,
 				D3251CE9C9BA08235AF09F96 /* Push.swift */,
 				68B7189D418370DCE2A29810 /* QRScanner.swift */,
 				9FE7D921D5CAA4506B3FD10C /* SelectMode.swift */,
@@ -393,7 +382,6 @@
 				0B7EB4283A5F1B4E8DAE0DCE /* SessionController.swift */,
 				D4B240045A63A4ACF76F2A19 /* SettingsScreen.swift */,
 				DD862AA08B0790FEA8C32121 /* Speaker.swift */,
-				5E147244B49816415D5E26BA /* Templates.swift */,
 				0E6F2758FBA3C3ABEBD1ADFA /* TerminalHost.swift */,
 				AAC2C774B86C691F339F5290 /* Views.swift */,
 				DE5E31C39DDE31580DBCAB4E /* Vocabulary.swift */,
@@ -521,7 +509,6 @@
 			name = "ET-mac";
 			packageProductDependencies = (
 				E77D439CE39322DFC4891B39 /* ETCore */,
-				A2F4FF65C9B840ED48A51F46 /* ETSSH */,
 				E016E05FBF8DE467C1BC1F30 /* SwiftTerm */,
 				E8BC1D28CF427FA6638A620D /* EtLink */,
 				6C698F4751908DE96FEAE403 /* ETOnboarding */,
@@ -548,7 +535,6 @@
 			name = ET;
 			packageProductDependencies = (
 				ACB31B6DE076A6AEE0E31967 /* ETCore */,
-				A3FE42A77BFB03B651F1C8C3 /* ETSSH */,
 				78E36ABFF9A6F111E6BC39DD /* SwiftTerm */,
 				D46BA93F57438C4C1A4131E4 /* EtLink */,
 			);
@@ -570,7 +556,6 @@
 			name = ETShare;
 			packageProductDependencies = (
 				3EC677F4C4423E9C7AF25E72 /* ETCore */,
-				11602F37CD401485C3D66840 /* ETSSH */,
 				C0F7D98EDB67C93A9368F37B /* EtLink */,
 			);
 			productName = ETShare;
@@ -759,7 +744,6 @@
 				7ABFAB899E15B83CE5845EA0 /* Manymux.swift in Sources */,
 				0A0D3637C837954773B6B363 /* NetworkView.swift in Sources */,
 				3CD4F4B374AC427F2F7CC671 /* Nicknames.swift in Sources */,
-				C7D22526ADD3F1CB22E245DD /* Overview.swift in Sources */,
 				3A3285F4C8B435AFADFA4F39 /* Push.swift in Sources */,
 				31F3F13EE8608AD5117FAEC7 /* QRScanner.swift in Sources */,
 				39EA59E5D48AE69A7807B9A0 /* SelectMode.swift in Sources */,
@@ -770,7 +754,6 @@
 				183CB5CE95619A1C21188D15 /* SharedFiles.swift in Sources */,
 				8E50BB99C62A6704C3313196 /* SharedFilesViews.swift in Sources */,
 				7019904934883F3AD44F1675 /* Speaker.swift in Sources */,
-				5AF0ADD6EBFE20C5D372C10F /* Templates.swift in Sources */,
 				B9EF4532C1A648569D5AD074 /* TerminalHost.swift in Sources */,
 				45D6BA62083244C784927078 /* Views.swift in Sources */,
 				A773868D83637C7ACBA83714 /* VocabMatcher.swift in Sources */,
@@ -1170,10 +1153,6 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		11602F37CD401485C3D66840 /* ETSSH */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = ETSSH;
-		};
 		3EC677F4C4423E9C7AF25E72 /* ETCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ETCore;
@@ -1185,14 +1164,6 @@
 		78E36ABFF9A6F111E6BC39DD /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = SwiftTerm;
-		};
-		A2F4FF65C9B840ED48A51F46 /* ETSSH */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = ETSSH;
-		};
-		A3FE42A77BFB03B651F1C8C3 /* ETSSH */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = ETSSH;
 		};
 		ACB31B6DE076A6AEE0E31967 /* ETCore */ = {
 			isa = XCSwiftPackageProductDependency;

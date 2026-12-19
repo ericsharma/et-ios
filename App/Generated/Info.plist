@@ -67,7 +67,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>E.T. uses the camera to scan the QR code that `etd pair` shows.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>E.T. connects to servers on your local network (SSH, or etd directly).</string>
+	<string>E.T. connects to etd on your local network directly.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>E.T. uses the microphone when you tap the mic to dictate text for the terminal.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

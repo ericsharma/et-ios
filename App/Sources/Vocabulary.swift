@@ -381,59 +381,8 @@ enum VocabDiscovery {
     while IFS= read -r r; do echo "R ${r##*/}"; git -C "$r" ls-files 2>/dev/null | head -800 | sed 's/^/F /'; done; }
     """
 
-    /// Finds the `ssh` commands running in the given panes (windows that
-    /// hop to another host). Prints "S <args>" lines.
-    static func sshScript(pids: [Int]) -> String {
-        "for p in \(pids.map(String.init).joined(separator: " ")); do for c in $p $(pgrep -P $p 2>/dev/null); do " +
-            "a=$(ps -o args= -p $c 2>/dev/null); case \"$a\" in ssh\\ *|*/ssh\\ *) echo \"S $a\";; esac; done; done"
-    }
-
-    /// The local search, and one search per ssh destination run from the
-    /// tmux host (BatchMode: never prompts; skipped if keys aren't set up).
-    static func searchScript(localDirs: [String], destinations: [(label: String, args: [String])]) -> String {
-        var script = listFunction + "\n"
-        script += "T=; command -v timeout >/dev/null && T='timeout 15'\n"
-        script += "D=$(mktemp -d)\n"
-        for (i, dest) in destinations.enumerated() {
-            let args = dest.args.map(shQuote).joined(separator: " ")
-            script += "$T ssh -o BatchMode=yes -o ConnectTimeout=5 \(args) sh -s > \"$D/\(i)\" 2>/dev/null <<'ET_EOF' &\n"
-            script += listFunction + "\netrepos\nET_EOF\n"
-        }
-        script += "echo 'H .'\netrepos \(localDirs.map(shQuote).joined(separator: " "))\nwait\n"
-        for (i, dest) in destinations.enumerated() {
-            script += "echo \(shQuote("H " + dest.label)); cat \"$D/\(i)\"\n"
-        }
-        script += "rm -rf \"$D\""
-        return script
-    }
-
-    /// "ssh -p 2222 -t user@host tmux attach" → label "user@host", args
-    /// to reach it (options that matter for connecting, then the host).
-    static func destination(fromSSH command: String) -> (label: String, args: [String])? {
-        var parts = command.split(separator: " ").map(String.init)
-        guard !parts.isEmpty else { return nil }
-        parts.removeFirst()
-        let takesValue = Set("BbcDEeFIiJLlmOoPpQRSWw")
-        let keep = Set("pliJoF")
-        var args: [String] = []
-        var i = 0
-        while i < parts.count {
-            let part = parts[i]
-            if part.hasPrefix("-"), part.count >= 2 {
-                let flag = part.last!
-                if takesValue.contains(flag), part.count == 2, i + 1 < parts.count {
-                    if keep.contains(flag) { args += [part, parts[i + 1]] }
-                    i += 2
-                } else {
-                    i += 1
-                }
-                continue
-            }
-            guard part.allSatisfy({ $0.isLetter || $0.isNumber || "@.-_:".contains($0) }) else { return nil }
-            return (part, args + [part])
-        }
-        return nil
-    }
+    /// The search on one machine.
+    static let searchScript = listFunction + "\necho 'H .'\netrepos\n"
 
     /// Parses the search output into repos per host label.
     static func parse(_ output: String, localLabel: String) -> [DiscoveredRepo] {
@@ -450,10 +399,6 @@ enum VocabDiscovery {
             }
         }
         return repos
-    }
-
-    static func shQuote(_ text: String) -> String {
-        "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
     }
 }
 
@@ -558,7 +503,7 @@ struct VocabularyView: View {
             } header: {
                 Text("Found automatically")
             } footer: {
-                Text("Git repos and their files on the tmux server and on hosts your windows ssh into, plus window names and unusual words on screen.")
+                Text("Git repos and their files on every machine, plus session names and unusual words on screen.")
             }
         }
         .navigationTitle("Dictation words")

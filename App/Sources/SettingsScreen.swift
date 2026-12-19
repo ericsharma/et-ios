@@ -10,15 +10,13 @@ struct SettingsScreen: View {
     var body: some View {
         NavigationStack {
             List {
-                if session.server.isIroh {
-                    Section {
-                        NavigationLink { NetworkView(session: session) } label: {
-                            Label("Network", systemImage: "point.3.connected.trianglepath.dotted")
-                        }
-                        .disabled(session.state != .connected)
-                    } footer: {
-                        Text("Machines and devices of the network; add a phone or a machine.")
+                Section {
+                    NavigationLink { NetworkView(session: session) } label: {
+                        Label("Network", systemImage: "point.3.connected.trianglepath.dotted")
                     }
+                    .disabled(session.state != .connected)
+                } footer: {
+                    Text("Machines and devices of the network; add a phone or a machine.")
                 }
                 SettingsLinks(session: session)
                 Section {
@@ -54,9 +52,6 @@ struct SettingsLinks: View {
             }
             NavigationLink { ReadAloudSettingsView(session: session) } label: {
                 Label("Read aloud", systemImage: "speaker.wave.2")
-            }
-            NavigationLink { KeyView() } label: {
-                Label("This device's key", systemImage: "key")
             }
             NavigationLink { DebugLogView() } label: {
                 Label("Debug log", systemImage: "doc.text")

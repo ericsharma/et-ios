@@ -1,11 +1,10 @@
 import ETCore
-import ETSSH
 import EtLink
 import Foundation
 import Security
 
-// The only file that imports EtLink: its `Link`, `SessionInfo`,
-// `TmuxInstall` and `ControlEvent` clash with SwiftUI, ETSSH and ETCore.
+// The only file that imports EtLink: its `Link` and `SessionInfo` clash
+// with SwiftUI and ETCore.
 
 /// A pairing link, read before the user confirms it.
 struct PairingTicket: Sendable, Equatable {
@@ -134,7 +133,7 @@ final class IrohLink: @unchecked Sendable {
 }
 
 /// A machine reached through etd over iroh.
-final class IrohHost: HostConnection, @unchecked Sendable {
+final class IrohHost: @unchecked Sendable {
     private let host: RemoteHost
 
     init(_ host: RemoteHost) {
@@ -150,37 +149,9 @@ final class IrohHost: HostConnection, @unchecked Sendable {
         }
     }
 
-    func findTmux() async throws -> ETSSH.TmuxInstall {
-        let info = try await mapped { try await host.hello(app: AppInfo.buildLabel) }
-        guard let tmux = info.tmux else {
-            throw SSHConnectionError.tmuxNotFound(output: info.tmuxError ?? "")
-        }
-        return ETSSH.TmuxInstall(path: tmux.path, version: tmux.version, tmpDir: tmux.tmpdir)
-    }
-
-    func listSessions(tmux: ETSSH.TmuxInstall) async throws -> [ETSSH.SessionInfo] {
-        try await mapped { try await host.listSessions() }.compactMap { info in
-            guard let id = SessionID(token: info.id) else { return nil }
-            return ETSSH.SessionInfo(id: id, name: info.name, windowCount: Int(info.windows), attachedClients: Int(info.attached))
-        }
-    }
-
-    func openControlChannel(tmux: ETSSH.TmuxInstall, target: ETSSH.ControlTarget) async throws -> OpenedControl {
-        let target: EtLink.ControlTarget = switch target {
-        case .attach(let name): .attach(name: name)
-        case .attachOrCreate(let name): .attachOrCreate(name: name)
-        }
-        let channel = IrohControlChannel(try await mapped { try await host.openControl(target: target) })
-        return OpenedControl(channel: channel, stderr: channel.stderr)
-    }
-
     func run(_ command: String) async throws -> (output: String, exitCode: Int) {
         let result = try await mapped { try await host.exec(script: command) }
         return (String(decoding: result.output, as: UTF8.self), Int(result.exitCode ?? -1))
-    }
-
-    func upload(_ data: Data, to path: String) async throws {
-        _ = try await mapped { try await host.upload(path: path, data: data) }
     }
 
     /// Sends local files and folders to ~/etd-downloads on this machine
@@ -683,49 +654,6 @@ final class LanPipe: @unchecked Sendable {
     /// No more bytes from here; `read` goes on until the LAN side closes.
     func finish() async {
         await stream.finish()
-    }
-}
-
-/// `tmux -C` on an etd control stream.
-final class IrohControlChannel: ControlChannel, @unchecked Sendable {
-    private let control: ControlStream
-    private let stream: AsyncThrowingStream<[UInt8], any Error>
-    let stderr: AsyncStream<String>
-
-    init(_ control: ControlStream) {
-        self.control = control
-        let (stream, continuation) = AsyncThrowingStream<[UInt8], any Error>.makeStream(bufferingPolicy: .unbounded)
-        let (stderr, stderrContinuation) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(200))
-        self.stream = stream
-        self.stderr = stderr
-        Task {
-            do {
-                loop: while true {
-                    switch try await control.next() {
-                    case .stdout(let bytes): continuation.yield(Array(bytes))
-                    case .stderr(let line): stderrContinuation.yield(line)
-                    case .exit: break loop
-                    }
-                }
-                continuation.finish()
-            } catch {
-                continuation.finish(throwing: IrohLink.map(error))
-            }
-            stderrContinuation.finish()
-        }
-    }
-
-    func incoming() -> AsyncThrowingStream<[UInt8], any Error> {
-        stream
-    }
-
-    func write(_ bytes: [UInt8]) async throws {
-        try await mapped { try await control.write(bytes: Data(bytes)) }
-    }
-
-    /// Closes tmux's stdin. tmux detaches; the session keeps running.
-    func close() async {
-        await control.finish()
     }
 }
 

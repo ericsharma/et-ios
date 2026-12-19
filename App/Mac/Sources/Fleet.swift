@@ -1,6 +1,5 @@
 import AppKit
 import ETCore
-import ETSSH
 import Foundation
 import Observation
 import UserNotifications
@@ -95,7 +94,7 @@ final class Fleet {
 
     /// The app paired with an etd (its own Mac's): save it and connect.
     func adopt(name: String, endpointId: String, relayURL: String?) {
-        var server = ServerConfig(name: name, host: name, port: 0, user: "")
+        var server = ServerConfig(name: name, host: name)
         server.irohEndpointId = endpointId
         server.irohRelayURL = relayURL
         save(server)

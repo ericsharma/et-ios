@@ -31,8 +31,6 @@ targets:
       - target: ETWidget
       - package: ETCore
         product: ETCore
-      - package: ETCore
-        product: ETSSH
       - package: SwiftTerm
       - package: EtLink
     info:
@@ -53,7 +51,7 @@ targets:
         NSMicrophoneUsageDescription: E.T. uses the microphone when you tap the mic to dictate text for the terminal.
         NSSpeechRecognitionUsageDescription: E.T. turns your dictation into text on this device. Audio never leaves the device.
         NSCameraUsageDescription: E.T. uses the camera to scan the QR code that `etd pair` shows.
-        NSLocalNetworkUsageDescription: E.T. connects to servers on your local network (SSH, or etd directly).
+        NSLocalNetworkUsageDescription: E.T. connects to etd on your local network directly.
         # The Browser shows the home LAN's http:// pages (PLAN-lan L4).
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
@@ -92,8 +90,6 @@ targets:
     dependencies:
       - package: ETCore
         product: ETCore
-      - package: ETCore
-        product: ETSSH
       - package: EtLink
     info:
       path: Generated/Info-share.plist
@@ -153,8 +149,6 @@ targets:
     dependencies:
       - package: ETCore
         product: ETCore
-      - package: ETCore
-        product: ETSSH
       - package: SwiftTerm
       - package: EtLink
       - package: ETCore

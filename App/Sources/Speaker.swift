@@ -204,7 +204,7 @@ extension Speaker: AVAudioPlayerDelegate {
 }
 
 /// The server's voice model: Kokoro (or any OpenAI-compatible
-/// /v1/audio/speech) at ET_TTS_URL in the tmux server's summary.env,
+/// /v1/audio/speech) at ET_TTS_URL in the connected machine's summary.env,
 /// called with curl there like the summary model.
 enum VoiceSettings {
     static let naturalKey = "naturalVoice"
@@ -229,7 +229,7 @@ enum VoiceSettings {
 // MARK: - Summaries ("hold the speaker")
 
 /// Where summaries come from: an OpenAI-compatible chat endpoint, called
-/// with curl on the tmux server (so the key stays there and the endpoint
+/// with curl on the connected machine (so the key stays there and the endpoint
 /// only has to be reachable from the server).
 enum SummarySettings {
     static let endpointKey = "summaryEndpoint"
@@ -237,7 +237,7 @@ enum SummarySettings {
     static let modelKey = "summaryModel"
     static let providerKey = "summaryProvider"
 
-    /// Which model summarizes. Mac mini and Grok come from the tmux
+    /// Which model summarizes. Mac mini and Grok come from the connected
     /// server's summary.env (ET_SUMMARY_* and ET_GROK_*), so no key is
     /// typed on the phone; Custom is the endpoint typed here.
     enum Provider: String, CaseIterable, Identifiable {
@@ -334,7 +334,7 @@ struct ReadAloudSettingsView: View {
             } header: {
                 Text("Summary model")
             } footer: {
-                Text("Mac mini and Grok use the tmux server's own settings: ~/.config/et/summary.env or /run/secrets/rendered/et-summary.env, with ET_SUMMARY_URL/ET_SUMMARY_KEY and ET_GROK_URL/ET_GROK_MODEL/ET_GROK_KEY_CMD lines. E.T. calls the model with curl on the tmux server, so keys never leave it.")
+                Text("Mac mini and Grok use the connected machine's own settings: ~/.config/et/summary.env or /run/secrets/rendered/et-summary.env, with ET_SUMMARY_URL/ET_SUMMARY_KEY and ET_GROK_URL/ET_GROK_MODEL/ET_GROK_KEY_CMD lines. E.T. calls the model with curl on that machine, so keys never leave it.")
             }
             if provider == SummarySettings.Provider.custom.rawValue {
                 Section {
@@ -365,7 +365,7 @@ struct ReadAloudSettingsView: View {
             } header: {
                 Text("Voice")
             } footer: {
-                Text("Natural voice uses the speech model at ET_TTS_URL in the tmux server's summary.env (Kokoro on the Mac mini; the key is ET_TTS_KEY, else ET_SUMMARY_KEY). Without one, or if it fails, E.T. uses the phone's best installed voice.")
+                Text("Natural voice uses the speech model at ET_TTS_URL in the connected machine's summary.env (Kokoro on the Mac mini; the key is ET_TTS_KEY, else ET_SUMMARY_KEY). Without one, or if it fails, E.T. uses the phone's best installed voice.")
             }
             if let session {
                 Section {

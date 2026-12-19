@@ -1,4 +1,4 @@
-import ETSSH
+import ETCore
 import Foundation
 import Network
 import Observation
@@ -24,9 +24,6 @@ struct PendingPairing: Identifiable {
 @MainActor @Observable
 final class AppModel {
     private(set) var servers: [ServerConfig] = []
-    /// nil until loaded; an error message if the Keychain failed.
-    private(set) var identity: SSHIdentity?
-    private(set) var identityError: String?
     let log = DebugLog()
     private(set) var session: SessionController?
     /// A file opened in E.T., until it's sent to a window.
@@ -40,9 +37,6 @@ final class AppModel {
     var boardRequested = false
     /// The server to reconnect to when the app comes back to the foreground.
     private var activeServerID: UUID?
-    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-    /// Window templates per server (SPEC §6.4).
-    private var templatesByServer: [UUID: [WindowTemplate]] = [:]
     private let pathMonitor = NWPathMonitor()
     private var lastPath: String?
 
@@ -52,28 +46,16 @@ final class AppModel {
         return dir
     }()
     private let storeURL = AppModel.supportDir.appendingPathComponent("servers.json")
-    private let templatesURL = AppModel.supportDir.appendingPathComponent("templates.json")
 
     init() {
         if let data = try? Data(contentsOf: storeURL),
            let saved = try? JSONDecoder().decode([ServerConfig].self, from: data) {
-            servers = saved
-        }
-        if let data = try? Data(contentsOf: templatesURL),
-           let saved = try? JSONDecoder().decode([UUID: [WindowTemplate]].self, from: data) {
-            templatesByServer = saved
+            // SSH servers from an older E.T. are gone.
+            servers = saved.filter(\.isIroh)
         }
         startPathMonitor()
         // One endpoint for all iroh servers; it takes seconds, so start it now.
         IrohLink.shared.start { [log] line in Task { @MainActor in log.add(line) } }
-        do {
-            let identity = try KeyStore.loadOrCreate()
-            self.identity = identity
-            log.add("Client key loaded (\(identity.isHardwareBacked ? "Secure Enclave" : "software"))")
-        } catch {
-            identityError = String(describing: error)
-            log.add("Client key error: \(error)")
-        }
         // SPEC §7: on launch, connect to the server used last (unless a
         // tapped notification already chose one above).
         if session == nil, let id = UserDefaults.standard.string(forKey: "lastServerID").flatMap(UUID.init(uuidString:)),
@@ -117,10 +99,10 @@ final class AppModel {
         }
     }
 
-    /// A tapped notification: connect to its server and session if needed,
-    /// then open its window.
+    /// A tapped notification: connect to its server if needed, then open
+    /// its session or the Board.
     private func open(_ request: Push.OpenRequest) {
-        guard var server = servers.first(where: { $0.id == request.server })
+        guard let server = servers.first(where: { $0.id == request.server })
                 ?? session?.server ?? servers.first else { return }
         if request.board {
             log.add("Notification: Board")
@@ -143,19 +125,12 @@ final class AppModel {
             }
             return
         }
-        log.add("Notification: \(request.window ?? "?") in \(request.session ?? "?")")
-        Push.shared.pendingWindowName = request.window
-        if let session, session.server.id == server.id,
-           request.session == nil || session.sessionName == request.session {
+        log.add("Notification: no session named")
+        if let session, session.server.id == server.id {
             if session.isDisconnected { session.reconnect() }
-            session.openPendingWindow()
-            return
+        } else {
+            connect(server)
         }
-        if let name = request.session {
-            server.lastSession = name
-            save(server)
-        }
-        connect(server)
     }
 
     // MARK: - Pairing (etd)
@@ -188,7 +163,7 @@ final class AppModel {
                 let paired = try await IrohLink.shared.pair(url: pending.url, deviceName: deviceName)
                 log.add("Paired with \(paired.hostName) (\(paired.endpointId.prefix(8)))")
                 var server = servers.first { $0.irohEndpointId == paired.endpointId }
-                    ?? ServerConfig(name: paired.hostName, host: paired.hostName, port: 0, user: "")
+                    ?? ServerConfig(name: paired.hostName, host: paired.hostName)
                 server.host = paired.hostName
                 server.irohEndpointId = paired.endpointId
                 server.irohRelayURL = paired.relayURL
@@ -198,7 +173,7 @@ final class AppModel {
                 connect(server)
             } catch {
                 log.add("Pairing failed: \(error)")
-                pairingStatus = "Pairing failed: \(SessionController.describe(error, server: ServerConfig(host: pending.ticket.hostName, user: "")))"
+                pairingStatus = "Pairing failed: \(SessionController.describe(error, server: ServerConfig(host: pending.ticket.hostName)))"
             }
         }
     }
@@ -206,10 +181,6 @@ final class AppModel {
     func cancelPairing() {
         pendingPairing = nil
         pairingStatus = nil
-    }
-
-    var publicKey: String {
-        identity?.openSSHPublicKey(comment: "E.T.@\(UIDevice.current.name)") ?? ""
     }
 
     // MARK: - Servers
@@ -236,32 +207,6 @@ final class AppModel {
         }
     }
 
-    // MARK: - Templates
-
-    func templates(for server: UUID) -> [WindowTemplate] {
-        templatesByServer[server] ?? []
-    }
-
-    func saveTemplate(_ template: WindowTemplate, server: UUID) {
-        var list = templatesByServer[server] ?? []
-        if let i = list.firstIndex(where: { $0.id == template.id }) { list[i] = template } else { list.append(template) }
-        templatesByServer[server] = list
-        persistTemplates()
-    }
-
-    func deleteTemplate(_ template: WindowTemplate, server: UUID) {
-        templatesByServer[server]?.removeAll { $0.id == template.id }
-        persistTemplates()
-    }
-
-    private func persistTemplates() {
-        do {
-            try JSONEncoder().encode(templatesByServer).write(to: templatesURL, options: .atomic)
-        } catch {
-            log.add("Could not save templates: \(error)")
-        }
-    }
-
     // MARK: - Network
 
     /// SPEC §7: reconnect when the network path changes (Wi-Fi ↔ cellular).
@@ -281,26 +226,17 @@ final class AppModel {
         guard satisfied, let session, UIApplication.shared.applicationState == .active else { return }
         // iroh moves a connection to the new path itself (Wi-Fi ↔ cellular,
         // relay ↔ direct); closing it would break every open stream (the
-        // Browser's pages, attachments). SSH needs the reconnect.
-        if session.server.isIroh {
-            if session.isDisconnected || session.isReconnecting { session.reconnect() }
-            return
-        }
-        if session.state == .connected || session.isDisconnected || session.isReconnecting {
-            session.reconnect()
-        }
+        // Browser's pages, attachments).
+        if session.isDisconnected || session.isReconnecting { session.reconnect() }
     }
 
     // MARK: - Session
 
     func connect(_ server: ServerConfig) {
-        guard let identity else { return }
         session?.disconnect()
         activeServerID = server.id
         UserDefaults.standard.set(server.id.uuidString, forKey: "lastServerID")
-        let session = SessionController(server: server, identity: identity, log: log) { [weak self] updated in
-            self?.save(updated)
-        }
+        let session = SessionController(server: server, log: log)
         self.session = session
         session.connect()
     }
@@ -316,7 +252,7 @@ final class AppModel {
     /// A background refresh (BoardRefresh): the Board's machine, connecting
     /// first if the app closed its connection; nil after 20 s.
     private func boardHost() async -> IrohHost? {
-        guard let session, session.server.isIroh else { return nil }
+        guard let session else { return nil }
         if session.isDisconnected { session.reconnect() }
         for _ in 0..<40 {
             if session.state == .connected, let host = session.archiveHost() { return host }
@@ -349,38 +285,21 @@ final class AppModel {
 
     /// After a background refresh: closed again, as `.background` leaves it.
     private func backToSleep() {
-        guard UIApplication.shared.applicationState == .background, let session,
-              !session.isAwaitingApproval, session.pendingHostKey == nil else { return }
+        guard UIApplication.shared.applicationState == .background, let session else { return }
         session.disconnect()
-    }
-
-    private func endBackgroundTask() {
-        guard backgroundTask != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundTask)
-        backgroundTask = .invalid
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
             BoardRefresh.shared.schedule()
-            // SPEC §7: close the control client; the tmux session keeps running.
-            // Not while a login waits for approval: the user is in Safari
-            // approving it, and that login would be lost.
-            if let session, session.isAwaitingApproval {
-                // Ask for background time so the held login keeps being serviced.
-                backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "login approval") { [weak self] in
-                    self?.endBackgroundTask()
-                }
-            } else if let session, session.pendingHostKey == nil {
-                session.disconnect()
-            }
+            // SPEC §7: close the connection; the sessions keep running.
+            session?.disconnect()
         case .active:
-            endBackgroundTask()
             if let session, session.isDisconnected, activeServerID != nil {
                 log.add("Foreground: reconnecting")
                 session.reconnect()
-            } else if let session, session.mode == .manymux {
+            } else if let session {
                 // Kept connected in the background: lists may be stale.
                 Task { await session.refreshMachines() }
                 Task { await BoardModel.updateWidget(host: session.archiveHost()) }

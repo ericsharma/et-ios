@@ -4,7 +4,7 @@ Your terminal sessions on iPhone, iPad and Mac. Every machine you own, one tap a
 
 | Part | What it is |
 |---|---|
-| **E.T. for iPhone and iPad** | The client. Each tmux window or manymux session is a full-screen terminal, with voice input, push when a command or Claude is done, and file sharing. [TestFlight](https://testflight.apple.com/join/TODO) <!-- TODO: public TestFlight link --> |
+| **E.T. for iPhone and iPad** | The client. Each manymux session is a full-screen terminal, with voice input, push when a command or Claude is done, and file sharing. [TestFlight](https://testflight.apple.com/join/TODO) <!-- TODO: public TestFlight link --> |
 | **E.T. for Mac** | A client too, and it runs etd for you. One app makes the Mac a machine of your network. [Download](https://github.com/ericsharma/et-ios/releases/latest) |
 | **[etd](https://github.com/ericsharma/etd)** | The daemon on each machine (Linux or macOS). It connects your devices over [iroh](https://iroh.computer). |
 

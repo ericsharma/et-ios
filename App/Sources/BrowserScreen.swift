@@ -1,5 +1,5 @@
+import ETCore
 import CryptoKit
-import ETSSH
 import Network
 import SwiftUI
 import WebKit
