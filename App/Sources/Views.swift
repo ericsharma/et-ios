@@ -133,14 +133,7 @@ struct ServerListView: View {
                     }
                 }
             }
-            Section {
-                NavigationLink("This device's key") { KeyView() }
-                NavigationLink("Dictation words") { VocabularyView(session: nil) }
-                NavigationLink("Read aloud") { ReadAloudSettingsView(session: nil) }
-                NavigationLink("Debug log") { DebugLogView() }
-            } footer: {
-                Text(AppInfo.buildLabel).font(.caption.monospaced())
-            }
+            SettingsLinks(session: nil, footer: AppInfo.buildLabel)
         }
     }
 }
@@ -316,8 +309,7 @@ struct SessionView: View {
     @Environment(AppModel.self) private var model
     @Bindable var session: SessionController
     @State private var showLog = false
-    @State private var showVocabulary = false
-    @State private var showNetwork = false
+    @State private var showSettings = false
     @State private var showLogbook = false
     @State private var showAgents = false
     /// Made on first use (PLAN-agents).
@@ -345,20 +337,18 @@ struct SessionView: View {
                 NavigationSplitView(columnVisibility: $sidebar) {
                     WindowSidebar(session: session)
                         .navigationTitle(session.server.displayName + (session.sessionName.map { " · \($0)" } ?? ""))
-                        .toolbar { sidebarToolbar }
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button { session.showNewWindow = true } label: { Image(systemName: "plus") }
+                                    .disabled(session.state != .connected)
+                                    .accessibilityLabel(session.mode == .manymux ? "New session" : "New window")
+                            }
+                        }
                 } detail: {
                     VStack(spacing: 0) {
-                        if sidebar == .detailOnly {
-                            // Sidebar hidden: the phone-style header with tabs.
-                            header(sidebarToggle: true)
-                        } else {
-                            HStack {
-                                sidebarToggleButton
-                                Spacer()
-                            }
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(Theme.surface)
-                        }
+                        // The phone's header; its tabs only with the sidebar
+                        // hidden (the sidebar lists the same windows).
+                        header(sidebarToggle: true, tabs: sidebar == .detailOnly)
                         content
                     }
                     .toolbar(.hidden, for: .navigationBar)
@@ -369,7 +359,7 @@ struct SessionView: View {
                 .onChange(of: sidebar) { _, value in sidebarHidden = value == .detailOnly }
             } else {
                 VStack(spacing: 0) {
-                    header(sidebarToggle: false)
+                    header(sidebarToggle: false, tabs: true)
                     content
                 }
             }
@@ -403,12 +393,8 @@ struct SessionView: View {
                 }
             }
         }
-        .sheet(isPresented: $showVocabulary) {
-            NavigationStack {
-                VocabularyView(session: session).toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { showVocabulary = false } }
-                }
-            }
+        .sheet(isPresented: $showSettings) {
+            SettingsScreen(session: session) { showSettings = false }
         }
         .sheet(isPresented: $showFiles) {
             NavigationStack {
@@ -448,13 +434,6 @@ struct SessionView: View {
                 agents = Agents(hosts: { [session] in session.directHosts() }, log: { [session] in session.log.add($0) })
             }
         }
-        .sheet(isPresented: $showNetwork) {
-            NavigationStack {
-                NetworkView(session: session).toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { showNetwork = false } }
-                }
-            }
-        }
         .sheet(isPresented: $showLog) {
             NavigationStack {
                 DebugLogView().toolbar {
@@ -471,15 +450,16 @@ struct SessionView: View {
         .accessibilityLabel(sidebar == .detailOnly ? "Show sidebar" : "Hide sidebar")
     }
 
-    private func header(sidebarToggle: Bool) -> some View {
+    /// One row: back, machine, agent, title on the left; speaker and ⋯ on
+    /// the right. The session's windows as tabs under it (PLAN-ui-cleanup U1).
+    private func header(sidebarToggle: Bool, tabs: Bool) -> some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 if sidebarToggle { sidebarToggleButton }
-                Circle().fill(statusColor).frame(width: 8, height: 8)
-                if let path = session.pathLabel {
-                    Text(path)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(path == "direct" ? .green : .orange)
+                // Connected needs no sign; the banner over the terminal
+                // says what else is going on.
+                if session.state != .connected {
+                    Circle().fill(statusColor).frame(width: 8, height: 8)
                 }
                 if session.mode == .manymux {
                     mmTitle
@@ -493,83 +473,82 @@ struct SessionView: View {
                     .foregroundStyle(Theme.accent)
                     .lineLimit(1)
                     .layoutPriority(1)
-                if case .restoring(let done, let total) = session.state {
-                    Text("Restoring \(done)/\(total)").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                if session.currentWindow != nil {
+                    speakerButton
                 }
-                Spacer()
-                Text(AppInfo.shortBuild)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.tertiary)
-                speakerButton
-                if session.mode == .manymux {
+                // The Machines screen has no tab row, so no tab-row +.
+                if session.mode == .manymux, session.currentWindow == nil {
                     Button { session.showNewWindow = true } label: {
                         Image(systemName: "plus").font(.title3)
                     }
                     .disabled(session.state != .connected || session.machines.isEmpty)
                     .accessibilityLabel("New session")
-                } else {
-                    Button { session.showOverview = true } label: {
-                        Image(systemName: "square.grid.2x2").font(.title3)
-                    }
-                    .disabled(session.windows.isEmpty)
-                    .accessibilityLabel("Overview")
                 }
-                Menu {
-                    modeButton
-                    if session.mode == .tmux {
-                        Button("Overview", systemImage: "square.grid.2x2") { session.showOverview = true }
-                            .disabled(session.windows.isEmpty)
-                    }
-                    Button(session.mode == .manymux ? "New session…" : "New window…", systemImage: "plus") { session.showNewWindow = true }
-                        .disabled(session.state != .connected)
-                    if session.server.isIroh {
-                        Button("Network", systemImage: "point.3.connected.trianglepath.dotted") { showNetwork = true }
-                            .disabled(session.state != .connected)
-                        Button("Files", systemImage: "folder") { showFiles = true }
-                            .disabled(session.state != .connected || session.mode != .manymux)
-                        Button("Browser", systemImage: "globe") { showBrowser = true }
-                            .disabled(session.state != .connected || session.mode != .manymux)
-                        Button("Board", systemImage: "checklist") { showBoard = true }
-                            .disabled(session.state != .connected || session.mode != .manymux)
-                        Button("Logbook", systemImage: "book.pages") { showLogbook = true }
-                            .disabled(session.state != .connected || session.mode != .manymux)
-                        Button("Agents", systemImage: "person.2.wave.2") { showAgents = true }
-                            .disabled(session.state != .connected || session.mode != .manymux)
-                    }
-                    Button("Dictation words", systemImage: "character.book.closed") { showVocabulary = true }
-                    Button(session.copilotMode ? "Close Copilot" : "Copilot", systemImage: "sparkles") { session.copilotMode.toggle() }
-                        .disabled(session.currentWindow == nil || session.state != .connected)
-                    Button("Read aloud", systemImage: "speaker.wave.2") { showReadAloud = true }
-                    Button("Debug log", systemImage: "doc.text") { showLog = true }
-                    if session.isDisconnected {
-                        Button("Reconnect", systemImage: "arrow.clockwise") { session.reconnect() }
-                    }
-                    Button("Servers", systemImage: "server.rack", role: .destructive) { model.closeSession() }
-                    Section { Text(AppInfo.buildLabel) }
-                } label: {
-                    Image(systemName: "ellipsis.circle").font(.title3)
-                        .overlay(alignment: .topTrailing) {
-                            // Board tasks for you (PLAN-board §3.8).
-                            if let count = BoardRefresh.shared.forYou, count > 0 {
-                                Text("\(count)")
-                                    .font(.caption2.weight(.bold)).monospacedDigit()
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
-                                    .background(.red, in: Capsule())
-                                    .offset(x: 7, y: -7)
-                                    .accessibilityLabel("\(count) Board tasks for you")
-                            }
-                        }
-                }
+                moreMenu
             }
             .padding(.horizontal, 12)
-            if !session.windows.isEmpty, session.mode == .tmux || session.currentWindow != nil {
+            if tabs, !session.windows.isEmpty, session.mode == .tmux || session.currentWindow != nil {
                 WindowTabs(session: session)
             }
         }
         .padding(.top, 4)
         .padding(.bottom, 6)
         .background(Theme.surface)
+    }
+
+    /// ⋯: new, the places to go, settings, then the build and the
+    /// connection's path (PLAN-ui-cleanup U2). The same on iPhone and iPad.
+    private var moreMenu: some View {
+        Menu {
+            Section {
+                Button(session.mode == .manymux ? "New session…" : "New window…", systemImage: "plus") { session.showNewWindow = true }
+                    .disabled(session.state != .connected)
+                if session.mode == .tmux {
+                    Button("Overview", systemImage: "square.grid.2x2") { session.showOverview = true }
+                        .disabled(session.windows.isEmpty)
+                }
+            }
+            if session.server.isIroh {
+                // These read the network through the Machines connection.
+                let ready = session.state == .connected && session.mode == .manymux
+                Section {
+                    Button(boardTitle, systemImage: "checklist") { showBoard = true }.disabled(!ready)
+                    Button("Agents", systemImage: "person.2.wave.2") { showAgents = true }.disabled(!ready)
+                    Button("Logbook", systemImage: "book.pages") { showLogbook = true }.disabled(!ready)
+                    Button("Files", systemImage: "folder") { showFiles = true }.disabled(!ready)
+                    Button("Browser", systemImage: "globe") { showBrowser = true }.disabled(!ready)
+                    modeButton
+                }
+            }
+            Section {
+                if session.isDisconnected {
+                    Button("Reconnect", systemImage: "arrow.clockwise") { session.reconnect() }
+                }
+                Button("Settings", systemImage: "gearshape") { showSettings = true }
+            }
+            Section { Text(AppInfo.buildLabel + (session.pathLabel.map { " · \($0)" } ?? "")) }
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.title3)
+                .overlay(alignment: .topTrailing) {
+                    // Board tasks for you (PLAN-board §3.8).
+                    if let count = BoardRefresh.shared.forYou, count > 0 {
+                        Text("\(count)")
+                            .font(.caption2.weight(.bold)).monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+                            .background(.red, in: Capsule())
+                            .offset(x: 7, y: -7)
+                            .accessibilityLabel("\(count) Board tasks for you")
+                    }
+                }
+        }
+        .accessibilityLabel("More")
+    }
+
+    private var boardTitle: String {
+        guard let count = BoardRefresh.shared.forYou, count > 0 else { return "Board" }
+        return "Board · \(count) for you"
     }
 
     /// manymux: back to Machines, the machine (tap: move to another), and
@@ -608,7 +587,7 @@ struct SessionView: View {
     @ViewBuilder private var modeButton: some View {
         if session.server.isIroh {
             if session.mode == .manymux {
-                Button("tmux", systemImage: "rectangle.split.3x1") { session.setMode(.tmux) }
+                Button("tmux sessions", systemImage: "rectangle.split.3x1") { session.setMode(.tmux) }
             } else {
                 Button("Machines", systemImage: "desktopcomputer") { session.setMode(.manymux) }
             }
@@ -705,38 +684,10 @@ struct SessionView: View {
         withAnimation { sidebar = sidebar == .detailOnly ? .all : .detailOnly }
     }
 
-    @ToolbarContentBuilder private var sidebarToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Circle().fill(statusColor).frame(width: 9, height: 9)
-        }
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Button { session.showNewWindow = true } label: { Image(systemName: "plus") }
-                .disabled(session.state != .connected)
-            Button { session.showOverview = true } label: { Image(systemName: "square.grid.2x2") }
-                .disabled(session.windows.isEmpty || session.mode == .manymux)
-            Menu {
-                modeButton
-                if session.mode == .manymux, session.currentWindow != nil {
-                    Button("Machines", systemImage: "desktopcomputer") { session.showMachines() }
-                }
-                Button("Dictation words", systemImage: "character.book.closed") { showVocabulary = true }
-                Button(session.copilotMode ? "Close Copilot" : "Copilot", systemImage: "sparkles") { session.copilotMode.toggle() }
-                    .disabled(session.currentWindow == nil || session.state != .connected)
-                Button("Read aloud", systemImage: "speaker.wave.2") { showReadAloud = true }
-                Button("Debug log", systemImage: "doc.text") { showLog = true }
-                if session.isDisconnected { Button("Reconnect", systemImage: "arrow.clockwise") { session.reconnect() } }
-                Button("Servers", systemImage: "server.rack", role: .destructive) { model.closeSession() }
-                Section { Text(AppInfo.buildLabel) }
-            } label: { Image(systemName: "ellipsis.circle") }
-        }
-    }
-
     @ViewBuilder private var content: some View {
         if session.mode == .manymux, session.currentWindow == nil, !session.machines.isEmpty {
             MachinesView(session: session)
-                .overlay(alignment: .top) { statusBanner }
-                .overlay(alignment: .top) { mmNoticeView }
-                .animation(.snappy, value: session.mmNotice)
+                .overlay(alignment: .top) { topToast }
         } else {
             VStack(spacing: 0) {
                 if session.mode == .manymux, session.state == .connected, let agents, let mm = session.currentWindow?.mm {
@@ -744,18 +695,6 @@ struct SessionView: View {
                 }
                 stateContent
             }
-        }
-    }
-
-    @ViewBuilder private var mmNoticeView: some View {
-        if let notice = session.mmNotice {
-            Label(notice, systemImage: "info.circle")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(2)
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: Capsule())
-                .padding(.top, 8).padding(.horizontal, 16)
-                .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 
@@ -823,7 +762,6 @@ struct SessionView: View {
                 }
             }
                 .overlay { if session.state != .connected { Color.black.opacity(0.3) } }
-                .overlay(alignment: .top) { statusBanner }
                 .allowsHitTesting(session.state == .connected)
                 .animation(.snappy, value: session.copilotMode)
             if let page = session.currentWindow, session.state == .connected {
@@ -862,65 +800,7 @@ struct SessionView: View {
             }
         }
         .animation(.snappy, value: voice.state)
-        .overlay(alignment: .top) {
-            if let page = session.bellBanner {
-                Button {
-                    session.currentWindowID = page.id
-                    session.dismissBellBanner()
-                } label: {
-                    Label(page.id == session.currentWindowID ? "\(page.displayName) is done" : "\(page.displayName) needs you — tap to open",
-                          systemImage: "bell.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(Theme.accent.opacity(0.9), in: Capsule())
-                        .foregroundStyle(Color(Theme.background))
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 8)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: session.bellBanner?.id)
-        .overlay(alignment: .top) {
-            if let status = session.uploadStatus, session.bellBanner == nil {
-                Label(status, systemImage: "paperclip")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(2)
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.top, 8).padding(.horizontal, 16)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: session.uploadStatus)
-        .overlay(alignment: .top) {
-            if let notice {
-                Label(notice, systemImage: "speaker.slash")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: notice)
-        .overlay(alignment: .top) { mmNoticeView }
-        .animation(.snappy, value: session.mmNotice)
-        .overlay(alignment: .top) {
-            if let started = summaryStarted {
-                TimelineView(.periodic(from: started, by: 1)) { context in
-                    Label("Summarizing Claude's reply… \(Int(context.date.timeIntervalSince(started))) s · tap 🔊 to cancel",
-                          systemImage: "text.badge.checkmark")
-                        .font(.subheadline.weight(.semibold))
-                        .monospacedDigit()
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.top, 8)
-                }
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: summaryStarted)
+        .overlay(alignment: .top) { topToast }
         .onChange(of: Push.shared.pendingWindowName) { session.openPendingWindow() }
         .alert("Dictation", isPresented: Binding(get: { voice.error != nil }, set: { if !$0 { voice.error = nil } })) {
             Button("OK", role: .cancel) {}
@@ -931,6 +811,48 @@ struct SessionView: View {
             ComposeSheet(session: session, page: request.page, text: request.text,
                          dictated: request.dictated ? request.text : nil)
         }
+    }
+
+    /// One toast over the top, the most important one (PLAN-ui-cleanup
+    /// U4): the connection, a bell, a running summary, an upload, a notice.
+    private var topToast: some View {
+        Group {
+            if session.state != .connected {
+                statusBanner
+            } else if let page = session.bellBanner {
+                Button {
+                    session.currentWindowID = page.id
+                    session.dismissBellBanner()
+                } label: {
+                    Label(page.id == session.currentWindowID ? "\(page.displayName) is done" : "\(page.displayName) needs you — tap to open",
+                          systemImage: "bell.fill")
+                        .foregroundStyle(Color(Theme.background))
+                        .toast(tint: Theme.accent)
+                }
+                .buttonStyle(.plain)
+            } else if let started = summaryStarted {
+                TimelineView(.periodic(from: started, by: 1)) { context in
+                    Label("Summarizing Claude's reply… \(Int(context.date.timeIntervalSince(started))) s · tap 🔊 to cancel",
+                          systemImage: "text.badge.checkmark")
+                        .monospacedDigit()
+                        .toast()
+                }
+            } else if let status = session.uploadStatus {
+                Label(status, systemImage: "paperclip").toast()
+            } else if let notice {
+                Label(notice, systemImage: "speaker.slash").toast()
+            } else if let notice = session.mmNotice {
+                Label(notice, systemImage: "info.circle").toast()
+            }
+        }
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .animation(.snappy, value: toastKey)
+    }
+
+    /// Changes whenever the toast does, for its animation.
+    private var toastKey: String {
+        [session.state == .connected ? "" : "state", session.bellBanner?.name ?? "", summaryStarted == nil ? "" : "summary",
+         session.uploadStatus ?? "", notice ?? "", session.mmNotice ?? ""].joined(separator: "|")
     }
 
     @ViewBuilder private var statusBanner: some View {
@@ -956,10 +878,7 @@ struct SessionView: View {
 
     private func banner<C: View>(color: Color, @ViewBuilder _ content: () -> C) -> some View {
         HStack(spacing: 10, content: content)
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(color.opacity(0.85), in: Capsule())
-            .padding(.top, 10)
-            .allowsHitTesting(true)
+            .toast(tint: color)
     }
 
     private func centered<C: View>(@ViewBuilder _ content: () -> C) -> some View {
@@ -1147,9 +1066,6 @@ struct WindowSidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            Text(AppInfo.buildLabel).font(.caption2.monospaced()).foregroundStyle(.tertiary).padding(.bottom, 6)
-        }
     }
 }
 
@@ -1218,5 +1134,23 @@ struct SendFileSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
             }
         }
+    }
+}
+
+extension View {
+    /// Every toast over the terminal looks like this (PLAN-ui-cleanup U4):
+    /// material for news, a tint when it wants a tap.
+    func toast(tint: Color? = nil) -> some View {
+        font(.subheadline.weight(.semibold))
+            .lineLimit(2)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background {
+                if let tint {
+                    Capsule().fill(tint.opacity(0.9))
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                }
+            }
+            .padding(.top, 8).padding(.horizontal, 16)
     }
 }

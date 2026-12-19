@@ -23,6 +23,16 @@ import Testing
         #expect(Manymux.programName("bash") == "bash")
         #expect(Manymux.programName("") == "")
     }
+
+    @Test func cleanTitle() {
+        #expect(Manymux.cleanTitle("✳ Fleet health check") == "Fleet health check")
+        #expect(Manymux.cleanTitle("◐ ET iOS and OSX design audit") == "ET iOS and OSX design audit")
+        #expect(Manymux.cleanTitle("⠂ Claude Code") == "Claude Code")
+        #expect(Manymux.cleanTitle("~/nixos-config") == "~/nixos-config")
+        #expect(Manymux.cleanTitle("zsh") == "zsh")
+        #expect(Manymux.cleanTitle("✳") == "✳")
+        #expect(Manymux.cleanTitle("") == "")
+    }
 }
 
 @Suite struct MmCheckpointTests {

@@ -10,8 +10,6 @@ struct MainWindow: View {
     @Environment(Setup.self) private var setup
     @Environment(\.openWindow) private var openWindow
     @State private var selection: SessionRef?
-    /// A Logbook page in place of the terminal (PLAN-logbook §4.6).
-    @State private var logbookPage: LogbookPage?
     @State private var showingNewSession = false
     @State private var renaming: SessionRef?
     @State private var newName = ""
@@ -26,24 +24,15 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            Sidebar(selection: $selection, logbookPage: $logbookPage, rename: { nicknaming = $0 }, renameOnMachine: startRename, end: { ending = $0 })
+            Sidebar(selection: $selection, rename: { nicknaming = $0 }, renameOnMachine: startRename, end: { ending = $0 })
                 .navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 400)
         } detail: {
             detail
         }
-        .navigationTitle(logbookPage == nil ? title : "Agents")
-        .navigationSubtitle(logbookPage == nil ? selection.map { Nicknames.shared.machine($0.machine) } ?? "" : "")
-        .onChange(of: selection) { _, ref in if ref != nil { logbookPage = nil } }
+        .navigationTitle(title)
+        .navigationSubtitle(selection.map { Nicknames.shared.machine($0.machine) } ?? "")
         .toolbar {
-            // Also in the sidebar, under Files (it can be below the fold).
-            ToolbarItemGroup(placement: .navigation) {
-                Button { selection = nil; logbookPage = .agents } label: { Label("Agents", systemImage: "person.2.wave.2") }
-                    .help("Agents: every Claude, its login and usage limits")
-                Button { openWindow(id: "logbook") } label: { Label("Logbook", systemImage: "book.pages") }
-                    .help("Logbook: every agent session, by project (⌘⇧L)")
-                Button { openWindow(id: "board") } label: { Label("Board", systemImage: "checklist") }
-                    .help("Board: tasks for you, agents, messages (⌘⇧B)")
-            }
+            // Board, Agents and Logbook are at the top of the sidebar.
             ToolbarItem(placement: .primaryAction) {
                 Button { showingNewSession = true } label: { Label("New Session", systemImage: "plus") }
                     .help("New Session (⌘T)")
@@ -81,12 +70,6 @@ struct MainWindow: View {
             }
         }
         .animation(.default, value: fleet.notice)
-        .onChange(of: fleet.requestedLogbook) { _, page in
-            guard let page else { return }
-            selection = nil
-            logbookPage = page
-            fleet.requestedLogbook = nil
-        }
         .onChange(of: fleet.requestedRef) { _, ref in
             guard let ref else { return }
             selection = ref
@@ -115,14 +98,15 @@ struct MainWindow: View {
     @ViewBuilder private var detail: some View {
         if setup.stage != .done {
             SetupView()
-        } else if let logbookPage {
-            LogbookDetail(page: logbookPage)
-                .id(logbookPage)
         } else {
             VStack(spacing: 0) {
-                SessionTabs(selection: $selection, newSession: { showingNewSession = true },
-                            rename: { nicknaming = .session($0) }, renameOnMachine: startRename, end: { ending = $0 })
-                Divider()
+                // The sidebar lists the same sessions: tabs only without it
+                // (PLAN-ui-cleanup M2), as on the iPad.
+                if columns == .detailOnly {
+                    SessionTabs(selection: $selection, newSession: { showingNewSession = true },
+                                rename: { nicknaming = .session($0) }, renameOnMachine: startRename, end: { ending = $0 })
+                    Divider()
+                }
                 if let selection {
                     TerminalScreen(selection: $selection, voice: voice, step: step)
                         .id(selection)
@@ -169,7 +153,6 @@ struct Sidebar: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.openWindow) private var openWindow
     @Binding var selection: SessionRef?
-    @Binding var logbookPage: LogbookPage?
     let rename: (NicknameTarget) -> Void
     let renameOnMachine: (SessionRef) -> Void
     let end: (SessionRef) -> Void
@@ -179,15 +162,23 @@ struct Sidebar: View {
     @Environment(Logbook.self) private var logbook
     @Environment(Agents.self) private var agents
     @State private var picking: SharedFilePick?
+    /// Files is closed until opened (PLAN-ui-cleanup M4); remembered.
+    @AppStorage("filesExpanded") private var filesExpanded = false
 
     var body: some View {
         List(selection: $selection) {
+            // Places first, then machines (PLAN-ui-cleanup M1).
+            Section {
+                BoardRow()
+                AgentsRow()
+                LogbookRow()
+            }
             ForEach(fleet.machines) { machine in
+                // A machine with no sessions is just its header: still a
+                // place to drop files.
                 Section {
                     if let error = machine.error {
                         Text(error).font(.caption).foregroundStyle(.red).lineLimit(3)
-                    } else if machine.sessions.isEmpty {
-                        Text("No sessions").font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(machine.sessions) { info in
                         let ref = SessionRef(machine: machine.name, name: info.name)
@@ -224,8 +215,6 @@ struct Sidebar: View {
                 }
             }
             filesSection
-            AgentsSection(selection: $selection, page: $logbookPage)
-            LogbookRow()
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) { StatusLine() }
@@ -254,8 +243,7 @@ struct Sidebar: View {
             guard fleet.phase == .ready else { return }
             await logbook.watch()
         }
-        // Agents too: the Agents section can be scrolled out of view, and
-        // the strip over a terminal needs it running.
+        // Agents too: the strip over a terminal needs it running.
         .task { await agents.watch() }
         .onChange(of: logbook.notice) { _, notice in
             guard let notice else { return }
@@ -267,7 +255,7 @@ struct Sidebar: View {
     /// Every file sent to any machine (PLAN-files §4.7): click for Quick
     /// Look, right-click for the rest.
     @ViewBuilder private var filesSection: some View {
-        Section {
+        Section(isExpanded: $filesExpanded) {
             if files.items.isEmpty {
                 Text(files.loading ? "Loading…" : "No files yet. Drop one on a machine or a terminal.")
                     .font(.caption).foregroundStyle(.secondary)

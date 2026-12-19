@@ -53,6 +53,19 @@ public enum Manymux {
         let first = splitCommand(command).first ?? command
         return first.split(separator: "/").last.map(String.init) ?? first
     }
+
+    /// A terminal title without the status glyph an agent puts first:
+    /// "✳ Fleet health check" → "Fleet health check" (Claude Code's ✳, ◐,
+    /// ⠂ and friends). The title itself if nothing is left.
+    public static func cleanTitle(_ title: String) -> String {
+        let glyphs: [ClosedRange<UInt32>] = [0x2190...0x2BFF, 0x1F300...0x1FAFF]
+        let rest = title.unicodeScalars.drop { scalar in
+            scalar.properties.isWhitespace || scalar.value == 0xFE0F
+                || glyphs.contains { $0.contains(scalar.value) }
+        }
+        let cleaned = String(String.UnicodeScalarView(rest))
+        return cleaned.isEmpty ? title : cleaned
+    }
 }
 
 /// `mm checkpoint show` on the hub: what a restore would put back.

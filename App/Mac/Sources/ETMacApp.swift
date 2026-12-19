@@ -27,6 +27,7 @@ struct ETMacApp: App {
         _agents = State(initialValue: agents)
         #if DEBUG
         DebugHooks.logbook = logbook
+        DebugHooks.agents = agents
         #endif
         #if DEBUG
         if CommandLine.arguments.contains("--offscreen") {
@@ -83,6 +84,17 @@ struct ETMacApp: App {
         }
         .defaultSize(width: 1200, height: 760)
         .keyboardShortcut("l", modifiers: [.command, .shift])
+        .handlesExternalEvents(matching: [])
+
+        // PLAN-ui-cleanup M3: every agent and its limits, beside the terminals.
+        Window("Agents", id: "agents") {
+            AgentsScene()
+                .environment(fleet)
+                .environment(logbook)
+                .environment(agents)
+        }
+        .defaultSize(width: 980, height: 720)
+        .keyboardShortcut("a", modifiers: [.command, .shift])
         .handlesExternalEvents(matching: [])
 
         // PLAN-board: the tasks and the agents, beside the terminals.

@@ -27,7 +27,7 @@ import SwiftUI
 ///                             turn (or report project 1) to machine/session
 ///   --logbook-earlier         with --logbook <id>: load the transcript, then
 ///                             Load earlier twice, logging each step
-///   --agents                  show the Agents page
+///   --agents                  with --offscreen, build the Agents window
 ///   --size <W>x<H>            the offscreen window's size (default 1100x700)
 ///   --offscreen               build the main window off screen (no display)
 ///   --hittest                 after 10 s, log the view under the top 160 pt
@@ -45,12 +45,6 @@ enum DebugHooks {
                     while fleet.phase != .ready { try? await Task.sleep(for: .milliseconds(300)) }
                     fleet.requestedRef = SessionRef(machine: parts[0], name: parts[1])
                 }
-            }
-        }
-        if args.contains("--agents") {
-            Task {
-                while fleet.phase != .ready { try? await Task.sleep(for: .milliseconds(300)) }
-                fleet.requestedLogbook = .agents
             }
         }
         if let page = value("--logbook") {
@@ -240,6 +234,7 @@ enum DebugHooks {
 
     static var offscreenWindow: NSWindow?
     static var logbook: Logbook?
+    static var agents: Agents?
 
     /// A window that never goes on screen (the Mac mini is headless), so
     /// hit tests and snapshots run against the real views.
@@ -251,9 +246,13 @@ enum DebugHooks {
         let window = NSWindow(contentRect: frame,
                               styleMask: [.titled, .resizable, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.toolbar = NSToolbar()
-        window.contentViewController = args.contains("--logbook") && logbook != nil
-            ? NSHostingController(rootView: AnyView(LogbookScene().environment(fleet).environment(logbook!)))
-            : NSHostingController(rootView: AnyView(root))
+        window.contentViewController = if args.contains("--logbook"), let logbook {
+            NSHostingController(rootView: AnyView(LogbookScene().environment(fleet).environment(logbook)))
+        } else if args.contains("--agents"), let logbook, let agents {
+            NSHostingController(rootView: AnyView(AgentsScene().environment(fleet).environment(logbook).environment(agents)))
+        } else {
+            NSHostingController(rootView: AnyView(root))
+        }
         window.setFrame(frame, display: true)
         offscreenWindow = window
         setup.start()

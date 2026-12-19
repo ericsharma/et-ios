@@ -3,9 +3,10 @@ import ETCore
 import SwiftUI
 
 /// The main screen for an iroh server (PLAN-manymux B3): the manymux
-/// sessions of every machine, the hub first. Tap opens a session page;
-/// long-press renames (on this device or on the machine), ends, or opens
-/// view-only. Long-press a machine's header to rename it on this device.
+/// sessions of every machine, the hub first; machines with none on one
+/// line at the end. Tap opens a session page; long-press renames (on this
+/// device or on the machine), ends, or opens view-only. Long-press a
+/// machine's header to rename it on this device. tmux is in ⋯.
 struct MachinesView: View {
     @Bindable var session: SessionController
     @State private var renaming: Target?
@@ -39,12 +40,10 @@ struct MachinesView: View {
                     Text("From the checkpoint \(session.hubName ?? "the hub") saves every 15 minutes. Running sessions are left alone.")
                 }
             }
-            ForEach(session.machines) { machine in
+            ForEach(session.machines.filter { $0.error != nil || !$0.sessions.isEmpty }) { machine in
                 Section {
                     if let error = machine.error {
                         Text(error).font(.footnote).foregroundStyle(.red)
-                    } else if machine.sessions.isEmpty {
-                        Text("No sessions").font(.footnote).foregroundStyle(.secondary)
                     }
                     ForEach(machine.sessions) { info in
                         Button { session.openMm(machine: machine.name, name: info.name) } label: {
@@ -73,12 +72,13 @@ struct MachinesView: View {
                         }
                 }
             }
-            Section {
-                Button { session.setMode(.tmux) } label: {
-                    Label("tmux", systemImage: "rectangle.split.3x1")
+            // Machines with nothing running: one line, not a section each.
+            let idle = session.machines.filter { $0.error == nil && $0.sessions.isEmpty }
+            if !idle.isEmpty {
+                Section {
+                } footer: {
+                    Text("No sessions on \(idle.map { Nicknames.shared.machine($0.name) }.formatted(.list(type: .and))). Start one with +.")
                 }
-            } footer: {
-                Text("The tmux sessions on \(session.hubName ?? session.server.displayName), as before.")
             }
         }
         // The controller also refreshes every 5 s while connected.

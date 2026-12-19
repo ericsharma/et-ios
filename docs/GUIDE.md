@@ -4,6 +4,13 @@ Oct 15, 2026 · [living version](https://claude.ai/code/artifact/c37eb59e-e071-4
 
 E.T. puts your tmux session on iPhone and iPad: every tmux window is its own full-screen terminal, and nearly everything is one tap, one swipe, or one word away.
 
+## Where things are
+
+- **Header:** ‹ back to Machines, the machine (tap to move), the session, the speaker, and ⋯.
+- **⋯ menu:** New session · Board, Agents, Logbook, Files, Browser, tmux sessions · Settings · the build.
+- **Settings:** Network, Dictation words, Read aloud, This device's key, Debug log, Servers.
+- **Toasts:** one at a time over the terminal; the connection comes first, then bells, summaries, uploads.
+
 ## The bottom bar
 
 The big mic sits in the middle; everything else is one tap on either side.
@@ -14,7 +21,7 @@ The big mic sits in the middle; everything else is one tap on either side.
 | ⌶ Select | Freeze the window and select text precisely (see Select mode) |
 | ⋯ Keys | Open the key wheel: esc, tab, ctrl, arrows, ^C and friends |
 | Mic | Tap to dictate, tap to stop; on-device only |
-| Speaker (top bar) | Tap: reads the window's last "Next:" line. Hold: summarizes Claude's whole last reply on your summary model (⋯ → Read aloud: Mac mini, Grok, or a custom endpoint), then reads it. Both use the Mac mini's natural voice (Kokoro, picked in ⋯ → Read aloud) when the server's summary.env has ET_TTS_URL, else the phone's voice. Tap again to stop or cancel |
+| Speaker (top bar) | Tap: reads the window's last "Next:" line. Hold: summarizes Claude's whole last reply on your summary model (⋯ → Settings → Read aloud: Mac mini, Grok, or a custom endpoint), then reads it. Both use the Mac mini's natural voice (Kokoro, picked in ⋯ → Settings → Read aloud) when the server's summary.env has ET_TTS_URL, else the phone's voice. Tap again to stop or cancel |
 | ✨ Copilot (key row) | Swaps the terminal for this window's whole Claude session, read from Claude's transcript on the machine it runs on: every step (your prompt, Claude's reply), nothing cut off. Tap steps to include them (☑ Select: latest, last 3, all). Swipe or tap a tab to another window and tick steps there too: ticked steps from every window go to the model together, labeled by window and machine. pick Mac mini or Grok, then Summarize, Ask or Draft prompt. While Copilot is open, the mic types into its instruction box instead of the terminal. Drafts open for editing; nothing reaches Claude until you tap Send. Tap ✨ again to go back |
 | Paste | Appears when the clipboard has text; pastes in one tap, no prompt |
 | Image | Send a screenshot or photo; its path is typed into the window. On iPhone it's at the top of the ⋯ key wheel; on iPad it's on the key row |
@@ -42,7 +49,7 @@ Speak, type, paste, or send a picture; it all lands in the window you're looking
 - **Mic:** tap, talk as long as you like (pauses don't lose anything), tap to stop. Your words appear live in a bubble, then go into the terminal without pressing Enter.
 - **Edit after dictating:** when dictation ends, an **Edit** button appears. Tap it to move the text into the editor; ignore it and the text stays put.
 - **Keyboard mic:** the iPhone keyboard's own dictation works too, with the same Edit button.
-- **Names (repos, files, tools):** E.T.'s mic learns the names on your servers: git repos and their files on the tmux host and on hosts your windows ssh into, window names, and odd words on screen. Say "key row dot swift" and you get `KeyRow.swift`; in a Claude window, "at source slash auth dot ts" becomes `@src/auth.ts`. Add your own under **⋯ → Dictation words** (with "sounds like" for names it keeps mishearing); the same screen has a box to try a transcript. Two quicker ways to add names: on that screen, tap the mic next to "sounds like" and say the name the way you normally do; or after tapping **Edit**, fix a misheard name in the editor and tap the **Learn** chip that appears above the text. The keyboard's mic can't be taught names; only E.T.'s mic.
+- **Names (repos, files, tools):** E.T.'s mic learns the names on your servers: git repos and their files on the tmux host and on hosts your windows ssh into, window names, and odd words on screen. Say "key row dot swift" and you get `KeyRow.swift`; in a Claude window, "at source slash auth dot ts" becomes `@src/auth.ts`. Add your own under **⋯ → Settings → Dictation words** (with "sounds like" for names it keeps mishearing); the same screen has a box to try a transcript. Two quicker ways to add names: on that screen, tap the mic next to "sounds like" and say the name the way you normally do; or after tapping **Edit**, fix a misheard name in the editor and tap the **Learn** chip that appears above the text. The keyboard's mic can't be taught names; only E.T.'s mic.
 - **Editor (✎):** a roomy box for longer messages. Send, or long-press Send for *Send without Enter*. Multi-line text reaches Claude as one message.
 - **Key wheel (⋯):** spin it, tap a key, and it stays open for repeats. Long-press **ctrl** to lock it on. Long-press ⋯ to swap between the Shell and Claude key sets (Claude windows get esc, ⇧tab, 1 2 3 automatically).
 - **Paste:** one tap, no permission prompt; multi-line pastes arrive as one block.
@@ -67,8 +74,8 @@ The toolbar adds **One line** (joins wrapped lines, handy for long commands), **
 
 Every tmux window is a tab, and you can manage them all without touching a prefix key.
 
-- **Overview (⊞):** every window as a live thumbnail. Tap to jump; long-press to rename, close, or start a new one.
-- **New window (+):** give it a name and, optionally, commands to run, such as `ssh gmktec` then `claude`. Save it as a **template** to recreate it in one tap.
+- **Overview (⋯ → Overview, ⌘O):** every window as a live thumbnail. Tap to jump; long-press to rename, close, or start a new one.
+- **New window (+ at the end of the tabs):** give it a name and, optionally, commands to run, such as `ssh gmktec` then `claude`. Save it as a **template** to recreate it in one tap.
 - **Sizing:** the window you're viewing fits the device you're holding, and your laptop gets its size back when you leave.
 - **Dots on tabs:** blue means new output, red means a bell.
 
@@ -84,7 +91,7 @@ E.T. pings your phone when something needs you, even when the app is closed.
 
 ## iPad and keyboard shortcuts
 
-On a full-width iPad, your windows live in a sidebar; the ▤ button hides it, and E.T. remembers your choice. With a hardware keyboard:
+On a full-width iPad, your windows live in a sidebar; the ▤ button hides it (the tabs come back), and E.T. remembers your choice. With a hardware keyboard:
 
 | Keys | Action |
 | --- | --- |
@@ -104,5 +111,5 @@ E.T. keeps the connection alive for you, so there's rarely anything to manage.
 - **Opens where you left off:** launches straight into your last server, session, and window.
 - **Reconnects itself:** after switching networks or coming back to the app, the last screen stays dimmed until it's live again.
 - **Tailscale approval:** when Tailscale asks you to confirm it's you, tap **Approve in browser**; E.T. waits and finishes the login.
-- **Which build am I on?** The small grey label in the header, such as `b 10-15 21:45`.
-- **Something off?** ⋯ → Debug log → Share.
+- **Which build am I on?** At the bottom of the ⋯ menu, such as `b 10-15 21:45 · direct`.
+- **Something off?** ⋯ → Settings → Debug log → Share.

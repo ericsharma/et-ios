@@ -1,40 +1,22 @@
 import SwiftUI
 
-/// The sidebar's Agents row (PLAN-agents): how many Claude agents run, and
-/// the fullest usage limit. A click opens the Agents page.
-struct AgentsSection: View {
+/// The sidebar's Agents row (PLAN-agents): how many agents run, and the
+/// fullest usage limit. A click opens the Agents window.
+struct AgentsRow: View {
     @Environment(Agents.self) private var agents
-    @Binding var selection: SessionRef?
-    @Binding var page: LogbookPage?
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Section("Agents") {
-            HStack(spacing: 6) {
-                Image(systemName: "person.2.wave.2").foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("All agents")
-                    Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                if let fullest {
-                    UsageMeter(limit: fullest, compact: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .padding(.horizontal, 4).padding(.vertical, 2)
-            .background(page == .agents ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 5))
-            .onTapGesture {
-                selection = nil
-                page = .agents
-            }
+        PlaceRow(title: "Agents", systemImage: "person.2.wave.2", caption: caption) {
+            openWindow(id: "agents")
+        } trailing: {
+            if let fullest { UsageMeter(limit: fullest, compact: true) }
         }
+        .help("Every agent, its login and usage limits (⌘⇧A)")
     }
 
     private var caption: String {
-        let running = agents.running
-        let accounts = agents.accounts.count
-        return "\(running.count) running · \(accounts) account\(accounts == 1 ? "" : "s")"
+        "\(agents.running.count) running"
     }
 
     /// The most used 5-hour limit of all accounts (Claude and Antigravity).

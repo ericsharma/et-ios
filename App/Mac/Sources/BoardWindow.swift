@@ -30,12 +30,40 @@ struct BoardScene: View {
     }
 
     private func show(_ ref: SessionRef) {
-        let main = NSApp.windows.first { $0.isVisible && !["Board", "Logbook", "Debug Log", "Send Files"].contains($0.title) && $0.contentView != nil }
-        if let main {
-            fleet.requestedRef = ref
-            main.makeKeyAndOrderFront(nil)
-        } else {
-            openWindow(value: ref)
+        showInMainWindow(ref, fleet: fleet, openWindow: openWindow)
+    }
+}
+
+/// The sidebar's Board row (PLAN-ui-cleanup M1): how many tasks wait on
+/// the owner. A click opens the Board window.
+struct BoardRow: View {
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.openWindow) private var openWindow
+    /// Open tasks for you at the last read; nil: not read yet.
+    @State private var forYou: Int?
+
+    var body: some View {
+        PlaceRow(title: "Board", systemImage: "checklist", caption: caption, alert: (forYou ?? 0) > 0) {
+            openWindow(id: "board")
+        }
+        .help("Tasks for you, agents, messages (⌘⇧B)")
+        // The overview alone, once a minute: the Board window reads the rest.
+        .task(id: fleet.phase) {
+            guard fleet.phase == .ready else { return }
+            while !Task.isCancelled {
+                if let overview = try? await fleet.archiveHost()?.board(.overview) {
+                    forYou = overview.forYou?.count ?? 0
+                }
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
+    private var caption: String {
+        switch forYou {
+        case nil: "Tasks, agents, messages"
+        case 0: "Nothing waits on you"
+        case let n?: "\(n) for you"
         }
     }
 }

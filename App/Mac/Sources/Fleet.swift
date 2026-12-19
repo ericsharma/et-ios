@@ -41,8 +41,6 @@ final class Fleet {
     private(set) var notice: String?
     /// A session to show (a tapped notification); the front window takes it.
     var requestedRef: SessionRef?
-    /// A Logbook page to show (debug flag `--logbook`); the front window takes it.
-    var requestedLogbook: LogbookPage?
     /// File sends in progress, and finished machine sends still showing
     /// their paths (PLAN-files F5).
     private(set) var sends: [FileSend] = []

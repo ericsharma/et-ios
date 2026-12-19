@@ -335,10 +335,7 @@ struct AgentsPage: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
-                #if os(macOS)
-                // iOS has the navigation title.
-                Text("Agents").font(.largeTitle.weight(.bold))
-                #endif
+                // The window or the navigation bar says "Agents".
                 HStack(spacing: 8) {
                     chip("\(agents.running.count) running", systemImage: "terminal")
                     chip("\(agents.running.filter { $0.status == "busy" }.count) busy", systemImage: "bolt.fill", tint: .green)
