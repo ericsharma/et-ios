@@ -8,7 +8,8 @@ import WidgetKit
 /// task page has the thread, Reply, Start, Done, Give to and Drop. A
 /// message from here wakes an idle agent. The iPhone shows it full screen
 /// (⋯ → Board), the Mac in its own window (⌘⇧B). It took in the Agents
-/// screen (PLAN-ui-cleanup U8): Usage has the rest.
+/// screen (PLAN-ui-cleanup U8): Usage has the rest. Every row copies
+/// (long-press), every text selects, and a ``` block has a Copy button.
 struct BoardView: View {
     let board: BoardModel
     /// Every machine's agent processes and logins; nil off an iroh server.
@@ -25,17 +26,19 @@ struct BoardView: View {
         NavigationStack {
             List {
                 if let error = board.error {
-                    Text(error).font(.footnote).foregroundStyle(.red)
+                    Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
                 }
                 if let autopilot = board.autopilot {
                     Section {
                         NavigationLink { AutopilotPage(board: board) } label: { AutopilotCard(autopilot: autopilot) }
+                            .copyMenu((autopilot.machines ?? []).map(machineLine).joined(separator: "\n"))
                     }
                 }
                 if !board.review.isEmpty {
                     Section("To review") {
                         ForEach(board.review) { task in
                             NavigationLink(value: task.id) { TaskRow(task: task) }
+                                .copyMenu("#\(task.id) \(task.title)")
                                 .swipeActions(edge: .leading) {
                                     Button("Accept", systemImage: "checkmark") { Task { await board.change(task.id, .accept) } }.tint(.green)
                                 }
@@ -72,18 +75,22 @@ struct BoardView: View {
                                 .contextMenu {
                                     Button("Open session", systemImage: "terminal") { open(agent) }
                                     Button("Message", systemImage: "text.bubble") { messaging = agent }
+                                    Button("Copy name", systemImage: "doc.on.doc") { Clipboard.copy(agent.name) }
                                 }
                         }
                         ForEach(unlisted) { agent in
                             Button { openSession(agent.machine, agent.mmSession, false) } label: { ProcessRow(agent: agent) }
                                 .buttonStyle(.plain)
+                                .copyMenu("\(agent.machine)/\(agent.mmSession)")
                         }
                     }
                 }
                 if let agents {
                     Section("Usage") {
                         // A login E.T. cannot read is a note on the Usage page.
-                        ForEach(agents.accounts.filter { $0.account.email != nil }) { LoginRow(usage: $0) }
+                        ForEach(agents.accounts.filter { $0.account.email != nil }) { usage in
+                            LoginRow(usage: usage).copyMenu(usage.account.email ?? "")
+                        }
                         NavigationLink { UsagePage(agents: agents) } label: {
                             Text(agents.accounts.isEmpty ? "Logins and machines" : "Resets, machines, what works")
                         }
@@ -148,6 +155,7 @@ struct BoardView: View {
 
     private func taskLink(_ task: BoardTask) -> some View {
         NavigationLink(value: task.id) { TaskRow(task: task) }
+            .copyMenu("#\(task.id) \(task.title)")
             .swipeActions {
                 if !task.status.closed {
                     Button("Done", systemImage: "checkmark") { Task { await board.change(task.id, .done(note: "")) } }.tint(.green)
@@ -337,25 +345,25 @@ private struct TaskPage: View {
     var body: some View {
         List {
             if let error = board.error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+                Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
             }
             if let task {
                 Section {
-                    Text(task.title).font(.headline)
-                    Text(statusLine(task)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(task.title).font(.headline).textSelection(.enabled)
+                    Text(statusLine(task)).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
                     if let body = task.body, !body.isEmpty {
-                        Text(body).textSelection(.enabled)
+                        BoardText(text: body)
                     }
                     ForEach(task.refs ?? [], id: \.self) { ref in
                         Text(ref).font(.caption.monospaced()).textSelection(.enabled)
                     }
                     if let branch = task.branch, !branch.isEmpty {
-                        Label(branch, systemImage: "arrow.triangle.branch").font(.caption.monospaced())
+                        Label(branch, systemImage: "arrow.triangle.branch").font(.caption.monospaced()).textSelection(.enabled)
                     }
                 }
                 if task.status.state == "review" {
                     Section("Delivered") {
-                        Text(task.status.delivery ?? "").textSelection(.enabled)
+                        BoardText(text: task.status.delivery ?? "")
                         Text("Accept marks it done\(task.branch.map { $0.isEmpty ? "" : " and merges \($0)" } ?? ""). Revise sends your reply below to the same agent.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -372,7 +380,7 @@ private struct TaskPage: View {
                     ForEach(lines, id: \.self) { line in
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(line.by) · \(boardAgo(line.at))").font(.caption).foregroundStyle(.secondary)
-                            Text(line.text).textSelection(.enabled)
+                            BoardText(text: line.text)
                         }
                     }
                 }
@@ -390,6 +398,9 @@ private struct TaskPage: View {
         .boardInlineTitle()
         .toolbar {
             if let task {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Copy task", systemImage: "doc.on.doc") { Clipboard.copy(copyText(task)) }
+                }
                 ToolbarItemGroup(placement: .boardActions) {
                     if task.status.closed {
                         Button("Reopen", systemImage: "arrow.uturn.backward") { act(.reopen) }
@@ -472,6 +483,16 @@ private struct TaskPage: View {
         }
     }
 
+    /// The whole task as text: title, status, body, refs, thread.
+    private func copyText(_ task: BoardTask) -> String {
+        var parts = ["#\(task.id) \(task.title)", statusLine(task)]
+        if let body = task.body, !body.isEmpty { parts.append(body) }
+        if let refs = task.refs, !refs.isEmpty { parts.append(refs.joined(separator: "\n")) }
+        if let delivery = task.status.delivery, !delivery.isEmpty { parts.append("Delivered:\n" + delivery) }
+        parts += thread(task).map { "\($0.by) · \(boardAgo($0.at)):\n\($0.text)" }
+        return parts.joined(separator: "\n\n")
+    }
+
     private func statusLine(_ task: BoardTask) -> String {
         var parts = [task.status.state]
         if let by = task.status.by { parts.append("by \(by)") }
@@ -536,7 +557,7 @@ private struct AutopilotPage: View {
     var body: some View {
         List {
             if let error = board.error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+                Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
             }
             let autopilot = board.autopilot
             Section {
@@ -547,7 +568,7 @@ private struct AutopilotPage: View {
             Section("Machines") {
                 ForEach(autopilot?.machines ?? []) { machine in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(machineLine(machine)).font(.body.monospaced())
+                        Text(machineLine(machine)).font(.body.monospaced()).textSelection(.enabled)
                         if !machine.running.isEmpty {
                             Text("Running " + machine.running.map { "#\($0)" }.joined(separator: ", ")).font(.caption)
                         }
@@ -561,7 +582,7 @@ private struct AutopilotPage: View {
             Section {
                 ForEach(autopilot?.approvals ?? []) { approval in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(approval.project.isEmpty ? "Every project" : approval.project).font(.headline)
+                        Text(approval.project.isEmpty ? "Every project" : approval.project).font(.headline).textSelection(.enabled)
                         Text(approvalLine(approval)).font(.caption).foregroundStyle(.secondary)
                     }
                     .swipeActions {
@@ -715,8 +736,8 @@ private struct MessageRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("\(message.from)\(message.task.map { " · #\($0)" } ?? "") · \(boardAgo(message.at))")
-                .font(.caption).foregroundStyle(.secondary)
-            Text(message.text).textSelection(.enabled)
+                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            BoardText(text: message.text)
         }
     }
 }

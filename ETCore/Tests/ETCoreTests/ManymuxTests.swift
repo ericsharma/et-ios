@@ -36,26 +36,44 @@ import Testing
 }
 
 @Suite struct MmCheckpointTests {
+    /// `mm checkpoint show`, Dec 2026.
     static let show = """
-    6 sessions, saved 3m ago
+    5 sessions, saved 3m ago
     shell a login shell in /home/eric
-    claude @ws claude in /home/eric/nixos-config
-      claude --continue
+    claude /home/eric/.local/bin/claude --resume b1b586c3 in /home/eric/nixos-config
+      exec sh -mc '"$@"; exec "${SHELL:-/bin/sh}" -l' sh /home/eric/.local/bin/claude --resume b1b586c3
     gmktec/shell a login shell in /home/eric
-    mac-mini/claude claude in /Users/ericsharma/tmux-ios
-      claude --continue
+    trigkey/sweep claude Owner
+    Autopilot
+    1. look in /etc first
+      indented line
+    'quoted' "dq" in /home/eric
+      exec sh -mc '"$@"; exec "${SHELL:-/bin/sh}" -l' sh claude 'Owner
+    Autopilot
+    1. look in /etc first
+      indented line
+    '\\''quoted'\\'' "dq"'
+    mac-mini/claude claude --continue in /Users/ericsharma/et-ios
+      exec sh -mc '"$@"; exec "${SHELL:-/bin/sh}" -l' sh claude --continue
     """
 
     @Test func parsesTargets() throws {
         let checkpoint = try #require(MmCheckpoint(show: Self.show))
         #expect(checkpoint.savedAgo == "3m")
-        #expect(checkpoint.targets == ["shell", "claude", "gmktec/shell", "mac-mini/claude"])
-        #expect(checkpoint.missing(running: ["shell", "claude", "mac-mini/claude"]) == ["gmktec/shell"])
+        #expect(checkpoint.targets == ["shell", "claude", "gmktec/shell", "trigkey/sweep", "mac-mini/claude"])
+        #expect(checkpoint.sessions.map(\.command) == ["a login shell", "claude --resume b1b586c3", "a login shell", "claude Owner …", "claude --continue"])
+        #expect(checkpoint.missing(running: ["shell", "claude", "trigkey/sweep", "mac-mini/claude"]).map(\.target) == ["gmktec/shell"])
+    }
+
+    /// A count that doesn't match means a line was misread: nothing shown.
+    @Test func countMustMatch() {
+        #expect(MmCheckpoint(show: Self.show.replacingOccurrences(of: "5 sessions", with: "7 sessions")) == nil)
     }
 
     @Test func colouredAndEmpty() throws {
-        let coloured = "\u{1B}[2m2 sessions, saved 1h ago\u{1B}[0m\n\u{1B}[1mgmktec/x\u{1B}[0m htop \u{1B}[2min /\u{1B}[0m\n"
+        let coloured = "\u{1B}[2m1 session, saved 1h ago\u{1B}[0m\n\u{1B}[1mgmktec/x\u{1B}[0m htop \u{1B}[2min /\u{1B}[0m\n"
         #expect(MmCheckpoint(show: coloured)?.targets == ["gmktec/x"])
+        #expect(MmCheckpoint(show: coloured)?.sessions.first?.command == "htop")
         #expect(MmCheckpoint(show: "nothing has been checkpointed; `mm checkpoint save` writes one\n") == nil)
     }
 }

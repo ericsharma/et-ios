@@ -59,6 +59,7 @@ terminal.
 | M4 | Mac: Files section collapsible, closed by default; no "No sessions" rows | DONE |
 | U8 | Board takes in Agents (owner's yes): agent rows get model and context, agents with no Board hook are listed too, a Usage section has each login's 5h and weekly meters; Board → Usage has resets, machines, what works. The Agents screen, ⋯ → Agents, the Mac's Agents row and window (⌘⇧A) are gone; the Mac's Board row has the fullest 5h meter | DONE |
 | U9 | tmux mode and SSH servers removed (owner: "only support the features actually used"): iroh pairings only; no tmux sessions, Overview, window templates, session picker, host-key prompt, Tailscale approval or device key. SessionController 2485 → ~1790 lines; ETSSH and Vendor/Citadel deleted; ETCore keeps WindowID, Shell, ServerConfig, Manymux, Transcript | DONE |
+| U10 | Closed sessions: one row (count, names, Restore), the list behind a disclosure, swipe to hide; sessions ended here are not offered; `mm checkpoint show` parsed right when a command has a multi-line prompt (it had listed each prompt line as a session). Board: every row copies on long-press, every text selects, ``` blocks get a Copy button; etd tells agents to put commands for the owner in ```sh blocks | DONE |
 
 ## 4. Left as is, on purpose
 

@@ -6,13 +6,15 @@ import SwiftUI
 /// sessions of every machine, the hub first; machines with none on one
 /// line at the end. Tap opens a session page; long-press renames (on this
 /// device or on the machine), ends, or opens view-only. Long-press a
-/// machine's header to rename it on this device. tmux is in ⋯.
+/// machine's header to rename it on this device. Closed sessions the hub's
+/// checkpoint can restore are one row at the top.
 struct MachinesView: View {
     @Bindable var session: SessionController
     @State private var renaming: Target?
     @State private var newName = ""
     @State private var ending: Target?
     @State private var nicknaming: NicknameTarget?
+    @State private var showClosed = false
 
     struct Target: Identifiable {
         let machine: String
@@ -23,22 +25,7 @@ struct MachinesView: View {
     var body: some View {
         List {
             if let missing = session.mmMissing {
-                Section {
-                    ForEach(missing.targets, id: \.self) { target in
-                        Text(target).font(.callout.monospaced()).foregroundStyle(.secondary)
-                    }
-                    Button { session.restoreCheckpoint() } label: {
-                        HStack {
-                            Label("Restore", systemImage: "arrow.counterclockwise")
-                            if session.mmRestoring { Spacer(); ProgressView() }
-                        }
-                    }
-                    .disabled(session.mmRestoring)
-                } header: {
-                    Text("\(missing.targets.count) session\(missing.targets.count == 1 ? "" : "s") not running (saved \(missing.checkpoint.savedAgo) ago)")
-                } footer: {
-                    Text("From the checkpoint \(session.hubName ?? "the hub") saves every 15 minutes. Running sessions are left alone.")
-                }
+                closedSection(missing.checkpoint, missing.sessions)
             }
             ForEach(session.machines.filter { $0.error != nil || !$0.sessions.isEmpty }) { machine in
                 Section {
@@ -107,6 +94,42 @@ struct MachinesView: View {
             Button("End session", role: .destructive) { if let t = ending { session.endMm(machine: t.machine, name: t.name) } }
         } message: {
             Text("This stops the program in \(ending?.name ?? "the session") on \(ending?.machine ?? "its machine").")
+        }
+    }
+
+    /// Sessions the hub's checkpoint has that are not running: one row,
+    /// Restore at hand, the list behind the disclosure. Swipe hides them.
+    private func closedSection(_ checkpoint: MmCheckpoint, _ closed: [MmCheckpoint.Saved]) -> some View {
+        Section {
+            DisclosureGroup(isExpanded: $showClosed) {
+                ForEach(closed, id: \.target) { saved in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(saved.target).font(.callout.monospaced())
+                        Text(saved.command).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Button("Hide", systemImage: "eye.slash") { session.hideMissing() }
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(closed.count) closed session\(closed.count == 1 ? "" : "s")")
+                        Text("Saved \(checkpoint.savedAgo) ago · \(closed.map(\.target).joined(separator: ", "))")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    if session.mmRestoring {
+                        ProgressView()
+                    } else {
+                        Button("Restore") { session.restoreCheckpoint() }
+                            .buttonStyle(.bordered).controlSize(.small)
+                    }
+                }
+                .swipeActions { Button("Hide", systemImage: "eye.slash") { session.hideMissing() } }
+            }
+        } footer: {
+            if showClosed {
+                Text("From the checkpoint \(session.hubName ?? "the hub") saves every 15 minutes. Restore starts these again; running sessions are left alone.")
+            }
         }
     }
 }
