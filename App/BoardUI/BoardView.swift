@@ -410,7 +410,7 @@ private struct TaskPage: View {
                         Button("Revise", systemImage: "arrow.uturn.left.circle") { act(.revise(takeReply())) }
                             .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     } else {
-                        if task.status.state != "doing" {
+                        if !task.status.held {
                             Menu("Start", systemImage: "play.circle") {
                                 Section("Start an agent on") {
                                     ForEach(machines, id: \.self) { machine in
@@ -671,6 +671,7 @@ private struct TaskRow: View {
 
     private var detail: String {
         switch task.status.state {
+        case "starting": "starting for \(task.status.by ?? "?")"
         case "doing": "\(task.status.by ?? "?") since \(boardAgo(task.status.since ?? task.updated))"
         case "blocked": "blocked: \(task.status.why ?? "")"
         default: "\(task.status.state) · for \(task.forWho) · \(boardAgo(task.updated))"

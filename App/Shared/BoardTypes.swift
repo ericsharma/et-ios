@@ -8,7 +8,7 @@ import Foundation
 typealias BoardWho = String
 
 struct BoardStatus: Decodable, Hashable, Sendable {
-    /// `open`, `doing`, `review`, `blocked`, `done`, `dropped`.
+    /// `open`, `starting`, `doing`, `review`, `blocked`, `done`, `dropped`.
     var state: String
     var by: BoardWho?
     var since: UInt64?
@@ -18,6 +18,8 @@ struct BoardStatus: Decodable, Hashable, Sendable {
     var delivery: String?
 
     var closed: Bool { state == "done" || state == "dropped" }
+    /// An agent has it, or one is starting on it (etd 0.0.29).
+    var held: Bool { state == "doing" || state == "starting" }
 }
 
 struct BoardNote: Decodable, Hashable, Sendable {
