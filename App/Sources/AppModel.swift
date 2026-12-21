@@ -66,6 +66,13 @@ final class AppModel {
         BoardRefresh.shared.wake = { [weak self] in await self?.boardHost() }
         BoardRefresh.shared.sleep = { [weak self] in self?.backToSleep() }
         Push.shared.onBoardAction = { [weak self] id, change in self?.boardAction(id, change) }
+        // The Live Activity push-to-start token goes to the hub on each
+        // attach, and again when it changes (PLAN-board §6.1).
+        LiveActivities.shared.onChange = { [weak self] token in
+            self?.log.add(token.map { "Live Activities: token \($0.prefix(8))…" } ?? "Live Activities: no token")
+            self?.session?.activityTokenChanged()
+        }
+        LiveActivities.shared.start()
         // Last: a tap that launched the app is delivered now, with the key
         // loaded and the session (if any) already starting.
         Push.shared.onOpen = { [weak self] request in self?.open(request) }
@@ -78,6 +85,12 @@ final class AppModel {
             log.add("Widget: open the Board")
             if let session, session.isDisconnected { session.reconnect() }
             boardRequested = true
+            return
+        }
+        // A tapped Live Activity: its agent's session (opened like a push's).
+        if let target = BoardAgentAttributes.session(from: url) {
+            log.add("Live Activity: open \(target.machine)/\(target.session)")
+            open(Push.OpenRequest(manymux: Push.ManymuxTarget(machine: target.machine, session: target.session)))
             return
         }
         if url.scheme == "et" {

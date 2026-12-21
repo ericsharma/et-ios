@@ -63,6 +63,9 @@ targets:
         # The Board widget's refresh with the app closed (BoardRefresh).
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [xyz.ericsharma.et.board-refresh]
+        # A Live Activity per working agent, started by push (PLAN-board
+        # §6.1; the views are in the widget extension).
+        NSSupportsLiveActivities: true
         # "Open in E.T." for any file (AirDrop, Files, share sheet): E.T.
         # uploads it and types its path into a window.
         CFBundleDocumentTypes:

@@ -3,11 +3,13 @@ import WidgetKit
 
 /// The Board's "For you" on the Home Screen and Lock Screen (PLAN-board
 /// T6). It shows the app's last snapshot: the app refreshes it when it
-/// runs; the widget never connects to a machine itself.
+/// runs; the widget never connects to a machine itself. The Live Activity
+/// per working agent comes by push (`AgentActivityWidget`).
 @main
 struct ETWidgets: WidgetBundle {
     var body: some Widget {
         BoardWidget()
+        AgentActivityWidget()
     }
 }
 

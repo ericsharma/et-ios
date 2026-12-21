@@ -72,6 +72,8 @@
 	<string>E.T. uses the microphone when you tap the mic to dictate text for the terminal.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>E.T. turns your dictation into text on this device. Audio never leaves the device.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

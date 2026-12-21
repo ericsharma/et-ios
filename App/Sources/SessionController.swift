@@ -440,18 +440,34 @@ final class SessionController {
     }
 
     /// Writes this phone's push token to ~/.config/et/devices on the server,
-    /// where et-notify reads it. Runs after each attach.
+    /// where et-notify reads it, with the Live Activity push-to-start token
+    /// when there is one (PLAN-board §6.1). Runs after each attach, and when
+    /// the Live Activity token changes (`activityTokenChanged`).
     private func registerPushToken() async {
         guard let connection, let token = Push.shared.token else { return }
         let id = UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
-        let json = #"{"token":"\#(token)","environment":"\#(Push.environment)","bundle":"xyz.ericsharma.et","server":"\#(server.id.uuidString)","name":"\#(UIDevice.current.name)"}"#
+        let activityToken = LiveActivities.shared.token
+        let activity = activityToken.map { #","activity_token":"\#($0)""# } ?? ""
+        let json = #"{"token":"\#(token)","environment":"\#(Push.environment)","bundle":"xyz.ericsharma.et","server":"\#(server.id.uuidString)","name":"\#(UIDevice.current.name)"\#(activity)}"#
         let command = "mkdir -p ~/.config/et/devices && printf '%s\\n' '\(json.replacingOccurrences(of: "'", with: ""))' > ~/.config/et/devices/\(id).json"
         do {
             let result = try await connection.run(command)
-            log.add(result.exitCode == 0 ? "Push token registered on \(server.host)" : "Push token not saved: \(result.output)")
+            if result.exitCode == 0 { registeredActivityToken = activityToken }
+            log.add(result.exitCode == 0 ? "Push token registered on \(server.host)\(activityToken == nil ? "" : " (with Live Activities)")"
+                : "Push token not saved: \(result.output)")
         } catch {
             log.add("Push token not saved: \(error)")
         }
+    }
+
+    /// The Live Activity token in the device file at the last write.
+    @ObservationIgnored private var registeredActivityToken: String?
+
+    /// The Live Activity token arrived or changed, or Live Activities were
+    /// turned on or off: write the device file again (the last attach wins).
+    func activityTokenChanged() {
+        guard state == .connected, LiveActivities.shared.token != registeredActivityToken else { return }
+        Task { await registerPushToken() }
     }
 
     private func clearBadges() {
