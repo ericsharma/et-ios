@@ -34,6 +34,24 @@ struct BoardView: View {
                             .copyMenu((autopilot.machines ?? []).map(machineLine).joined(separator: "\n"))
                     }
                 }
+                if !board.confirms.isEmpty {
+                    Section {
+                        ForEach(board.confirms) { confirm in
+                            ConfirmRow(confirm: confirm) { yes in await board.confirm(confirm.id, yes: yes) }
+                                .copyMenu(confirm.what)
+                                .swipeActions(edge: .leading) {
+                                    Button("Confirm", systemImage: "checkmark") { Task { await board.confirm(confirm.id, yes: true) } }.tint(.green)
+                                }
+                                .swipeActions(edge: .trailing) {
+                                    Button("Deny", systemImage: "xmark") { Task { await board.confirm(confirm.id, yes: false) } }.tint(.red)
+                                }
+                        }
+                    } header: {
+                        Text("To confirm")
+                    } footer: {
+                        Text("A shell asked for these owner-only changes. Unanswered, nothing happens after 10 minutes.")
+                    }
+                }
                 if !board.review.isEmpty {
                     Section("To review") {
                         ForEach(board.review) { task in
@@ -178,6 +196,8 @@ final class BoardModel {
     private(set) var inbox: [BoardMessage] = []
     /// Delivered, waiting on the owner (PLAN-autopilot §3.6).
     private(set) var review: [BoardTask] = []
+    /// Owner-only changes a shell asked for (PLAN-autopilot §4.1).
+    private(set) var confirms: [BoardConfirm] = []
     /// The `autopilot` reply; nil while this etd has no Autopilot.
     private(set) var autopilot: BoardReply?
     private(set) var loaded = false
@@ -233,6 +253,7 @@ final class BoardModel {
             open = list.tasks ?? []
             self.inbox = inbox.messages ?? []
             review = overview.review ?? []
+            confirms = overview.confirms ?? []
             // An etd without Autopilot refuses the op: no card.
             autopilot = try? await ask(.autopilot)
             error = nil
@@ -253,9 +274,12 @@ final class BoardModel {
     }
 
     private static func feedWidget(_ overview: BoardReply) {
+        // A change waiting for Confirm counts as for you, first (it expires
+        // in 10 minutes); its id kept apart from the task ids.
+        let confirms = (overview.confirms ?? []).map { BoardSnapshot.Item(id: .max - $0.id, title: "Confirm: \($0.what)", project: "") }
         let snapshot = BoardSnapshot(
             updated: .now,
-            forYou: (overview.forYou ?? []).map { .init(id: $0.id, title: $0.title, project: $0.project ?? "") },
+            forYou: confirms + (overview.forYou ?? []).map { .init(id: $0.id, title: $0.title, project: $0.project ?? "") },
             unread: overview.unread ?? 0,
             working: (overview.agents ?? []).filter { $0.state == "working" }.count,
             review: overview.review?.count,
@@ -303,6 +327,21 @@ final class BoardModel {
     @discardableResult
     func add(title: String, body: String, forWho: BoardWho) async -> Bool {
         await run(.add(title: title, body: body, forWho: forWho), "new task") != nil
+    }
+
+    /// Confirm or Deny a change a shell asked for. An unknown, answered or
+    /// expired id is an error; the list is stale then too, so it refreshes
+    /// either way.
+    func confirm(_ id: UInt32, yes: Bool) async {
+        do {
+            let reply = try await ask(.confirm(id, yes: yes))
+            log("Board: \(yes ? "confirmed" : "denied") #\(id): \(reply.reply)")
+            await refresh()
+            notice = yes ? (reply.wake.flatMap { $0.isEmpty ? nil : $0 } ?? "Confirmed") : "Denied"
+        } catch {
+            await refresh()
+            show(error, yes ? "confirm #\(id)" : "deny #\(id)")
+        }
     }
 
     func setAutopilot(_ on: Bool) async {
@@ -658,6 +697,37 @@ private struct AllowSheet: View {
 }
 
 // MARK: - Rows
+
+/// A change a shell asked for: what, how long ago, Deny and Confirm.
+private struct ConfirmRow: View {
+    let confirm: BoardConfirm
+    let answer: (Bool) async -> Void
+    @State private var sending = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(confirm.what).lineLimit(3)
+            HStack {
+                Text("asked \(boardAgo(confirm.asked))").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Deny", systemImage: "xmark") { send(false) }.tint(.red)
+                Button("Confirm", systemImage: "checkmark") { send(true) }.tint(.green)
+            }
+            // Bordered: each button takes its own taps, not the whole row's.
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(sending)
+        }
+    }
+
+    private func send(_ yes: Bool) {
+        sending = true
+        Task {
+            await answer(yes)
+            sending = false
+        }
+    }
+}
 
 private struct TaskRow: View {
     let task: BoardTask

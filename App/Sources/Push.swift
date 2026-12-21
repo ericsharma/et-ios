@@ -32,21 +32,64 @@ final class Push: NSObject {
     /// A Board push in category `review` (PLAN-autopilot §3.6): Accept, or
     /// Revise with typed text, without opening the app.
     static let reviewCategory = "review"
+    /// A Board push in category `confirm` (PLAN-autopilot §4.1): an
+    /// owner-only change a shell asked for; Confirm or Deny without opening.
+    static let confirmCategory = "confirm"
 
-    /// Set by AppModel: runs a Board change for an action on a push.
-    var onBoardAction: ((UInt32, BoardChange) -> Void)? {
+    /// An action on a push: the Board op to send, and what it is ("Accept
+    /// #12", "Confirm #3") for the log and a failure notice.
+    struct BoardAction: Sendable {
+        var op: BoardOp
+        var what: String
+    }
+
+    /// Set by AppModel: sends the Board op for an action on a push.
+    var onBoardAction: ((BoardAction) -> Void)? {
         didSet {
-            if let onBoardAction, let (id, change) = pendingAction {
+            if let onBoardAction, let action = pendingAction {
                 pendingAction = nil
-                onBoardAction(id, change)
+                onBoardAction(action)
             }
         }
     }
-    private var pendingAction: (UInt32, BoardChange)?
+    private var pendingAction: BoardAction?
 
-    func boardAction(_ id: UInt32, _ change: BoardChange) {
-        Push.trace("board action #\(id) handler=\(onBoardAction != nil)")
-        if let onBoardAction { onBoardAction(id, change) } else { pendingAction = (id, change) }
+    func boardAction(_ action: BoardAction) {
+        Push.trace("board action \(action.what) handler=\(onBoardAction != nil)")
+        if let onBoardAction { onBoardAction(action) } else { pendingAction = action }
+    }
+
+    /// The Board op for Accept / Revise on a review push (`"task": N`) or
+    /// Confirm / Deny on a confirm push (`"confirm": N`); nil for a tap.
+    nonisolated static func boardAction(for response: UNNotificationResponse) -> BoardAction? {
+        let info = response.notification.request.content.userInfo
+        let task = (info["task"] as? NSNumber)?.uint32Value
+        let confirm = (info["confirm"] as? NSNumber)?.uint32Value
+        switch response.actionIdentifier {
+        case "accept":
+            guard let task else { return nil }
+            return BoardAction(op: .change(task, .accept), what: "Accept #\(task)")
+        case "revise":
+            guard let task, let text = (response as? UNTextInputNotificationResponse)?.userText else { return nil }
+            return BoardAction(op: .change(task, .revise(text)), what: "Revise #\(task)")
+        case "confirm", "deny":
+            guard let confirm else { return nil }
+            let yes = response.actionIdentifier == "confirm"
+            return BoardAction(op: .confirm(confirm, yes: yes), what: "\(yes ? "Confirm" : "Deny") #\(confirm)")
+        default:
+            return nil
+        }
+    }
+
+    /// A push action that failed (expired, already answered, not
+    /// connected): said in a notification, since no screen is open.
+    func actionFailed(_ action: BoardAction, _ why: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "\(action.what) failed"
+        content.body = why
+        // A tap opens the Board.
+        content.userInfo = ["kind": "board"]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
     /// Set by AppModel; until then a tap is kept in `pendingOpen`.
@@ -106,8 +149,11 @@ final class Push: NSObject {
         let accept = UNNotificationAction(identifier: "accept", title: "Accept", options: [.authenticationRequired])
         let revise = UNTextInputNotificationAction(identifier: "revise", title: "Revise", options: [.authenticationRequired],
                                                    textInputButtonTitle: "Send", textInputPlaceholder: "What to change")
+        let confirm = UNNotificationAction(identifier: "confirm", title: "Confirm", options: [.authenticationRequired])
+        let deny = UNNotificationAction(identifier: "deny", title: "Deny", options: [.authenticationRequired])
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: Push.reviewCategory, actions: [accept, revise], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Push.confirmCategory, actions: [confirm, deny], intentIdentifiers: []),
         ])
     }
 
@@ -145,16 +191,11 @@ extension Push: UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let request = Push.request(from: info)
         nonisolated(unsafe) let done = completionHandler
-        // Accept / Revise on a review push: no window to open.
-        let task = (info["task"] as? NSNumber)?.uint32Value
-        let change: BoardChange? = switch response.actionIdentifier {
-        case "accept": .accept
-        case "revise": (response as? UNTextInputNotificationResponse).map { .revise($0.userText) }
-        default: nil
-        }
-        if let task, let change {
+        // Accept / Revise on a review push, Confirm / Deny on a confirm
+        // push: no window to open.
+        if let action = Push.boardAction(for: response) {
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { Push.shared.boardAction(task, change) }
+                MainActor.assumeIsolated { Push.shared.boardAction(action) }
                 done()
             }
             return

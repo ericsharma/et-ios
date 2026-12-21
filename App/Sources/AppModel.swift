@@ -65,7 +65,7 @@ final class AppModel {
         for line in Push.traceLines.suffix(8) { log.add("push trace: \(line)") }
         BoardRefresh.shared.wake = { [weak self] in await self?.boardHost() }
         BoardRefresh.shared.sleep = { [weak self] in self?.backToSleep() }
-        Push.shared.onBoardAction = { [weak self] id, change in self?.boardAction(id, change) }
+        Push.shared.onBoardAction = { [weak self] action in self?.boardAction(action) }
         // The Live Activity push-to-start token goes to the hub on each
         // attach, and again when it changes (PLAN-board §6.1).
         LiveActivities.shared.onChange = { [weak self] token in
@@ -275,22 +275,26 @@ final class AppModel {
         return nil
     }
 
-    /// Accept / Revise from a review push: connects if needed, sends the
-    /// change, and lets go again if the app is still in the background.
-    private func boardAction(_ id: UInt32, _ change: BoardChange) {
+    /// Accept / Revise from a review push, Confirm / Deny from a confirm
+    /// push: connects if needed, sends the op, and lets go again if the app
+    /// is still in the background. A failure (e.g. a confirm that expired
+    /// or was answered on the Board) comes back as a notification.
+    private func boardAction(_ action: Push.BoardAction) {
         let work = UIApplication.shared.beginBackgroundTask(withName: "board action")
         Task {
             defer { UIApplication.shared.endBackgroundTask(work) }
             guard let host = await boardHost() else {
-                log.add("Board action #\(id): not connected")
+                log.add("Board action \(action.what): not connected")
+                Push.shared.actionFailed(action, "Not connected to the Board's machine")
                 return
             }
             do {
-                _ = try await host.board(.change(id, change))
-                log.add("Board action #\(id): done")
+                let reply = try await host.board(action.op)
+                log.add("Board action \(action.what): \(reply.reply)")
                 await BoardModel.updateWidget(host: host)
             } catch {
-                log.add("Board action #\(id) failed: \(error)")
+                log.add("Board action \(action.what) failed: \(error)")
+                Push.shared.actionFailed(action, (error as? LocalizedError)?.errorDescription ?? String(describing: error))
             }
             backToSleep()
         }

@@ -57,7 +57,8 @@ struct BoardRow: View {
             guard fleet.phase == .ready else { return }
             while !Task.isCancelled {
                 if let overview = try? await fleet.archiveHost()?.board(.overview) {
-                    forYou = overview.forYou?.count ?? 0
+                    // A change waiting for Confirm counts as for you.
+                    forYou = (overview.forYou?.count ?? 0) + (overview.confirms?.count ?? 0)
                 }
                 try? await Task.sleep(for: .seconds(60))
             }

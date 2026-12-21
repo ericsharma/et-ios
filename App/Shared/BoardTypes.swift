@@ -156,6 +156,16 @@ struct AutopilotSummary: Decodable, Hashable, Sendable {
     var free: Int?
 }
 
+/// An owner-only change a shell asked for, waiting for Confirm or Deny in
+/// the app (PLAN-autopilot §4.1, etd 079d3cd). Expires after 10 minutes.
+struct BoardConfirm: Decodable, Hashable, Sendable, Identifiable {
+    var id: UInt32
+    /// "start #12 on trigkey (from a shell on mac-mini)".
+    var what: String
+    /// Seconds since 1970.
+    var asked: UInt64
+}
+
 /// `board::Reply`: one flat struct; `reply` says which fields are set.
 struct BoardReply: Decodable, Sendable {
     var reply: String
@@ -163,6 +173,8 @@ struct BoardReply: Decodable, Sendable {
     // overview
     var forYou: [BoardTask]?
     var review: [BoardTask]?
+    /// Owner only; absent when nothing waits.
+    var confirms: [BoardConfirm]?
     // overview (summary); autopilot (`on`, machines, approvals, next)
     var autopilot: AutopilotSummary?
     var on: Bool?
@@ -186,7 +198,7 @@ struct BoardReply: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session
-        case review, autopilot, on, machines, approvals, next
+        case review, autopilot, on, machines, approvals, next, confirms
         case forYou = "for_you"
     }
 }
@@ -215,6 +227,9 @@ enum BoardOp: Sendable {
     case autopilotSet(on: Bool)
     case allow(project: String, forWho: BoardWho?, perDay: Int, until: UInt64?)
     case revoke(UInt32)
+    /// Confirm (`yes`) or Deny a change a shell asked for (`BoardConfirm`).
+    /// Confirm answers with the change's own reply; Deny answers `ok`.
+    case confirm(UInt32, yes: Bool)
 
     var json: String {
         let op: [String: Any]
@@ -239,6 +254,7 @@ enum BoardOp: Sendable {
             if let until { allow["until"] = until }
             op = allow
         case .revoke(let id): op = ["op": "revoke", "id": id]
+        case .confirm(let id, let yes): op = ["op": "confirm", "id": id, "yes": yes]
         }
         let ask: [String: Any] = ["by": ["kind": "you"], "op": op]
         let data = (try? JSONSerialization.data(withJSONObject: ask)) ?? Data()
