@@ -341,7 +341,11 @@ struct CopilotView: View {
                     Spacer()
                     Button("Redo") { run(.draft) }
                     Button {
-                        session.sendComposed(text.trimmingCharacters(in: .whitespacesAndNewlines), to: page, pressEnter: true)
+                        // Not sent: the draft stays for a second tap.
+                        guard session.sendComposed(text.trimmingCharacters(in: .whitespacesAndNewlines), to: page, pressEnter: true) else {
+                            session.flash("Not connected: nothing was sent")
+                            return
+                        }
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
                         session.copilotMode = false
                     } label: {

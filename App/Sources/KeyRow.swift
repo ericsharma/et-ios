@@ -388,11 +388,19 @@ struct ComposeSheet: View {
     @State private var tightenTask: Task<Void, Never>?
     @State private var tightenStarted: Date?
     @State private var tightenError: String?
+    /// Send found no attachment: the text stays, with a notice.
+    @State private var notSent = false
 
     var body: some View {
         let isAgent = session.preset(for: page).profile != nil
         NavigationStack {
             VStack(spacing: 0) {
+                if notSent {
+                    Label(page.readOnly ? "View only: nothing was sent." : "Not connected: nothing was sent. Your text is still here.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                }
                 if isAgent {
                     tightenBar
                 }
@@ -427,6 +435,7 @@ struct ComposeSheet: View {
         .presentationDetents([.medium, .large])
         .onAppear { focused = true }
         .onDisappear { tightenTask?.cancel() }
+        .onChange(of: session.state) { _, state in if state == .connected { notSent = false } }
         .task(id: text) {
             // Debounced: offer names once typing pauses. A rewrite isn't a
             // spelling fix, so nothing to learn from it.
@@ -551,7 +560,11 @@ struct ComposeSheet: View {
 
     private func send(pressEnter: Bool) {
         tightenTask?.cancel()
-        session.sendComposed(text, to: page, pressEnter: pressEnter)
+        guard session.sendComposed(text, to: page, pressEnter: pressEnter) else {
+            notSent = true
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return
+        }
         dismiss()
     }
 }

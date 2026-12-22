@@ -669,16 +669,19 @@ final class SessionController {
 
     // MARK: - Input and size
 
-    func send(_ bytes: [UInt8], to page: WindowPage) {
+    /// False: nothing was sent (no attachment, or view only).
+    @discardableResult
+    func send(_ bytes: [UInt8], to page: WindowPage) -> Bool {
         // Anything typed after dictation means the dictated text is no
         // longer at the end of the input line, so Edit can't take it back.
         page.terminal.dismissDictationPrompt()
-        guard let link = page.mm, !page.readOnly else { return }
+        guard let link = page.mm, !page.readOnly else { return false }
         guard let input = link.input else {
             log.add("Input dropped: \(page.name) not attached")
-            return
+            return false
         }
         input.yield(bytes)
+        return true
     }
 
     /// E.T.'s mic finished: type the text into the window (no Enter), then
@@ -889,7 +892,9 @@ final class SessionController {
     /// Sends compose-bar text (SPEC §6.2). Multi-line text goes to agent
     /// windows as a bracketed paste (the profile's `multiline`), so the agent
     /// gets one message instead of one per line; in shells each line runs.
-    func sendComposed(_ text: String, to page: WindowPage, pressEnter: Bool) {
+    /// False: nothing was sent (no attachment, or view only).
+    @discardableResult
+    func sendComposed(_ text: String, to page: WindowPage, pressEnter: Bool) -> Bool {
         var bytes: [UInt8]
         if text.contains("\n") && preset(for: page).profile?.multiline == "bracketed-paste" {
             bytes = Array("\u{1b}[200~".utf8) + Array(text.utf8) + Array("\u{1b}[201~".utf8)
@@ -897,7 +902,7 @@ final class SessionController {
             bytes = Array(text.replacingOccurrences(of: "\n", with: "\r").utf8)
         }
         if pressEnter { bytes.append(0x0D) }
-        send(bytes, to: page)
+        return send(bytes, to: page)
     }
 
     /// Debounced 150 ms (SPEC §2.5).
