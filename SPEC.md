@@ -194,7 +194,7 @@ Per server (JSON in Application Support): name, host, port, user, tmux path (aut
 ## 8. Build and release
 
 - **Machine:** Mac mini (m1-mini), headless. Xcode 26.6 via `xcodes`; project from `App/project.yml` (`xcodegen`).
-- **iroh library:** `git submodule update --init`, then `scripts/build-link.sh` (rustup with `stable-aarch64-apple-darwin`) builds `Vendor/etd/apple/EtLink` (xcframework + generated Swift, not in git). Never `cargo update` there: `Cargo.lock` pins `libc` 0.2.189 and `vendor/netdev` is an iOS patch.
+- **iroh library:** `git submodule update --init`, then `scripts/build-link.sh` (rustup with `stable-aarch64-apple-darwin`) builds `Vendor/etd/apple/EtLink` (xcframework + generated Swift, not in git). It checks out the pin only when `Vendor/etd` is missing or behind it; a bump not yet staged is kept, with a warning. Never `cargo update` there: `Cargo.lock` pins `libc` 0.2.189 and `vendor/netdev` is an iOS patch.
 - **Signing:** App Store Connect API key (`scripts/asc.env`, `.p8` in `~/.appstoreconnect/private_keys/`), a dedicated keychain with an API-created development certificate (`scripts/setup-signing`, `scripts/unlock-signing`).
 - **Release:** `scripts/testflight` archives (build number = UTC time), exports the `.ipa`, and uploads with `altool`. App Store Connect app 6823235487 ("E.T"), internal group "Eric".
 - **Device builds** (when the phone is awake on the same Wi-Fi): `xcodebuild … build` then `xcrun devicectl device install app`.
