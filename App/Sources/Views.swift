@@ -196,6 +196,9 @@ struct SessionView: View {
     @State private var showFiles = false
     @State private var showBrowser = false
     @State private var showBoard = false
+    /// The ranked list over a session (a tap on its title).
+    @State private var showSwitcher = false
+    @AppStorage(HomeView.byMachineKey) private var byMachine = false
     /// Brief message under the header (e.g. no "Next:" to read).
     @State private var notice: String?
     @State private var showReadAloud = false
@@ -265,6 +268,9 @@ struct SessionView: View {
         .sheet(isPresented: $showSettings) {
             SettingsScreen(session: session) { showSettings = false }
         }
+        .sheet(isPresented: $showSwitcher) {
+            AgentSwitcher(session: session) { showBoard = true }
+        }
         .sheet(isPresented: $showFiles) {
             NavigationStack {
                 FilesView(session: session).toolbar {
@@ -314,8 +320,9 @@ struct SessionView: View {
         .accessibilityLabel(sidebar == .detailOnly ? "Show sidebar" : "Hide sidebar")
     }
 
-    /// One row: back, machine, agent, title on the left; speaker and ⋯ on
-    /// the right. The session's windows as tabs under it (PLAN-ui-cleanup U1).
+    /// One row: back and the session's title (or Home's heading) on the
+    /// left; speaker and ⋯ on the right. The ring as tabs under it
+    /// (PLAN-ui-cleanup U1, PLAN-focus §3.3).
     private func header(sidebarToggle: Bool, tabs: Bool) -> some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
@@ -326,17 +333,17 @@ struct SessionView: View {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
                 }
                 mmTitle
-                Text("Hi Isabel 👋")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
-                    .lineLimit(1)
-                    .layoutPriority(1)
                 Spacer(minLength: 4)
                 if session.currentWindow != nil {
                     speakerButton
                 }
-                // The Machines screen has no tab row, so no tab-row +.
+                // Home has no tab row, so no tab-row +.
                 if session.currentWindow == nil {
+                    Button { withAnimation { byMachine.toggle() } } label: {
+                        Image(systemName: "server.rack").font(.title3)
+                            .foregroundStyle(byMachine ? Theme.accent : .secondary)
+                    }
+                    .accessibilityLabel(byMachine ? "Show by need" : "Show by machine")
                     Button { session.showNewWindow = true } label: {
                         Image(systemName: "plus").font(.title3)
                     }
@@ -399,36 +406,46 @@ struct SessionView: View {
         return "Board · \(count) for you"
     }
 
-    /// manymux: back to Machines, the machine (tap: move to another), and
-    /// the session's title.
+    /// Back to Home, then the session's title with the project and machine
+    /// under it (tap: the ranked list, to go to any other). On Home: what
+    /// is up.
     @ViewBuilder private var mmTitle: some View {
         if let page = session.currentWindow {
-            Button { session.showMachines() } label: {
-                Image(systemName: "chevron.left").font(.subheadline.weight(.semibold))
+            Button { session.showHome() } label: {
+                Image(systemName: "chevron.left").font(.title3.weight(.semibold))
+                    .frame(width: 28, height: 36).contentShape(Rectangle())
             }
-            .accessibilityLabel("Machines")
-            Menu {
-                ForEach(session.machines) { machine in
-                    Button(Nicknames.shared.machine(machine.name) + (machine.sessions.isEmpty ? " (no sessions)" : "")) { session.openMachine(machine.name) }
-                        .disabled(machine.name == session.mmMachineName)
+            .accessibilityLabel("Home")
+            Button { showSwitcher = true } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        if let agent = session.preset(for: page).profile {
+                            AgentMark(profile: agent, size: 15)
+                        }
+                        Text(session.title(for: page)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 8) {
+                        Text(session.place(of: page) + (page.readOnly ? " · view only" : "")).foregroundStyle(.secondary)
+                        hello.layoutPriority(1)
+                    }
+                    .font(.caption).lineLimit(1)
                 }
-            } label: {
-                Text(session.mmMachineName.map(Nicknames.shared.machine) ?? "?")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
+                .contentShape(Rectangle())
             }
-            if let agent = session.preset(for: page).profile {
-                AgentMark(profile: agent, size: 15)
-            }
-            Text(page.readOnly ? "\(page.displayName) · view only" : page.mmNickname ?? (page.title.isEmpty ? page.name : page.title))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(session.title(for: page)), \(session.place(of: page)). Go to another session")
         } else {
-            Text(session.server.displayName + " · Machines")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                hello.font(.caption)
+                Text(session.machines.isEmpty ? session.server.displayName : session.feed.headline)
+                    .font(.title2.weight(.bold)).lineLimit(1)
+            }
         }
+    }
+
+    private var hello: some View {
+        Text("Hi Isabel 👋").fontWeight(.semibold).foregroundStyle(Theme.accent).lineLimit(1)
     }
 
     /// Tap: read the last "Next:" line. Hold: summarize Claude's whole
@@ -523,7 +540,7 @@ struct SessionView: View {
 
     @ViewBuilder private var content: some View {
         if session.currentWindow == nil, !session.machines.isEmpty {
-            MachinesView(session: session)
+            HomeView(session: session) { showBoard = true }
                 .overlay(alignment: .top) { topToast }
         } else {
             VStack(spacing: 0) {
@@ -621,12 +638,8 @@ struct SessionView: View {
             if session.state != .connected {
                 statusBanner
             } else if let page = session.bellBanner {
-                Button {
-                    session.currentWindowID = page.id
-                    session.dismissBellBanner()
-                } label: {
-                    Label(page.id == session.currentWindowID ? "\(page.displayName) is done" : "\(page.displayName) needs you — tap to open",
-                          systemImage: "bell.fill")
+                Button { session.openBell(page) } label: {
+                    Label(bellText(page), systemImage: "bell.fill")
                         .foregroundStyle(Color(Theme.background))
                         .toast(tint: Theme.accent)
                 }
@@ -648,6 +661,12 @@ struct SessionView: View {
         }
         .transition(.move(edge: .top).combined(with: .opacity))
         .animation(.snappy, value: toastKey)
+    }
+
+    private func bellText(_ page: WindowPage) -> String {
+        let title = session.title(for: page)
+        if page.id == session.currentWindowID { return "\(title) is done" }
+        return "\(title) needs you: tap" + (session.currentWindow == nil ? " to open" : ", or swipe left")
     }
 
     /// Changes whenever the toast does, for its animation.
@@ -698,6 +717,12 @@ struct SessionView: View {
 
 struct WindowTabs: View {
     @Bindable var session: SessionController
+
+    /// A tab is a hint; the header has the whole title.
+    private func short(_ title: String) -> String {
+        title.count > 22 ? title.prefix(20).trimmingCharacters(in: .whitespaces) + "…" : title
+    }
+
     @State private var renaming: WindowPage?
     @State private var newName = ""
     @State private var closing: WindowPage?
@@ -707,7 +732,7 @@ struct WindowTabs: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(session.windows) { page in
+                    ForEach(session.ring) { page in
                         let selected = page.id == session.currentWindowID
                         Button { session.currentWindowID = page.id } label: {
                             HStack(spacing: 4) {
@@ -716,13 +741,10 @@ struct WindowTabs: View {
                                 } else if page.hasActivity {
                                     Circle().fill(Theme.accent).frame(width: 6, height: 6)
                                 }
-                                if let machine = page.mm?.machine {
-                                    Text(Nicknames.shared.machine(machine)).font(.caption2).foregroundStyle(.secondary)
-                                }
                                 if let agent = session.preset(for: page).profile {
                                     AgentMark(profile: agent, size: 13)
                                 }
-                                Text(page.displayName).font(.caption.monospaced())
+                                Text(short(session.title(for: page))).font(.caption)
                             }
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(selected ? Theme.accent.opacity(0.25) : Color.clear, in: Capsule())
@@ -809,13 +831,8 @@ struct WindowSidebar: View {
                         AgentMark(profile: agent, size: 18)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(page.displayName).font(.body.monospaced())
-                        if let machine = page.mm?.machine {
-                            Text(Nicknames.shared.machine(machine) + (page.title.isEmpty ? "" : " · \(page.title)"))
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        } else {
-                            Text(page.currentCommand).font(.caption).foregroundStyle(.secondary)
-                        }
+                        Text(session.title(for: page)).lineLimit(1)
+                        Text(session.place(of: page)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
                 }

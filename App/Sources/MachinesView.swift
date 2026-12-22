@@ -2,60 +2,35 @@ import EtLink
 import ETCore
 import SwiftUI
 
-/// The main screen for an iroh server (PLAN-manymux B3): the manymux
-/// sessions of every machine, the hub first; machines with none on one
-/// line at the end. Tap opens a session page; long-press renames (on this
-/// device or on the machine), ends, or opens view-only. Long-press a
-/// machine's header to rename it on this device. Closed sessions the hub's
-/// checkpoint can restore are one row at the top.
+/// Home by machine (the header's button; docs/PLAN-focus.md §3.1): the same
+/// sessions, the hub first, each machine's in the order of need; machines
+/// with none on one line at the end. Long-press a machine's name to rename
+/// it on this device.
 struct MachinesView: View {
-    @Bindable var session: SessionController
-    @State private var renaming: Target?
-    @State private var newName = ""
-    @State private var ending: Target?
-    @State private var nicknaming: NicknameTarget?
-    @State private var showClosed = false
-
-    struct Target: Identifiable {
-        let machine: String
-        let name: String
-        var id: String { machine + "/" + name }
-    }
+    let session: SessionController
+    @State private var actions = SessionActions()
 
     var body: some View {
         List {
             if let missing = session.mmMissing {
-                closedSection(missing.checkpoint, missing.sessions)
+                ClosedSessions(session: session, checkpoint: missing.checkpoint, closed: missing.sessions)
             }
             ForEach(session.machines.filter { $0.error != nil || !$0.sessions.isEmpty }) { machine in
                 Section {
                     if let error = machine.error {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
-                    ForEach(machine.sessions) { info in
-                        Button { session.openMm(machine: machine.name, name: info.name) } label: {
-                            MmSessionRow(info: info, nickname: Nicknames.shared.nickname(for: .session(machine: machine.name, name: info.name)))
+                    ForEach(session.feed.rows.filter { $0.machine == machine.name }) { row in
+                        Button { session.openMm(machine: row.machine, name: row.name) } label: {
+                            HomeRow(row: row, machine: false)
                         }
-                        .contextMenu {
-                            Button("Rename…", systemImage: "pencil") {
-                                nicknaming = .session(machine: machine.name, name: info.name)
-                            }
-                            Button("Rename on Machine…", systemImage: "server.rack") {
-                                newName = info.name
-                                renaming = Target(machine: machine.name, name: info.name)
-                            }
-                            Button("Open view-only", systemImage: "eye") {
-                                session.openMm(machine: machine.name, name: info.name, readOnly: true)
-                            }
-                            Button("End…", systemImage: "xmark.circle", role: .destructive) {
-                                ending = Target(machine: machine.name, name: info.name)
-                            }
-                        }
+                        .tint(.primary)
+                        .contextMenu { actions.menu($actions, session: session, machine: row.machine, name: row.name) }
                     }
                 } header: {
                     Text(Nicknames.shared.machine(machine.name))
                         .contextMenu {
-                            Button("Rename…", systemImage: "pencil") { nicknaming = .machine(machine.name) }
+                            Button("Rename…", systemImage: "pencil") { actions.nicknaming = .machine(machine.name) }
                         }
                 }
             }
@@ -68,40 +43,104 @@ struct MachinesView: View {
                 }
             }
         }
-        // The controller also refreshes every 5 s while connected.
-        .refreshable { await session.refreshMachines() }
-        .overlay {
-            if session.machines.isEmpty, session.state == .connected {
-                ProgressView()
+        .onScrollPhaseChange { _, phase in
+            session.feed.hold = phase != .idle
+            if phase == .idle { session.rerank() }
+        }
+        .refreshable {
+            await session.refreshMachines()
+            await session.feed.refresh()
+            session.rerank()
+        }
+        .sessionActions($actions, session: session)
+        .task {
+            while !Task.isCancelled {
+                if session.state == .connected {
+                    await session.feed.refresh()
+                    session.rerank()
+                }
+                try? await Task.sleep(for: .seconds(5))
             }
         }
-        .alert("Restore", isPresented: Binding(get: { session.mmRestoreOutput != nil }, set: { if !$0 { session.mmRestoreOutput = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(session.mmRestoreOutput ?? "")
-        }
-        .nicknameAlert($nicknaming)
-        .alert("Rename on \(renaming?.machine ?? "machine")", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $newName)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Rename") { if let t = renaming { session.renameMm(machine: t.machine, name: t.name, to: newName) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Every device sees the new name.")
-        }
-        .confirmationDialog("End \(ending?.name ?? "")?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }),
-                            titleVisibility: .visible) {
-            Button("End session", role: .destructive) { if let t = ending { session.endMm(machine: t.machine, name: t.name) } }
-        } message: {
-            Text("This stops the program in \(ending?.name ?? "the session") on \(ending?.machine ?? "its machine").")
-        }
+        .onDisappear { session.feed.hold = false }
+    }
+}
+
+/// What a long-press on a session can do, and its dialogs: rename (on this
+/// device or on the machine), open view-only, end.
+struct SessionActions {
+    struct Target: Identifiable {
+        let machine: String
+        let name: String
+        var id: String { machine + "/" + name }
     }
 
-    /// Sessions the hub's checkpoint has that are not running: one row,
-    /// Restore at hand, the list behind the disclosure. Swipe hides them.
-    private func closedSection(_ checkpoint: MmCheckpoint, _ closed: [MmCheckpoint.Saved]) -> some View {
+    var renaming: Target?
+    var newName = ""
+    var ending: Target?
+    var nicknaming: NicknameTarget?
+
+    @MainActor @ViewBuilder
+    func menu(_ actions: Binding<SessionActions>, session: SessionController, machine: String, name: String) -> some View {
+        Button("Rename…", systemImage: "pencil") {
+            actions.wrappedValue.nicknaming = .session(machine: machine, name: name)
+        }
+        Button("Rename on Machine…", systemImage: "server.rack") {
+            actions.wrappedValue.newName = name
+            actions.wrappedValue.renaming = Target(machine: machine, name: name)
+        }
+        Button("Open view-only", systemImage: "eye") {
+            session.openMm(machine: machine, name: name, readOnly: true)
+        }
+        Button("End…", systemImage: "xmark.circle", role: .destructive) {
+            actions.wrappedValue.ending = Target(machine: machine, name: name)
+        }
+    }
+}
+
+extension View {
+    /// The dialogs of `SessionActions.menu`.
+    func sessionActions(_ actions: Binding<SessionActions>, session: SessionController) -> some View {
+        modifier(SessionActionDialogs(actions: actions, session: session))
+    }
+}
+
+private struct SessionActionDialogs: ViewModifier {
+    @Binding var actions: SessionActions
+    let session: SessionController
+
+    func body(content: Content) -> some View {
+        let (renaming, ending) = (actions.renaming, actions.ending)
+        content
+            .nicknameAlert($actions.nicknaming)
+            .alert("Rename on \(renaming?.machine ?? "machine")", isPresented: Binding(get: { actions.renaming != nil }, set: { if !$0 { actions.renaming = nil } })) {
+                TextField("Name", text: $actions.newName)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Rename") { if let t = renaming { session.renameMm(machine: t.machine, name: t.name, to: actions.newName) } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Every device sees the new name.")
+            }
+            .confirmationDialog("End \(ending?.name ?? "")?", isPresented: Binding(get: { actions.ending != nil }, set: { if !$0 { actions.ending = nil } }),
+                                titleVisibility: .visible) {
+                Button("End session", role: .destructive) { if let t = ending { session.endMm(machine: t.machine, name: t.name) } }
+            } message: {
+                Text("This stops the program in \(ending?.name ?? "the session") on \(ending?.machine ?? "its machine").")
+            }
+    }
+}
+
+/// Sessions the hub's checkpoint has that are not running: one row, Restore
+/// at hand, the list behind the disclosure. Swipe hides them.
+struct ClosedSessions: View {
+    let session: SessionController
+    let checkpoint: MmCheckpoint
+    let closed: [MmCheckpoint.Saved]
+    @State private var expanded = false
+
+    var body: some View {
         Section {
-            DisclosureGroup(isExpanded: $showClosed) {
+            DisclosureGroup(isExpanded: $expanded) {
                 ForEach(closed, id: \.target) { saved in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(saved.target).font(.callout.monospaced())
@@ -127,41 +166,10 @@ struct MachinesView: View {
                 .swipeActions { Button("Hide", systemImage: "eye.slash") { session.hideMissing() } }
             }
         } footer: {
-            if showClosed {
+            if expanded {
                 Text("From the checkpoint \(session.hubName ?? "the hub") saves every 15 minutes. Restore starts these again; running sessions are left alone.")
             }
         }
-    }
-}
-
-/// Nickname or title (the main line), then name · idle · attached; a red
-/// dot for bells; the agent's mark (PLAN-multi-agent).
-struct MmSessionRow: View {
-    let info: MmSessionInfo
-    var nickname: String?
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Circle().fill(info.bells > 0 ? Color.red : Color.clear).frame(width: 8, height: 8)
-            if let agent = AgentProfile.matching(command: info.command, name: info.name, title: info.title) {
-                AgentMark(profile: agent, size: 18)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(nickname ?? (info.title.isEmpty ? info.name : info.title))
-                    .lineLimit(1)
-                    .foregroundStyle(.primary)
-                HStack(spacing: 6) {
-                    Text(info.name).font(.caption.monospaced())
-                    Text("· \(Manymux.idleLabel(seconds: info.idleSecs))").font(.caption).monospacedDigit()
-                    if info.attached > 0 {
-                        Label("\(info.attached)", systemImage: "person.fill").font(.caption).labelStyle(.titleAndIcon)
-                    }
-                }
-                .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .contentShape(Rectangle())
     }
 }
 

@@ -1,0 +1,343 @@
+import struct EtLink.AgentProfile
+import ETCore
+import SwiftUI
+
+/// The first screen (docs/PLAN-focus.md §3.1): who needs you, then who
+/// works, then the rest; shells and old agents in one closed row. The button
+/// in the header shows the same sessions by machine.
+struct HomeView: View {
+    let session: SessionController
+    let openBoard: () -> Void
+    @AppStorage(HomeView.byMachineKey) private var byMachine = false
+
+    static let byMachineKey = "home.byMachine"
+
+    var body: some View {
+        Group {
+            if byMachine {
+                MachinesView(session: session)
+            } else {
+                AgentList(session: session, openBoard: openBoard) { row in
+                    session.openMm(machine: row.machine, name: row.name)
+                }
+            }
+        }
+        .overlay {
+            if session.machines.isEmpty, session.state == .connected { ProgressView() }
+        }
+        .alert("Restore", isPresented: Binding(get: { session.mmRestoreOutput != nil }, set: { if !$0 { session.mmRestoreOutput = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(session.mmRestoreOutput ?? "")
+        }
+    }
+}
+
+/// A tap on a session's title: the ranked list over it, to go anywhere.
+struct AgentSwitcher: View {
+    @Environment(\.dismiss) private var dismiss
+    let session: SessionController
+    let openBoard: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            AgentList(session: session, openBoard: { dismiss(); openBoard() }) { row in
+                session.openMm(machine: row.machine, name: row.name)
+                dismiss()
+            }
+            .navigationTitle(session.feed.headline)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// The ranked list: Home, and the sheet over a session.
+struct AgentList: View {
+    let session: SessionController
+    let openBoard: () -> Void
+    let open: (AgentFeed.Row) -> Void
+    @State private var actions = SessionActions()
+    @AppStorage("home.showQuiet") private var showQuiet = false
+
+    private var feed: AgentFeed { session.feed }
+
+    var body: some View {
+        List {
+            if feed.waiting > 0 {
+                Section {
+                    ForEach(feed.confirms) { ConfirmCard(confirm: $0, session: session) }
+                    ForEach(feed.rows(in: .asks)) { row in
+                        AskCard(row: row) { open(row) }.contextMenu { menu(row) }
+                    }
+                    ForEach(feed.review) { ReviewCard(task: $0, session: session, openBoard: openBoard) }
+                }
+            }
+            group(.working, "Working")
+            group(.done, "Finished")
+            group(.read, "Seen")
+            if feed.tasksForYou > 0 {
+                Section {
+                    Button(action: openBoard) {
+                        HStack {
+                            Label("\(feed.tasksForYou) Board task\(feed.tasksForYou == 1 ? "" : "s") for you", systemImage: "checklist")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .tint(.primary)
+                }
+            }
+            if let missing = session.mmMissing {
+                ClosedSessions(session: session, checkpoint: missing.checkpoint, closed: missing.sessions)
+            }
+            quiet
+        }
+        .animation(.snappy, value: feed.rows.map(\.id))
+        // Rows do not move under a finger.
+        .onScrollPhaseChange { _, phase in
+            feed.hold = phase != .idle
+            if phase == .idle { session.rerank() }
+        }
+        .refreshable {
+            await session.refreshMachines()
+            await feed.refresh()
+            session.rerank()
+        }
+        .sessionActions($actions, session: session)
+        .task {
+            while !Task.isCancelled {
+                if session.state == .connected {
+                    await feed.refresh()
+                    session.rerank()
+                }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+        .onDisappear { feed.hold = false }
+    }
+
+    @ViewBuilder private func group(_ group: AgentGroup, _ title: String) -> some View {
+        let rows = feed.rows(in: group)
+        if !rows.isEmpty {
+            Section(title) {
+                ForEach(rows) { row in button(row) }
+            }
+        }
+    }
+
+    /// Shells and agents with nothing new for a day, closed until opened.
+    @ViewBuilder private var quiet: some View {
+        let rows = feed.rows(in: .quiet)
+        let silent = session.machines.filter { $0.error != nil }
+        if !rows.isEmpty || !silent.isEmpty {
+            Section {
+                if !rows.isEmpty {
+                    DisclosureGroup("\(rows.count) quiet", isExpanded: $showQuiet) {
+                        ForEach(rows) { row in button(row) }
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            } footer: {
+                if !silent.isEmpty {
+                    Text("Not answering: \(silent.map { Nicknames.shared.machine($0.name) }.formatted(.list(type: .and)))")
+                }
+            }
+        }
+    }
+
+    private func button(_ row: AgentFeed.Row) -> some View {
+        Button { open(row) } label: { HomeRow(row: row, here: isHere(row)) }
+            .tint(.primary) // not blue text
+            .contextMenu { menu(row) }
+    }
+
+    private func isHere(_ row: AgentFeed.Row) -> Bool {
+        session.currentWindow?.mm.map { $0.machine == row.machine && $0.name == row.name } ?? false
+    }
+
+    private func menu(_ row: AgentFeed.Row) -> some View {
+        actions.menu($actions, session: session, machine: row.machine, name: row.name)
+    }
+}
+
+/// One session: its title, the agent's last words, the project and machine.
+struct HomeRow: View {
+    let row: AgentFeed.Row
+    /// It is the session on the screen (in the switcher).
+    var here = false
+    /// By machine: the section says the machine already.
+    var machine = true
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            GroupDot(group: row.group)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(row.displayTitle)
+                        .font(row.group == .quiet ? .body : .body.weight(.semibold))
+                        .foregroundStyle(row.group == .quiet ? .secondary : .primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(here ? "here" : row.age()).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
+                if let said, row.group != .quiet {
+                    Text(said).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(row.group == .done ? 2 : 1)
+                }
+                HStack(spacing: 6) {
+                    if let profile = row.profile { AgentMark(profile: profile, size: 13) }
+                    if let place { Text(place).lineLimit(1) }
+                    // Someone else has it open too.
+                    if row.attached > 0, !here { Label("\(row.attached)", systemImage: "person.fill") }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var place: String? {
+        // A shell's name is all it has: its title often repeats it.
+        machine ? row.place : row.project ?? row.name
+    }
+
+    private var said: String? { row.group == .asks ? "Needs your permission" : row.said }
+}
+
+/// Orange waits, green works, blue finished; a ring for what is read.
+struct GroupDot: View {
+    let group: AgentGroup
+
+    var body: some View {
+        Circle()
+            .fill(group == .read || group == .quiet ? Color.clear : color)
+            .strokeBorder(color, lineWidth: 1.5)
+            .frame(width: 9, height: 9)
+            .accessibilityLabel(label)
+    }
+
+    private var color: Color {
+        switch group {
+        case .asks: .orange
+        case .working: .green
+        case .done: Theme.accent
+        case .read, .quiet: .secondary.opacity(0.6)
+        }
+    }
+
+    private var label: String {
+        switch group {
+        case .asks: "waits for you"
+        case .working: "working"
+        case .done: "finished"
+        case .read: "seen"
+        case .quiet: "quiet"
+        }
+    }
+}
+
+// MARK: - Cards: what waits for an answer
+
+/// An agent at a permission prompt. Only the terminal can answer that: a
+/// typed line could pick the wrong item.
+private struct AskCard: View {
+    let row: AgentFeed.Row
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 8) {
+                CardHead(title: row.displayTitle, age: row.age())
+                Text("Needs your permission").font(.headline)
+                HStack {
+                    Text(row.place).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("Open").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct ConfirmCard: View {
+    let confirm: BoardConfirm
+    let session: SessionController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CardHead(title: "Confirm a change", age: boardAgo(confirm.asked))
+            Text(confirm.what).font(.headline)
+            CardButtons(session: session, main: "Confirm", other: "Deny",
+                        mainOp: .confirm(confirm.id, yes: true), otherOp: .confirm(confirm.id, yes: false))
+        }
+    }
+}
+
+private struct ReviewCard: View {
+    let task: BoardTask
+    let session: SessionController
+    let openBoard: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CardHead(title: "Work to review" + (task.project.map { " · \($0)" } ?? ""), age: boardAgo(task.updated))
+            Text(task.title).font(.headline)
+            if let delivery = task.status.delivery, !delivery.isEmpty {
+                Text(delivery).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
+            }
+            CardButtons(session: session, main: "Accept", other: "Read more", mainOp: .change(task.id, .accept), otherAction: openBoard)
+        }
+    }
+}
+
+private struct CardHead: View {
+    let title: String
+    let age: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.orange).lineLimit(1)
+            Spacer()
+            Text(age).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Two buttons with an own tap area each; the answer goes to the Board.
+private struct CardButtons: View {
+    let session: SessionController
+    let main: String
+    let other: String
+    let mainOp: BoardOp
+    var otherOp: BoardOp?
+    var otherAction: () -> Void = {}
+    @State private var sending = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { send(mainOp) } label: { Text(main).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 30) }
+                .buttonStyle(.borderedProminent)
+            Button {
+                if let otherOp { send(otherOp) } else { otherAction() }
+            } label: { Text(other).frame(maxWidth: .infinity, minHeight: 30) }
+                .buttonStyle(.bordered)
+        }
+        .disabled(sending)
+    }
+
+    private func send(_ op: BoardOp) {
+        sending = true
+        Task {
+            if let error = await session.feed.answer(op) { session.flash(error) }
+            sending = false
+        }
+    }
+}

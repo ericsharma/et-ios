@@ -6,7 +6,8 @@ E.T. puts the sessions of every machine you own on iPhone and iPad: each session
 
 ## Where things are
 
-- **Header:** ‹ back to Machines, the machine (tap to move), the session, the speaker, and ⋯.
+- **Home:** every agent on every machine, the one that needs you first; then who works, who finished, and what you have seen. Shells and old agents are in one closed row. The ▤ button shows the same by machine.
+- **Header:** ‹ back to Home, the session's title (tap it to go to any other), the speaker, and ⋯.
 - **⋯ menu:** New session · Board, Logbook, Files, Browser · Settings · the build.
 - **Board:** what waits on you, every agent (model and context), each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
 - **Settings:** Network, Dictation words, Read aloud, This device's key, Debug log, Servers.
@@ -35,7 +36,8 @@ Two fingers move you around; one finger is for the text.
 | Gesture | Result |
 | --- | --- |
 | Two fingers up / down | Scroll back through history; the keyboard tucks away |
-| Two fingers left / right | Next / previous window |
+| Two fingers left | The next session that needs you, then down the list |
+| Two fingers right | Back to the one before |
 | Tap the terminal | Bring up the keyboard |
 | Long-press text | Select it, with a Copy menu |
 | Tap a tab | Jump to that window |
@@ -73,9 +75,9 @@ The toolbar adds **One line** (joins wrapped lines, handy for long commands), **
 
 ## Sessions
 
-The Machines screen lists every machine's sessions; a session is a tab, and two fingers move through all of them.
+Home ranks the sessions of every machine; a session is a tab, and two fingers move through them in that order. When another agent calls, it is one swipe left.
 
-- **New session (+ on Machines or at the end of the tabs, ⌘T):** pick the machine and the agent or a shell.
+- **New session (+ on Home or at the end of the tabs, ⌘T):** pick the machine and the agent or a shell.
 - **Long-press a tab:** rename or end the session.
 - **Dots on tabs:** blue means new output, red means a bell.
 

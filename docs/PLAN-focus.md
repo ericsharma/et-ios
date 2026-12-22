@@ -1,7 +1,8 @@
 # PLAN-focus: open E.T. and see who needs you
 
 Dec 22, 2026 · design audit and plan for iPhone, then iPad and Mac.
-Status: PROPOSED. Nothing is built. The owner decides D1–D7 (§6) first.
+Status: P1 is built (Dec 22); the owner tries it before P2. With P1 the owner
+said yes to D1, D2 and D6; D3, D4, D5 and D7 (§6) are open.
 
 The owner's words: the main view should be the agents, from most to least
 active. By machine can be a toggle. "I often find myself uselessly swiping to
@@ -62,8 +63,8 @@ One list, newest first in each group:
 5. **Quiet:** one folded row: shells, and agents with no activity for 24 h.
 
 - The heading counts: "2 wait for you". "Hi Isabel 👋" stays.
-- Title: nickname, else the Board task, else the Logbook headline, else the
-  session name. Never "Claude Code".
+- Title: nickname, else the Board task, else the terminal's title, else the
+  Logbook headline, else the session name. Never "Claude Code".
 - Second line: last words · project on machine.
 - Board changes to confirm and work to review are cards in group 1. Tasks for
   you are one row: "3 tasks for you" → Board.
@@ -137,7 +138,7 @@ Each step is one app build. The owner tries it before the next one starts.
 
 | Task | What | Findings | Needs | Size | Status |
 |---|---|---|---|---|---|
-| P1 | **Ranked Home and swipe.** `ETCore`: a pure `AgentRank` (group, order, ring with the "asks goes next" rule) with tests. App: Home, By machine button, swipe, tabs and ⌘1–9 in the new order, session header with the title first, ranked list on a tap | F1 F2 F3 F4 F7 | app only | M | proposed |
+| P1 | **Ranked Home and swipe.** `ETCore`: a pure `AgentRank` (group, order, ring with the "asks goes next" rule) with tests. App: Home, By machine button, swipe, tabs and ⌘1–9 in the new order, session header with the title first, ranked list on a tap | F1 F2 F3 F4 F7 | app only | M | DONE |
 | P2 | **Question and answer.** etd: `ask` fields, the answer request, the question in the push. App: Yes / Reply / mic on the cards, buttons on the push, the "Next" bar | F5 F6 | etd release, deploys, app | L | proposed |
 | P3 | **Read view.** Transcript as a page, Terminal one tap away, live while the agent writes | F9 | app only | L | proposed |
 | P4 | **Start and send by project.** + with a project and a first prompt, `cwd` in `mmSpawn`; the share sheet and "Type into…" show the ranked agents first | F8 F10 | app only | M | proposed |
@@ -146,6 +147,12 @@ Each step is one app build. The owner tries it before the next one starts.
 P1 comes first because it needs no etd release and it fixes the swiping. Until
 P2, Home cannot tell "asks" from "done": group 1 has only permission prompts
 and Board items, and a finished agent shows its last words in group 3.
+
+**P1 as built.** Two things are better than planned: every bell (an agent
+finished or asks) puts its session one swipe left, not only a permission
+prompt; and the ring starts with the opened session, so the first swipe always
+goes to the most urgent other one. The Logbook's time counts, not manymux's
+idle time, which a redraw resets.
 
 ### How the owner tests each step
 

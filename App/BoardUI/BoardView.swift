@@ -267,10 +267,13 @@ final class BoardModel {
     }
 
     #if os(iOS)
-    /// Reads the overview for the widget alone (on connect and foreground).
-    static func updateWidget(host: IrohHost?) async {
-        guard let host, let overview = try? await host.board(.overview) else { return }
+    /// Reads the overview for the widget (on connect and foreground) and
+    /// Home; nil if the Board did not answer.
+    @discardableResult
+    static func updateWidget(host: IrohHost?) async -> BoardReply? {
+        guard let host, let overview = try? await host.board(.overview) else { return nil }
         feedWidget(overview)
+        return overview
     }
 
     private static func feedWidget(_ overview: BoardReply) {

@@ -1,0 +1,204 @@
+import struct EtLink.AgentProfile
+import ETCore
+import Foundation
+import Observation
+
+/// Every session of every machine, ranked by who needs the owner
+/// (docs/PLAN-focus.md §3.1): the manymux lists, joined with the Logbook
+/// (state, last words, project; every machine is in it) and the Board (its
+/// task, and a permission prompt that waits). It asks only while a list is
+/// on the screen (`watch`).
+@MainActor @Observable
+final class AgentFeed {
+    struct Row: Identifiable, Equatable {
+        let machine: String
+        let name: String
+        var group: AgentGroup
+        /// Without this device's nickname (`displayTitle` has it).
+        var title: String
+        /// The agent's last words, one line.
+        var said: String?
+        var project: String?
+        var active: Date
+        var attached: Int
+        var profile: AgentProfile?
+
+        var id: String { machine + "/" + name }
+    }
+
+    /// In order; the quiet ones last.
+    private(set) var rows: [Row] = []
+    /// Board changes to confirm, and work to review: they wait too.
+    private(set) var confirms: [BoardConfirm] = []
+    private(set) var review: [BoardTask] = []
+    /// Open Board tasks for the owner that are not in `review`.
+    private(set) var tasksForYou = 0
+    /// The Logbook and the Board answered once (or failed).
+    private(set) var loaded = false
+    /// A finger moves the list: the order waits.
+    @ObservationIgnored var hold = false
+
+    @ObservationIgnored private let logbook: Logbook
+    @ObservationIgnored private let archive: @MainActor () -> IrohHost?
+    @ObservationIgnored private let log: @MainActor (String) -> Void
+    @ObservationIgnored private var boardAgents: [String: BoardAgent] = [:]
+    @ObservationIgnored private var rank = AgentRank()
+    @ObservationIgnored private var refreshing = false
+    /// The last output of sessions with no transcript, by id.
+    @ObservationIgnored private var output: [String: Date] = [:]
+    /// When this device last had each session on the screen.
+    @ObservationIgnored private var opened: [String: Date]
+    private static let openedKey = "agents.opened"
+
+    init(archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) {
+        self.archive = archive
+        self.log = log
+        logbook = Logbook(archive: archive, hosts: { [:] }, log: log)
+        let saved = UserDefaults.standard.dictionary(forKey: Self.openedKey) as? [String: Double] ?? [:]
+        opened = saved.mapValues(Date.init(timeIntervalSince1970:))
+    }
+
+    // MARK: - Lookups
+
+    func row(machine: String, name: String) -> Row? {
+        rows.first { $0.machine == machine && $0.name == name }
+    }
+
+    func rows(in group: AgentGroup) -> [Row] { rows.filter { $0.group == group } }
+
+    /// Everything that waits for an answer.
+    var waiting: Int { rows(in: .asks).count + confirms.count + review.count }
+
+    /// Home's heading: the most urgent thing first.
+    var headline: String {
+        let (waiting, done, working) = (waiting, rows(in: .done).count, rows(in: .working).count)
+        if waiting > 0 { return waiting == 1 ? "1 waits for you" : "\(waiting) wait for you" }
+        if done > 0 { return "\(done) finished" }
+        if working > 0 { return "\(working) working" }
+        return "All quiet"
+    }
+
+    // MARK: - Refresh
+
+    /// The Logbook's and the Board's news; then call `update`.
+    func refresh() async {
+        guard !refreshing, let host = archive() else { return }
+        refreshing = true
+        defer { refreshing = false }
+        async let overview = BoardModel.updateWidget(host: host)
+        await logbook.reload()
+        await logbook.reloadOverview()
+        if let overview = await overview { take(overview) }
+        if !loaded { log("Home: \(logbook.sessions.filter(\.isLive).count) live transcripts, \(boardAgents.count) Board agents") }
+        loaded = true
+    }
+
+    private func take(_ overview: BoardReply) {
+        boardAgents = Dictionary((overview.agents ?? []).map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        let review = overview.review ?? []
+        if review != self.review { self.review = review }
+        if (overview.confirms ?? []) != confirms { confirms = overview.confirms ?? [] }
+        let reviewed = Set(review.map(\.id))
+        let count = (overview.forYou ?? []).filter { !reviewed.contains($0.id) }.count
+        if count != tasksForYou { tasksForYou = count }
+    }
+
+    /// Ranks the sessions the machines list now.
+    func update(_ machines: [MmMachine], now: Date = .now) {
+        guard !hold else { return }
+        // One live transcript per session: the newest (an ended agent can
+        // leave one behind under the same name).
+        var live: [String: LogbookSession] = [:]
+        for session in logbook.sessions where session.isLive && !session.mmSession.isEmpty {
+            let id = session.key.machine + "/" + session.mmSession
+            if live[id].map({ $0.last < session.last }) ?? true { live[id] = session }
+        }
+        var facts: [AgentFacts] = []
+        var made: [String: Row] = [:]
+        var output: [String: Date] = [:]
+        for machine in machines {
+            for info in machine.sessions {
+                let id = machine.name + "/" + info.name
+                guard made[id] == nil else { continue }
+                let session = live[id], agent = boardAgents[id]
+                let profile = AgentProfile.matching(command: info.command, name: info.name, title: info.title)
+                let active: Date
+                if let session {
+                    active = session.last
+                } else {
+                    // Whole seconds, so the same moment counts a little
+                    // differently each time: keep the first.
+                    let heard = now.addingTimeInterval(-Double(info.idleSecs))
+                    let known = self.output[id]
+                    active = known.map { abs($0.timeIntervalSince(heard)) < 3 ? $0 : heard } ?? heard
+                    output[id] = active
+                }
+                let asked = agent?.state == "needs-you" ? agent.map { Date(timeIntervalSince1970: Double($0.seen)) } : nil
+                facts.append(AgentFacts(id: id, isAgent: profile != nil || session != nil, working: session?.status == "busy",
+                                        asked: asked, active: active, opened: opened[id], bell: info.bells > 0))
+                let entry = session.flatMap { logbook.entry($0) }
+                made[id] = Row(
+                    machine: machine.name, name: info.name, group: .quiet,
+                    title: AgentRank.title(task: agent?.doing.first?.title, terminal: info.title, headline: entry?.headline,
+                                           name: info.name, program: profile?.name),
+                    said: entry?.said,
+                    project: agent?.project.flatMap { $0.isEmpty ? nil : $0 }
+                        ?? session.flatMap { AgentRank.project(repo: $0.repo, cwd: $0.cwd) },
+                    active: active, attached: info.attached, profile: profile)
+            }
+        }
+        self.output = output
+        let ranked = rank.order(facts, now: now).compactMap { id, group -> Row? in
+            guard var row = made[id] else { return nil }
+            row.group = group
+            return row
+        }
+        if ranked != rows { rows = ranked }
+    }
+
+    // MARK: - Opened
+
+    /// The session is on the screen now, or was until now: what it said so
+    /// far is read.
+    func markOpened(machine: String, name: String) {
+        let id = machine + "/" + name
+        opened[id] = .now
+        // Old ones go: a day later the session is quiet anyway.
+        opened = opened.filter { Date().timeIntervalSince($0.value) < 14 * 86400 }
+        UserDefaults.standard.set(opened.mapValues(\.timeIntervalSince1970), forKey: Self.openedKey)
+    }
+
+    // MARK: - Board answers
+
+    /// Confirm, Deny or Accept from a card; an error text, or nil.
+    func answer(_ op: BoardOp) async -> String? {
+        guard let host = archive() else { return "Not connected to the Board's machine yet" }
+        do {
+            _ = try await host.board(op)
+            await refresh()
+            return nil
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        }
+    }
+}
+
+extension AgentFeed.Row {
+    /// This device's nickname, else the title.
+    @MainActor var displayTitle: String {
+        Nicknames.shared.nickname(for: .session(machine: machine, name: name)) ?? title
+    }
+
+    /// "etd on trigkey"; with no project the session's name ("bash-2 on
+    /// trigkey"), unless the title is that already.
+    @MainActor var place: String {
+        let machine = Nicknames.shared.machine(machine)
+        guard let what = project ?? (name == displayTitle ? nil : name) else { return machine }
+        return "\(what) on \(machine)"
+    }
+
+    /// "2m", "3h": since its last words.
+    func age(now: Date = .now) -> String {
+        Manymux.idleLabel(seconds: max(0, Int(now.timeIntervalSince(active))))
+    }
+}

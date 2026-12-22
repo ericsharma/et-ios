@@ -19,7 +19,6 @@ struct ComposeRequest: Identifiable {
 @MainActor @Observable
 final class WindowPage: Identifiable {
     let id: WindowID
-    var index: Int
     var name: String
     /// The session's program, e.g. "bash", "claude".
     var currentCommand: String
@@ -45,7 +44,6 @@ final class WindowPage: Identifiable {
 
     init(mm: MmPage, id: WindowID, terminal: TerminalHost) {
         self.id = id
-        index = 0
         name = mm.name
         currentCommand = ""
         self.terminal = terminal
@@ -98,10 +96,19 @@ final class SessionController {
 
     private(set) var server: ServerConfig
     private(set) var state: State = .connecting("Connecting…")
+    /// Every session's page. On Home in the order of need; once a session is
+    /// open the order stays (`AgentRank.ring`), and one that calls goes next.
     private(set) var windows: [WindowPage] = []
+    /// Shells and old agents: not in the swipe or the tabs.
+    private var quietPages: Set<WindowID> = []
+    /// Every session of every machine, ranked by who needs the owner.
+    @ObservationIgnored private(set) lazy var feed = AgentFeed(archive: { [weak self] in self?.archiveHost() },
+                                                               log: { [weak self] in self?.log.add($0) })
     var currentWindowID: WindowID? {
         didSet {
             guard currentWindowID != oldValue else { return }
+            markOpened(oldValue)
+            markOpened(currentWindowID)
             keyWheelOpen = false
             // Switching windows closes select mode (its selection is
             // already on the clipboard, ready to paste in the new window).
@@ -170,7 +177,7 @@ final class SessionController {
     private(set) var mmNotice: String?
     private(set) var mmSpawning = false
     /// Saved sessions not running (`mm checkpoint show` on the hub), for
-    /// the Machines screen's Restore row; nil when none are missing.
+    /// Home's Restore row; nil when none are missing.
     private(set) var mmMissing: (checkpoint: MmCheckpoint, sessions: [MmCheckpoint.Saved])?
     /// Closed on purpose (ended here, or hidden from the Restore row): not
     /// offered again while the checkpoint still lists them.
@@ -285,6 +292,7 @@ final class SessionController {
     /// Closes the connection on purpose (app in background, user left).
     func disconnect() {
         intentionalDisconnect = true
+        markOpened(currentWindowID)
         reconnectTask?.cancel()
         isReconnecting = false
         reconnectStarted = nil
@@ -418,7 +426,10 @@ final class SessionController {
     /// nixos-config et-notify). In the app: vibrate and show a banner.
     private func bellRang(in page: WindowPage) {
         guard state == .connected else { return }
-        if page.id != currentWindowID { page.hasBell = true }
+        if page.id != currentWindowID {
+            callNext(page)
+            page.hasBell = true
+        }
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         bellBanner = page
         let shown = page
@@ -429,6 +440,17 @@ final class SessionController {
     }
 
     func dismissBellBanner() { bellBanner = nil }
+
+    /// A tap on the bell's toast. From Home it opens like a tap on its row;
+    /// in a session it is the next page already.
+    func openBell(_ page: WindowPage) {
+        dismissBellBanner()
+        if currentWindow == nil, let link = page.mm {
+            openMm(machine: link.machine, name: link.name)
+        } else {
+            currentWindowID = page.id
+        }
+    }
 
     /// Opens the window a tapped notification named, once it exists.
     func openPendingWindow() {
@@ -478,15 +500,56 @@ final class SessionController {
 
     /// ⌘1…⌘9: the window at that position in the list.
     func selectWindow(at position: Int) {
-        guard windows.indices.contains(position) else { return }
-        currentWindowID = windows[position].id
+        let ring = ring
+        guard ring.indices.contains(position) else { return }
+        currentWindowID = ring[position].id
     }
 
-    /// Two-finger swipe: the next or previous session, in one ring of
-    /// every session on every machine.
+    /// The pages the swipe, the tabs and ⌘1…⌘9 go through: the visible one
+    /// and all that are not quiet.
+    var ring: [WindowPage] {
+        windows.filter { $0.id == currentWindowID || !quietPages.contains($0.id) }
+    }
+
+    /// Two-finger swipe: the next or previous session in the ring.
     func switchWindow(next: Bool) {
-        guard let i = windows.firstIndex(where: { $0.id == currentWindowID }), windows.count > 1 else { return }
-        currentWindowID = windows[(i + (next ? 1 : -1) + windows.count) % windows.count].id
+        let ring = ring
+        guard let i = ring.firstIndex(where: { $0.id == currentWindowID }), ring.count > 1 else { return }
+        currentWindowID = ring[(i + (next ? 1 : -1) + ring.count) % ring.count].id
+    }
+
+    /// Ranks the sessions again (the feed has news); on Home the pages
+    /// follow.
+    func rerank() { syncPages() }
+
+    /// What a page is called everywhere: the nickname, else what its agent
+    /// works on.
+    func title(for page: WindowPage) -> String {
+        if let nickname = page.mmNickname { return nickname }
+        if let link = page.mm, let row = feed.row(machine: link.machine, name: link.name) { return row.title }
+        return page.title.isEmpty ? page.name : page.title
+    }
+
+    /// "etd on trigkey".
+    func place(of page: WindowPage) -> String {
+        guard let link = page.mm else { return "" }
+        return feed.row(machine: link.machine, name: link.name)?.place ?? Nicknames.shared.machine(link.machine)
+    }
+
+    private func markOpened(_ id: WindowID?) {
+        guard let link = windows.first(where: { $0.id == id })?.mm else { return }
+        feed.markOpened(machine: link.machine, name: link.name)
+    }
+
+    /// `page` rang while another session is on the screen: one swipe to it.
+    private func callNext(_ page: WindowPage) {
+        guard let current = currentWindow, current !== page else { return }
+        quietPages.remove(page.id)
+        let byID = Dictionary(windows.map { ($0.id.description, $0) }, uniquingKeysWith: { a, _ in a })
+        let waiting = Set(windows.filter { $0.hasBell && $0 !== page }.map(\.id.description))
+        let order = AgentRank.callNext(page.id.description, in: windows.map(\.id.description), current: current.id.description, waiting: waiting)
+        let pages = order.compactMap { byID[$0] }
+        if pages.map(\.id) != windows.map(\.id) { windows = pages }
     }
 
     // MARK: - Image upload
@@ -967,7 +1030,7 @@ extension SessionController {
     }
 
     /// A machine name from a push or an event (a network name, or a node's
-    /// host name for itself) → the name on the Machines screen.
+    /// host name for itself) → the name in `machines`.
     func mmMachineName(for name: String) -> String {
         // A member name first: another machine may be named like the hub's host name.
         if mmHostNames[name] != nil || name == hubName || networkMachines.contains(where: { $0.name == name }) { return name }
@@ -977,7 +1040,7 @@ extension SessionController {
 
     /// Machines answer in well under a second; one that is asleep never does.
     /// The session on the screen (or the one a notification opens) needs its
-    /// machine, or `attachMm` goes back to the Machines screen.
+    /// machine, or `attachMm` goes back to Home.
     private func waitForMachines() async {
         var needed: Set<String> = []
         if let machine = currentWindow?.mm?.machine { needed.insert(machine) }
@@ -986,6 +1049,20 @@ extension SessionController {
         while !Task.isCancelled,
               StartWait.keepWaiting(waited: Date().timeIntervalSince(started), connecting: mmConnecting, needed: needed) {
             try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// Home opens in the right order: up to a second for the first news of
+    /// the agents. A session that is on the screen does not wait.
+    private func firstRank() async {
+        let news = Task {
+            await feed.refresh()
+            rerank()
+        }
+        guard currentWindow == nil, Push.shared.pendingManymux == nil else { return }
+        let started = Date()
+        while !feed.loaded, !news.isCancelled, Date().timeIntervalSince(started) < 1 {
+            try? await Task.sleep(for: .milliseconds(50))
         }
     }
 
@@ -1000,6 +1077,8 @@ extension SessionController {
         connectNetworkMachines()
         await waitForMachines()
         await refreshMachines()
+        guard connection === host else { return }
+        await firstRank()
         guard connection === host else { return }
         state = .connected
         isReconnecting = false
@@ -1225,7 +1304,7 @@ extension SessionController {
         return !direct || text.hasPrefix("Not reachable") || text == "Connecting…" ? text : "Not reachable: \(text)"
     }
 
-    /// Machines screen: compares the hub's checkpoint with the ring.
+    /// Home: compares the hub's checkpoint with the running sessions.
     private func checkCheckpoint(_ host: IrohHost) async {
         guard let hub = hubName, let output = try? await host.run("mm checkpoint show").output else { return }
         guard connection === host else { return }
@@ -1305,17 +1384,17 @@ extension SessionController {
         }
     }
 
-    /// The pages are one ring of every session on every machine: the hub's
-    /// first, then each machine in `machines()` order, sessions in list
-    /// order. The visible page stays even if a list misses it.
+    /// One page per session of every machine. On Home they take the feed's
+    /// order; while a session is open the order stays, and new sessions go
+    /// last. The visible page stays even if a list misses it.
     private func syncPages() {
+        feed.update(machines)
         var pages: [WindowPage] = []
         var keep: Set<String> = []
         for machine in machines {
-            for (i, info) in machine.sessions.enumerated() {
-                keep.insert(machine.name + "/" + info.name)
+            for info in machine.sessions {
+                guard keep.insert(machine.name + "/" + info.name).inserted else { continue }
                 let page = mmPage(machine: machine.name, name: info.name)
-                page.index = i
                 page.mm?.command = info.command
                 if page.title != info.title { page.title = info.title }
                 let program = Manymux.programName(info.command)
@@ -1326,7 +1405,28 @@ extension SessionController {
         }
         if let current = currentWindow, !pages.contains(where: { $0 === current }) { pages.append(current) }
         for (key, page) in mmPages where !keep.contains(key) && page !== currentWindow && !isAttached(page) { mmPages[key] = nil }
+        if currentWindow == nil {
+            pages = ranked(pages)
+            quietPages = quiet(pages)
+        } else {
+            let place = Dictionary(windows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+            quietPages.formUnion(quiet(pages.filter { place[$0.id] == nil }))
+            pages = pages.enumerated().sorted { (place[$0.element.id] ?? .max, $0.offset) < (place[$1.element.id] ?? .max, $1.offset) }.map(\.element)
+        }
         if pages.map(\.id) != windows.map(\.id) { windows = pages }
+    }
+
+    /// Pages in the feed's order.
+    private func ranked(_ pages: [WindowPage]) -> [WindowPage] {
+        let rank = Dictionary(feed.rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func at(_ page: WindowPage) -> Int { page.mm.flatMap { rank[$0.machine + "/" + $0.name] } ?? .max }
+        return pages.enumerated().sorted { (at($0.element), $0.offset) < (at($1.element), $1.offset) }.map(\.element)
+    }
+
+    private func quiet(_ pages: [WindowPage]) -> Set<WindowID> {
+        Set(pages.filter { page in
+            page.mm.flatMap { feed.row(machine: $0.machine, name: $0.name) }?.group == .quiet
+        }.map(\.id))
     }
 
     private func mmPage(machine: String, name: String) -> WindowPage {
@@ -1342,12 +1442,18 @@ extension SessionController {
     /// The machine shown in the header (the visible page's).
     var mmMachineName: String? { currentWindow?.mm?.machine ?? mmMachine }
 
-    /// Opens a session page (tap on the Machines screen).
+    /// Opens a session page (a tap on Home).
     func openMm(machine: String, name: String, readOnly: Bool = false) {
         mmMachine = machine
         syncPages()
         let page = mmPage(machine: machine, name: name)
         if !windows.contains(where: { $0 === page }) { windows.append(page) }
+        if currentWindowID != page.id {
+            // The next swipe goes to the most urgent other session.
+            let others = ranked(windows.filter { $0 !== page })
+            quietPages = quiet(others)
+            windows = [page] + others
+        }
         if page.readOnly != readOnly {
             if isAttached(page) { detachMm(page) }
             page.readOnly = readOnly
@@ -1359,20 +1465,8 @@ extension SessionController {
         }
     }
 
-    /// The header's machine picker: that machine's first session, or the
-    /// Machines screen if it has none.
-    func openMachine(_ name: String) {
-        guard let machine = machines.first(where: { $0.name == name }) else { return }
-        if let first = machine.sessions.first {
-            openMm(machine: name, name: first.name)
-        } else {
-            showMachines()
-            flash("No sessions on \(name)")
-        }
-    }
-
-    /// Back to the Machines screen; the session keeps running.
-    func showMachines() {
+    /// Back to Home; the session keeps running.
+    func showHome() {
         currentWindowID = nil
     }
 
@@ -1382,7 +1476,7 @@ extension SessionController {
 
     /// From `currentWindowID`'s didSet. A page still attached is current
     /// already; another paints its peek at once, then attaches. The page
-    /// before stays attached (at most two). Back to Machines detaches all.
+    /// before stays attached (at most two). Back to Home detaches all.
     fileprivate func mmCurrentChanged() {
         guard let page = currentWindow, page.mm != nil else {
             for attached in mmAttachedPages {
@@ -1426,8 +1520,9 @@ extension SessionController {
     /// Peeks of the sessions on either side in the ring, so the next swipe
     /// paints at once.
     private func prefetchPeeks(around page: WindowPage) {
-        guard windows.count > 1, let i = windows.firstIndex(where: { $0 === page }) else { return }
-        let neighbours = [windows[(i + 1) % windows.count], windows[(i - 1 + windows.count) % windows.count]]
+        let ring = ring
+        guard ring.count > 1, let i = ring.firstIndex(where: { $0 === page }) else { return }
+        let neighbours = [ring[(i + 1) % ring.count], ring[(i - 1 + ring.count) % ring.count]]
             .filter { !isAttached($0) }
         var byMachine: [String: [WindowPage]] = [:]
         for neighbour in neighbours where neighbour.mm != nil {
@@ -1572,7 +1667,7 @@ extension SessionController {
 
     /// The attach stream failed. A lost connection reconnects (and attaches
     /// again); a closed stream on a live connection attaches again, up to
-    /// three times; anything else goes back to the Machines screen.
+    /// three times; anything else goes back to Home.
     private func mmAttachEnded(_ page: WindowPage, hub: IrohHost, error: any Error) {
         log.add("Attach \(page.name) ended: \(error)")
         releaseMm(page)
