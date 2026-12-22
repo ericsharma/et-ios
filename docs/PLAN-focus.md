@@ -1,0 +1,190 @@
+# PLAN-focus: open E.T. and see who needs you
+
+Dec 22, 2026 · design audit and plan for iPhone, then iPad and Mac.
+Status: PROPOSED. Nothing is built. The owner decides D1–D7 (§6) first.
+
+The owner's words: the main view should be the agents, from most to least
+active. By machine can be a toggle. "I often find myself uselessly swiping to
+find whatever agent session I actually need to focus on."
+
+## 1. What the audit found
+
+E.T. is organised by **where** a session runs. The owner looks for **who needs
+an answer**. Every strong finding below is this one mistake in another place.
+
+| # | Finding | Where | Weight |
+|---|---|---|---|
+| F1 | Home has one section per machine, the hub first. Nothing is ranked. An agent that waits can be the last row | `MachinesView.body` | strong |
+| F2 | The two-finger swipe, the tabs and ⌘1–9 use the same order, and they stop at every idle shell. This is the cause of the useless swiping | `SessionController.syncPages`, `switchWindow` | strong |
+| F3 | A row does not say what the agent does or wants: title, session name, idle time. Some agents are all called "Claude Code" | `MmSessionRow` | strong |
+| F4 | "Who needs me" is spread over the red dots, a 4 s toast, the ⋯ badge, the Board's For you, the Board's Agents, the widget and pushes. The list the owner asks for exists: ⋯ → Logbook → Now, needs-you first. It is two levels deep | `LogbookPlaces.cards(.now)` | strong |
+| F5 | A push says "Claude is waiting for you". It does not show the question, and it has no answer button. Only Board pushes have buttons | `et-notify` (nixos-config), `Push.becomeDelegate` | strong |
+| F6 | "It is done" and "it asks you something" are the same state. Only a permission prompt is `needs-you`. The Logbook's `said` is the first line of a reply; a question is usually the last | etd `hook.rs` (`Stop`, `Notification`), `overview.rs` (`one_line`) | strong |
+| F7 | In a session, the machine is the first and boldest word. Its menu opens the first session of another machine, whatever that is | `SessionView.mmTitle`, `openMachine` | strong |
+| F8 | **+** asks for the machine first. It has no project: every agent starts in the home folder, because the app always sends `cwd: nil` | `MmSpawnSheet`, `Iroh.swift` `mmSpawn` | strong |
+| F9 | A long reply is read as terminal text on a phone: narrow tables, no headings, copy by selection. The clean transcript exists, but only as Copilot's tick list | `WindowPager`, `CopilotView` | strong |
+| F10 | To send a photo or file to an agent: pick a machine, then a session, both in machine order | `ShareView`, `SharedFilePicker`, `SendFileSheet` | medium |
+| F11 | The widget counts Board tasks. An agent that waits is not in it | `BoardWidget`, `BoardModel.feedWidget` | medium |
+| F12 | The Mac and iPad sidebars have the order of F1 | `Sidebar`, `WindowSidebar` | medium |
+
+### Looked at, no change needed
+
+- **Key row, select mode, Copilot, read aloud:** they act on the session on the
+  screen. Machine order does not touch them.
+- **Files:** already newest first, over all machines.
+- **Board tasks and Logbook projects:** already by project.
+- **Browser:** a page belongs to a machine, so machine first is right there.
+- **Settings and Network:** rarely opened. Network is about machines.
+
+## 2. Rules
+
+1. **Need first, place last.** A list of agents is ranked by need. The machine
+   is small text.
+2. **One ranking, everywhere.** Home, swipe, tabs, ⌘1–9, the share sheet and
+   the widget use the same function.
+3. **Say what it wants.** A row or a push shows the agent's own words.
+4. **Nothing moves under a finger.** §3.2.
+5. **Quiet things are folded, not gone.** One tap shows them.
+6. **Never guess.** With no known state, the row says only when it was last
+   active (PLAN-multi-agent, principle 3).
+
+## 3. The design
+
+### 3.1 Home
+
+One list, newest first in each group:
+
+1. **Asks you:** a card with the question, **Yes**, **Reply** and the mic.
+2. **Working:** one row, with its last line.
+3. **Done:** finished, and not opened since.
+4. **Read:** agents active in the last 24 h, already opened (the time of the
+   last visit is kept on the device).
+5. **Quiet:** one folded row: shells, and agents with no activity for 24 h.
+
+- The heading counts: "2 wait for you". "Hi Isabel 👋" stays.
+- Title: nickname, else the Board task, else the Logbook headline, else the
+  session name. Never "Claude Code".
+- Second line: last words · project on machine.
+- Board changes to confirm and work to review are cards in group 1. Tasks for
+  you are one row: "3 tasks for you" → Board.
+- A button at the top switches to **By machine** (today's screen). The app
+  keeps the choice.
+- Long-press has the same actions as today.
+
+### 3.2 Swipe
+
+- The ring is groups 1 to 4. Quiet sessions are not in it.
+- The order is fixed when a session opens from Home. It does not change while
+  the owner swipes.
+- One exception: an agent that starts to ask goes directly after the current
+  session. So **one swipe left goes to the agent that needs you**, and one
+  swipe right goes back.
+- When another agent asks, a bar under the header stays until it is answered:
+  "Next: App icon sizes asks you". It replaces the 4 s toast.
+
+### 3.3 Session
+
+- Header: back, **title**, "project on machine" in small text, Read/Terminal,
+  speaker, ⋯. A tap on the title opens the ranked list, to go anywhere without
+  Home. The machine menu goes away.
+- **Read** shows the conversation as a page: the owner's prompts, then the
+  agent's text with headings, lists, tables and code blocks with Copy. Tool
+  calls are one folded line. The key row and mic stay the same.
+- **Terminal** is one tap away and does not change. Permission prompts, menus
+  and programs that are not agents always open there.
+
+### 3.4 Answers
+
+- **Yes** is there only when the reply ends with one question that yes can
+  answer. "A or B?" has only Reply.
+- An answer goes to the exact message that was shown. If the agent has moved
+  on, nothing is typed, and E.T. says so and opens the session.
+- A permission prompt never gets Yes or Reply outside the terminal: a typed
+  line can pick the wrong item. Its card and push have only **Open**.
+- On the lock screen, Yes and Reply need Face ID (as Accept does today).
+
+### 3.5 Start
+
+**+** asks: what must it do (type or dictate), which project (last used first;
+each project knows its machine and folder), which agent. "Another machine,
+folder or command…" opens today's sheet.
+
+## 4. Where the data comes from
+
+- **Home needs no etd change.** The archive's `LogOverview` has every live
+  Claude session on every machine: state, headline, last words, session name.
+  Checked on a live network: it had every live Claude session, also from a
+  machine without `etd hook`, and it answered in 11 ms. It also had an ended
+  session and two entries with one name, so the join below is necessary.
+  `LogSessions` adds the folder and the project.
+- **The Board alone is not enough.** It knows only agents with `etd hook`. A
+  machine without the hooks is missing. Use it for `needs-you` and the task.
+- Join by machine and session name. If two live transcripts have the same
+  session name, take the newest. Ignore one whose manymux session is gone.
+- Agents with no transcript reader (Antigravity, Grok): the manymux idle time.
+- **The question (step 2) goes in the overview**, because that answer is JSON
+  and an extra field is safe. `LogMeta` is postcard, which is positional: do
+  not add a field there. New fields: `ask` (the last question, at most 300
+  characters), `ask_id` (the uuid of that message), `ask_yes`.
+- The answer is a new request at the **end** of `Request`: session, `ask_id`,
+  text. The agent's own machine compares `ask_id` with the transcript's last
+  message, types the text, waits 300 ms, sends Enter (as `hook::wake`). Only
+  the owner's devices may send it.
+
+## 5. Steps
+
+Each step is one app build. The owner tries it before the next one starts.
+
+| Task | What | Findings | Needs | Size | Status |
+|---|---|---|---|---|---|
+| P1 | **Ranked Home and swipe.** `ETCore`: a pure `AgentRank` (group, order, ring with the "asks goes next" rule) with tests. App: Home, By machine button, swipe, tabs and ⌘1–9 in the new order, session header with the title first, ranked list on a tap | F1 F2 F3 F4 F7 | app only | M | proposed |
+| P2 | **Question and answer.** etd: `ask` fields, the answer request, the question in the push. App: Yes / Reply / mic on the cards, buttons on the push, the "Next" bar | F5 F6 | etd release, deploys, app | L | proposed |
+| P3 | **Read view.** Transcript as a page, Terminal one tap away, live while the agent writes | F9 | app only | L | proposed |
+| P4 | **Start and send by project.** + with a project and a first prompt, `cwd` in `mmSpawn`; the share sheet and "Type into…" show the ranked agents first | F8 F10 | app only | M | proposed |
+| P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | proposed |
+
+P1 comes first because it needs no etd release and it fixes the swiping. Until
+P2, Home cannot tell "asks" from "done": group 1 has only permission prompts
+and Board items, and a finished agent shows its last words in group 3.
+
+### How the owner tests each step
+
+- **P1:** open E.T. with several agents on more than one machine. The one to
+  answer is at the top, or one swipe away. Try it for a day.
+- **P2:** lock the phone, let an agent ask, answer Yes from the lock screen.
+  Then answer one in the terminal first, and tap the old push: nothing is typed.
+- **P3:** read one long reply with a table and code. Copy the code.
+- **P4:** start an agent in a project by voice. Share a screenshot to it.
+
+## 6. Decisions for the owner
+
+| # | Question | Proposal |
+|---|---|---|
+| D1 | Which is on top: the agent that works, or the one that asks? | **The one that asks**, then the ones that work. The rest is from most to least active, as the owner said |
+| D2 | What is Quiet? | Shells, and agents with no activity for 24 h |
+| D3 | What opens in a session, Read or Terminal? | Terminal until P3 is tried; then Read for agents, remembered per session |
+| D4 | Can the question be on the lock screen? It goes through Apple's push service, as the title does today | Yes, at most 160 characters |
+| D5 | Yes from the lock screen for every question? | Yes, with Face ID; never for permission prompts |
+| D6 | Do the tabs on the iPhone stay? | Keep them in P1, in the new order; decide in P5 |
+| D7 | iPad and Mac in the same way? | Yes, but after the iPhone. By machine stays there too: files are dropped on a machine's name |
+
+## 7. What this changes in older plans
+
+- **PLAN-multi-agent, principle 1** ("The terminal stays the agent's UI") and
+  **D9** (no chat view in v1): P3 is the optional view that D9 leaves for later.
+  It shows the transcript and sends text. It does not copy the agent's menus.
+- **PLAN-ui-cleanup, rule 6 and U8** (one list of agents: the Board): the one
+  list becomes Home. The Board keeps tasks, reviews, Autopilot and usage.
+- **SPEC §5.0** (one ring of every session on every machine): §3.2 replaces it
+  in P1.
+- **The key row and the Logbook** stay as they are.
+
+## 8. Risks
+
+- **Wrong state.** Agents set their own state, and it can be old. The row always
+  shows the time, and the terminal is one tap away.
+- **"Asks" is a guess from text.** A missed question is a "Done" row with its
+  last words, so it is not lost. A false one is a card too many.
+- **The archive is off.** Home then uses the manymux list: newest first, no
+  last words.
+- **Battery.** The overview is asked every 5 s only while Home is on the screen.
