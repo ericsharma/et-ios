@@ -66,6 +66,7 @@ final class AppModel {
         BoardRefresh.shared.wake = { [weak self] in await self?.boardHost() }
         BoardRefresh.shared.sleep = { [weak self] in self?.backToSleep() }
         Push.shared.onBoardAction = { [weak self] action in self?.boardAction(action) }
+        Push.shared.onAnswer = { [weak self] answer in self?.answer(answer) }
         // The Live Activity push-to-start token goes to the hub on each
         // attach, and again when it changes (PLAN-board §6.1).
         LiveActivities.shared.onChange = { [weak self] token in
@@ -300,10 +301,33 @@ final class AppModel {
         }
     }
 
+    /// Yes or Reply on an agent's push (docs/PLAN-focus.md §3.4): connects to
+    /// its machine if needed and types the answer, if the agent still waits
+    /// at that question. Anything else comes back as a notification.
+    private func answer(_ answer: Push.Answer) {
+        let work = UIApplication.shared.beginBackgroundTask(withName: "answer")
+        Task {
+            defer { UIApplication.shared.endBackgroundTask(work) }
+            guard let session else {
+                Push.shared.answerFailed(answer, "Not paired with a machine")
+                return
+            }
+            if session.isDisconnected { session.reconnect() }
+            // iOS gives about 30 s.
+            switch await session.answer(machine: answer.target.machine, name: answer.target.session, askID: answer.askID,
+                                        text: answer.text, wait: 20) {
+            case .sent: break
+            case .movedOn: Push.shared.answerFailed(answer, "It has moved on from that question. Nothing was typed.")
+            case .failed(let why): Push.shared.answerFailed(answer, why)
+            }
+            backToSleep()
+        }
+    }
+
     /// After a background refresh: closed again, as `.background` leaves it.
     private func backToSleep() {
         guard UIApplication.shared.applicationState == .background, let session else { return }
-        session.disconnect()
+        session.disconnect(seen: false)
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {

@@ -16,7 +16,7 @@ final class Push: NSObject {
     /// `"manymux": {"machine": …, "session": …}` in a push (et-notify
     /// --manymux). `machine` is the network's name for the machine (the
     /// hub's own sessions carry the hub's name); SessionController maps it.
-    struct ManymuxTarget: Equatable {
+    struct ManymuxTarget: Equatable, Sendable {
         var machine: String
         var session: String
     }
@@ -35,6 +35,56 @@ final class Push: NSObject {
     /// A Board push in category `confirm` (PLAN-autopilot §4.1): an
     /// owner-only change a shell asked for; Confirm or Deny without opening.
     static let confirmCategory = "confirm"
+
+    /// An agent's push in category `ask-yes` (Yes, Reply) or `ask` (Reply):
+    /// it carries the question's id (`"ask"`), docs/PLAN-focus.md §3.4.
+    static let askYesCategory = "ask-yes"
+    static let askCategory = "ask"
+
+    /// Yes or Reply on an agent's push.
+    struct Answer: Sendable {
+        var target: ManymuxTarget
+        var askID: String
+        var text: String
+    }
+
+    /// Set by AppModel: sends the answer.
+    var onAnswer: ((Answer) -> Void)? {
+        didSet {
+            if let onAnswer, let answer = pendingAnswer {
+                pendingAnswer = nil
+                onAnswer(answer)
+            }
+        }
+    }
+    private var pendingAnswer: Answer?
+
+    func answer(_ answer: Answer) {
+        Push.trace("answer to \(answer.target.machine)/\(answer.target.session) handler=\(onAnswer != nil)")
+        if let onAnswer { onAnswer(answer) } else { pendingAnswer = answer }
+    }
+
+    /// The answer in a push's button; nil for a tap.
+    nonisolated static func answer(for response: UNNotificationResponse) -> Answer? {
+        let info = response.notification.request.content.userInfo
+        guard let askID = info["ask"] as? String, let target = request(from: info).manymux else { return nil }
+        switch response.actionIdentifier {
+        case "yes": return Answer(target: target, askID: askID, text: "Yes")
+        case "reply":
+            guard let text = (response as? UNTextInputNotificationResponse)?.userText else { return nil }
+            return Answer(target: target, askID: askID, text: text)
+        default: return nil
+        }
+    }
+
+    /// An answer that did not arrive: a tap opens the session.
+    func answerFailed(_ answer: Answer, _ why: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "“\(answer.text.prefix(40))” not sent to \(answer.target.session)"
+        content.body = why
+        content.userInfo = ["manymux": ["machine": answer.target.machine, "session": answer.target.session]]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
 
     /// An action on a push: the Board op to send, and what it is ("Accept
     /// #12", "Confirm #3") for the log and a failure notice.
@@ -151,7 +201,12 @@ final class Push: NSObject {
                                                    textInputButtonTitle: "Send", textInputPlaceholder: "What to change")
         let confirm = UNNotificationAction(identifier: "confirm", title: "Confirm", options: [.authenticationRequired])
         let deny = UNNotificationAction(identifier: "deny", title: "Deny", options: [.authenticationRequired])
+        let yes = UNNotificationAction(identifier: "yes", title: "Yes", options: [.authenticationRequired])
+        let reply = UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: [.authenticationRequired],
+                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Your answer")
         UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: Push.askYesCategory, actions: [yes, reply], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Push.askCategory, actions: [reply], intentIdentifiers: []),
             UNNotificationCategory(identifier: Push.reviewCategory, actions: [accept, revise], intentIdentifiers: []),
             UNNotificationCategory(identifier: Push.confirmCategory, actions: [confirm, deny], intentIdentifiers: []),
         ])
@@ -196,6 +251,13 @@ extension Push: UNUserNotificationCenterDelegate {
         if let action = Push.boardAction(for: response) {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { Push.shared.boardAction(action) }
+                done()
+            }
+            return
+        }
+        if let answer = Push.answer(for: response) {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { Push.shared.answer(answer) }
                 done()
             }
             return

@@ -1,8 +1,9 @@
 # PLAN-focus: open E.T. and see who needs you
 
 Dec 22, 2026 · design audit and plan for iPhone, then iPad and Mac.
-Status: P1 is built (Dec 22); the owner tries it before P2. With P1 the owner
-said yes to D1, D2 and D6; D3, D4, D5 and D7 (§6) are open.
+Status: P1 works (the owner tried it, Dec 22). P2 is built (Dec 22); the owner
+tries it before P3. The owner said yes to D1, D2 and D6 (with P1) and to D4 and
+D5 (with P2); D3 and D7 (§6) are open.
 
 The owner's words: the main view should be the agents, from most to least
 active. By machine can be a toggle. "I often find myself uselessly swiping to
@@ -139,7 +140,7 @@ Each step is one app build. The owner tries it before the next one starts.
 | Task | What | Findings | Needs | Size | Status |
 |---|---|---|---|---|---|
 | P1 | **Ranked Home and swipe.** `ETCore`: a pure `AgentRank` (group, order, ring with the "asks goes next" rule) with tests. App: Home, By machine button, swipe, tabs and ⌘1–9 in the new order, session header with the title first, ranked list on a tap | F1 F2 F3 F4 F7 | app only | M | DONE |
-| P2 | **Question and answer.** etd: `ask` fields, the answer request, the question in the push. App: Yes / Reply / mic on the cards, buttons on the push, the "Next" bar | F5 F6 | etd release, deploys, app | L | proposed |
+| P2 | **Question and answer.** etd: `ask` fields, the answer request, the question in the push. App: Yes / Reply / mic on the cards, buttons on the push, the "Next" bar | F5 F6 | etd release, deploys, app | L | DONE |
 | P3 | **Read view.** Transcript as a page, Terminal one tap away, live while the agent writes | F9 | app only | L | proposed |
 | P4 | **Start and send by project.** + with a project and a first prompt, `cwd` in `mmSpawn`; the share sheet and "Type into…" show the ranked agents first | F8 F10 | app only | M | proposed |
 | P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | proposed |
@@ -153,6 +154,12 @@ finished or asks) puts its session one swipe left, not only a permission
 prompt; and the ring starts with the opened session, so the first swipe always
 goes to the most urgent other one. The Logbook's time counts, not manymux's
 idle time, which a redraw resets.
+
+**P2 as built.** The answer goes from the phone directly to the agent's
+machine, not through the archive. A question also counts while a background job
+of the agent runs, and it leaves the top after 24 h or with **Not now** (swipe
+the card). A bell from an agent that does not ask keeps the 4 s banner. Not
+detected: a half-typed line in the agent's input box; the answer goes after it.
 
 ### How the owner tests each step
 

@@ -293,10 +293,12 @@ final class SessionController {
     }
 
     /// Closes the connection on purpose (app in background, user left).
-    func disconnect() {
+    /// `seen`: the session on the screen was in front of the owner, not
+    /// only connected for a push's answer or a refresh.
+    func disconnect(seen: Bool = true) {
         intentionalDisconnect = true
         ringIsOld = true
-        markOpened(currentWindowID)
+        if seen { markOpened(currentWindowID) }
         reconnectTask?.cancel()
         isReconnecting = false
         reconnectStarted = nil
@@ -434,6 +436,24 @@ final class SessionController {
             callNext(page)
             page.hasBell = true
         }
+        // In a session, another agent that asks gets the "Next" bar, which
+        // stays; the toast is for the rest. The Logbook hears of the
+        // question about two seconds after the bell.
+        guard currentWindow != nil, page.id != currentWindowID, let link = page.mm,
+              feed.row(machine: link.machine, name: link.name)?.isAgent == true else { return showBell(page) }
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            await newsInSession()
+            guard state == .connected else { return }
+            if row(for: page)?.group == .asks {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            } else if page.id != currentWindowID {
+                showBell(page)
+            }
+        }
+    }
+
+    private func showBell(_ page: WindowPage) {
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         bellBanner = page
         let shown = page
@@ -444,6 +464,83 @@ final class SessionController {
     }
 
     func dismissBellBanner() { bellBanner = nil }
+
+    // MARK: - Questions (docs/PLAN-focus.md §3.2, §3.4)
+
+    func row(for page: WindowPage) -> AgentFeed.Row? {
+        page.mm.flatMap { feed.row(machine: $0.machine, name: $0.name) }
+    }
+
+    /// The next agent in the ring that waits for the owner, not the one on
+    /// the screen: the "Next" bar.
+    var nextAsking: (page: WindowPage, row: AgentFeed.Row)? {
+        let ring = ring
+        guard let here = ring.firstIndex(where: { $0.id == currentWindowID }) else { return nil }
+        for page in ring[(here + 1)...] + ring[..<here] {
+            if let row = row(for: page), row.group == .asks { return (page, row) }
+        }
+        return nil
+    }
+
+    /// The feed's news while a session is open: an agent that began to ask
+    /// goes one swipe left; the others keep their place.
+    func newsInSession() async {
+        let before = Set(feed.rows(in: .asks).map(\.id))
+        await feed.refresh()
+        rerank()
+        guard currentWindow != nil else { return }
+        for row in feed.rows(in: .asks) where !before.contains(row.id) {
+            if let page = mmPages[row.id], windows.contains(where: { $0 === page }) { callNext(page) }
+        }
+    }
+
+    enum AnswerResult {
+        case sent
+        /// The agent is not at that question any more: nothing was typed.
+        case movedOn
+        case failed(String)
+    }
+
+    /// Types the owner's answer into the agent's session, on its own machine.
+    /// `wait`: how long its machine may take to connect.
+    func answer(machine: String, name: String, askID: String, text: String, wait: Double = 0) async -> AnswerResult {
+        let started = Date()
+        do {
+            // Its machine can still be connecting.
+            while state != .connected || (try? route(mmMachineName(for: machine))) == nil,
+                  Date().timeIntervalSince(started) < wait {
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            let (host, hop) = try route(mmMachineName(for: machine))
+            guard hop == nil else { return .failed("\(machine) is not in the etd network") }
+            // Once: after an error nobody knows if it was typed.
+            let typed = try await host.answer(session: name, askID: askID, text: text)
+            log.add("Answer to \(machine)/\(name): \(typed ? "sent" : "the agent has moved on")")
+            return typed ? .sent : .movedOn
+        } catch {
+            log.add("Answer to \(machine)/\(name) failed: \(error)")
+            return .failed(Self.describeMm(error))
+        }
+    }
+
+    /// An answer from a card or the reply sheet. An agent that has moved on
+    /// opens, so the owner sees where it is.
+    func answer(_ row: AgentFeed.Row, _ ask: AgentFeed.Ask, with text: String) async -> Bool {
+        switch await answer(machine: row.machine, name: row.name, askID: ask.id, text: text) {
+        case .sent:
+            feed.settled(ask)
+            rerank()
+            return true
+        case .movedOn:
+            feed.settled(ask)
+            openMm(machine: row.machine, name: row.name)
+            flash("\(row.displayTitle) has moved on. Nothing was typed.")
+            return true
+        case .failed(let why):
+            flash(why)
+            return false
+        }
+    }
 
     /// A tap on the bell's toast. From Home it opens like a tap on its row;
     /// in a session it is the next page already.
@@ -550,7 +647,7 @@ final class SessionController {
         guard let current = currentWindow, current !== page else { return }
         quietPages.remove(page.id)
         let byID = Dictionary(windows.map { ($0.id.description, $0) }, uniquingKeysWith: { a, _ in a })
-        let waiting = Set(windows.filter { $0.hasBell && $0 !== page }.map(\.id.description))
+        let waiting = Set(windows.filter { ($0.hasBell || row(for: $0)?.group == .asks) && $0 !== page }.map(\.id.description))
         let order = AgentRank.callNext(page.id.description, in: windows.map(\.id.description), current: current.id.description, waiting: waiting)
         let pages = order.compactMap { byID[$0] }
         if pages.map(\.id) != windows.map(\.id) { windows = pages }

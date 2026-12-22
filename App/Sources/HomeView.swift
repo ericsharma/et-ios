@@ -62,6 +62,7 @@ struct AgentList: View {
     let open: (AgentFeed.Row) -> Void
     @State private var actions = SessionActions()
     @AppStorage("home.showQuiet") private var showQuiet = false
+    @State private var replyTo: ReplyRequest?
 
     private var feed: AgentFeed { session.feed }
 
@@ -71,7 +72,8 @@ struct AgentList: View {
                 Section {
                     ForEach(feed.confirms) { ConfirmCard(confirm: $0, session: session) }
                     ForEach(feed.rows(in: .asks)) { row in
-                        AskCard(row: row) { open(row) }.contextMenu { menu(row) }
+                        AskCard(row: row, session: session, open: { open(row) }, reply: { replyTo = $0 })
+                            .contextMenu { menu(row) }
                     }
                     ForEach(feed.review) { ReviewCard(task: $0, session: session, openBoard: openBoard) }
                 }
@@ -109,6 +111,7 @@ struct AgentList: View {
             session.rerank()
         }
         .sessionActions($actions, session: session)
+        .sheet(item: $replyTo) { ReplySheet(session: session, request: $0) }
         .task {
             while !Task.isCancelled {
                 if session.state == .connected {
@@ -207,7 +210,7 @@ struct HomeRow: View {
         machine ? row.place : row.project ?? row.name
     }
 
-    private var said: String? { row.group == .asks ? "Needs your permission" : row.said }
+    private var said: String? { row.group == .asks ? row.wants : row.said }
 }
 
 /// Orange waits, green works, blue finished; a ring for what is read.
@@ -244,26 +247,187 @@ struct GroupDot: View {
 
 // MARK: - Cards: what waits for an answer
 
-/// An agent at a permission prompt. Only the terminal can answer that: a
-/// typed line could pick the wrong item.
+extension AgentFeed.Row {
+    /// What it waits for: its question, else a permission prompt.
+    var wants: String { ask?.text ?? "Needs your permission" }
+}
+
+/// An agent that waits: its question with Yes, Reply and the mic. At a
+/// permission prompt only Open: a typed line could pick the wrong item.
 private struct AskCard: View {
     let row: AgentFeed.Row
+    let session: SessionController
     let open: () -> Void
+    let reply: (ReplyRequest) -> Void
+    @State private var sending = false
 
     var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 8) {
-                CardHead(title: row.displayTitle, age: row.age())
-                Text("Needs your permission").font(.headline)
-                HStack {
-                    Text(row.place).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Text("Open").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 6) {
+                    CardHead(title: row.displayTitle, age: row.age())
+                    Text(row.wants).font(.headline).lineLimit(7).multilineTextAlignment(.leading)
+                    HStack {
+                        Text(row.place).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Text("Open").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if let ask = row.ask {
+                HStack(spacing: 10) {
+                    if ask.yes {
+                        Button { send(ask) } label: { Text("Yes").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 30) }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    Button { reply(ReplyRequest(row: row, ask: ask, dictate: false)) } label: {
+                        Text("Reply").frame(maxWidth: .infinity, minHeight: 30)
+                    }
+                    .buttonStyle(.bordered)
+                    Button { reply(ReplyRequest(row: row, ask: ask, dictate: true)) } label: {
+                        Image(systemName: "mic.fill").frame(minWidth: 30, minHeight: 30)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Dictate a reply")
+                }
+                .disabled(sending)
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            if row.ask != nil {
+                Button("Not now", systemImage: "moon.zzz") { session.feed.putAside(row); session.rerank() }.tint(.indigo)
+            }
+        }
+    }
+
+    private func send(_ ask: AgentFeed.Ask) {
+        sending = true
+        Task {
+            _ = await session.answer(row, ask, with: "Yes")
+            sending = false
+        }
+    }
+}
+
+/// Which question the reply sheet answers.
+struct ReplyRequest: Identifiable {
+    let row: AgentFeed.Row
+    let ask: AgentFeed.Ask
+    /// Start with the mic.
+    let dictate: Bool
+
+    var id: String { ask.id }
+}
+
+/// A typed or dictated answer to one question.
+struct ReplySheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let session: SessionController
+    let request: ReplyRequest
+    @State private var text = ""
+    @State private var sending = false
+    @State private var voice = VoiceInput()
+    @FocusState private var typing: Bool
+
+    private var listening: Bool { voice.state == .listening }
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(request.ask.text).font(.headline).fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .bottom, spacing: 10) {
+                    TextField(listening ? "Listening…" : "Your answer", text: listening ? .constant(voice.text) : $text, axis: .vertical)
+                        .lineLimit(2...8)
+                        .focused($typing)
+                        .disabled(listening)
+                        .padding(10)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+                    Button { Task { await toggleMic() } } label: {
+                        Image(systemName: listening ? "stop.fill" : "mic.fill")
+                            .foregroundStyle(listening ? .white : Color(Theme.background))
+                            .frame(width: 44, height: 44)
+                            .background(listening ? Color.red : Theme.accent, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(voice.state == .stopping)
+                    .accessibilityLabel(listening ? "Stop" : "Dictate")
+                }
+                if let error = voice.error { Text(error).font(.caption).foregroundStyle(.red) }
+                Spacer(minLength: 0)
+            }
+            .padding()
+            .navigationTitle(request.row.displayTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") { Task { await send() } }.disabled(sending || voice.state == .stopping || (empty && !listening))
                 }
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .presentationDetents([.medium, .large])
+        .task { if request.dictate { await toggleMic() } else { typing = true } }
+        .onDisappear { Task { _ = await voice.stop() } }
+    }
+
+    private func toggleMic() async {
+        if listening {
+            let heard = await voice.stop()
+            let fixed = Vocabulary.shared.correct(heard, mention: request.row.profile?.mention)
+            text = [text, fixed].filter { !$0.isEmpty }.joined(separator: " ")
+        } else {
+            Speaker.shared.stop()
+            typing = false
+            await voice.start(contextualStrings: Vocabulary.shared.contextualStrings, languageModel: Vocabulary.shared.languageModel)
+        }
+    }
+
+    /// Send while listening ends the dictation first.
+    private func send() async {
+        if listening { await toggleMic() }
+        guard !empty else { return }
+        sending = true
+        if await session.answer(request.row, request.ask, with: text) { dismiss() }
+        sending = false
+    }
+}
+
+/// Under a session's header while another agent waits (docs/PLAN-focus.md
+/// §3.2): it stays until that is answered. One swipe left goes there too.
+struct NextBar: View {
+    let session: SessionController
+
+    var body: some View {
+        if session.state == .connected, let next = session.nextAsking {
+            Button { session.currentWindowID = next.page.id } label: {
+                HStack(spacing: 8) {
+                    GroupDot(group: .asks)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Next: \(next.row.displayTitle)").font(.footnote.weight(.semibold))
+                        Text(next.row.wants).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(Color.orange.opacity(0.14))
+            .accessibilityHint("Opens the agent that waits for you")
+            // Answered at its machine or on another device: it goes away.
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(10))
+                    guard !Task.isCancelled else { return }
+                    await session.newsInSession()
+                }
+            }
+        }
     }
 }
 

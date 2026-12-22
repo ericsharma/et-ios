@@ -279,6 +279,13 @@ final class IrohHost: @unchecked Sendable {
         try await mapped { try await host.board(json: json) }
     }
 
+    /// Types the owner's answer into an agent's session on this machine and
+    /// sends it. False: the agent has moved on from the question `askID`,
+    /// and nothing was typed.
+    func answer(session: String, askID: String, text: String) async throws -> Bool {
+        try await mapped { try await host.answer(session: session, askId: askID, text: text) }
+    }
+
     func close() async {
         host.close()
     }

@@ -158,6 +158,11 @@ struct LogbookOverviewEntry: Decodable, Equatable, Sendable {
     var headlineFrom: String?
     var asked: String?
     var said: String?
+    /// The question it waits with (etd 0.0.37), that message's id for
+    /// `IrohHost.answer`, and if "Yes" answers it (PLAN-focus §3.4).
+    var ask: String?
+    var askID: String?
+    var askYes: Bool
     /// "busy", "idle", "needs-you" or "gone".
     var state: String
     var prompts: Int
@@ -167,7 +172,7 @@ struct LogbookOverviewEntry: Decodable, Equatable, Sendable {
     var friction: [String: Int]
 
     enum CodingKeys: String, CodingKey {
-        case key, agent, machine, mm, headline, headlineFrom = "headline_from", asked, said, state, prompts, trivial, friction
+        case key, agent, machine, mm, headline, headlineFrom = "headline_from", asked, said, ask, askID = "ask_id", askYes = "ask_yes", state, prompts, trivial, friction
     }
 
     init(from decoder: any Decoder) throws {
@@ -180,6 +185,9 @@ struct LogbookOverviewEntry: Decodable, Equatable, Sendable {
         headlineFrom = try c.decodeIfPresent(String.self, forKey: .headlineFrom)
         asked = try c.decodeIfPresent(String.self, forKey: .asked)
         said = try c.decodeIfPresent(String.self, forKey: .said)
+        ask = try c.decodeIfPresent(String.self, forKey: .ask)
+        askID = try c.decodeIfPresent(String.self, forKey: .askID)
+        askYes = try c.decodeIfPresent(Bool.self, forKey: .askYes) ?? false
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? "gone"
         prompts = try c.decodeIfPresent(Int.self, forKey: .prompts) ?? 0
         trivial = try c.decodeIfPresent(Bool.self, forKey: .trivial) ?? false

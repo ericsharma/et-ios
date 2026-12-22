@@ -356,10 +356,12 @@ struct SessionView: View {
             if tabs, !session.windows.isEmpty, session.currentWindow != nil {
                 WindowTabs(session: session)
             }
+            if session.currentWindow != nil { NextBar(session: session) }
         }
         .padding(.top, 4)
-        .padding(.bottom, 6)
+        .padding(.bottom, session.currentWindow != nil && session.nextAsking != nil ? 0 : 6)
         .background(Theme.surface)
+        .animation(.snappy, value: session.nextAsking?.row.id)
     }
 
     /// ⋯: new, the places to go, settings, then the build and the
@@ -666,7 +668,7 @@ struct SessionView: View {
     private func bellText(_ page: WindowPage) -> String {
         let title = session.title(for: page)
         if page.id == session.currentWindowID { return "\(title) is done" }
-        return "\(title) needs you: tap" + (session.currentWindow == nil ? " to open" : ", or swipe left")
+        return "\(title) \(session.row(for: page)?.group == .asks ? "asks you" : "is done"): tap" + (session.currentWindow == nil ? " to open" : ", or swipe left")
     }
 
     /// Changes whenever the toast does, for its animation.

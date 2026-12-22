@@ -7,6 +7,7 @@ E.T. puts the sessions of every machine you own on iPhone and iPad: each session
 ## Where things are
 
 - **Home:** every agent on every machine, the one that needs you first; then who works, who finished, and what you have seen. Shells and old agents are in one closed row. The ▤ button shows the same by machine.
+- **An agent asks you something:** its question is at the top of Home. Tap **Yes**, **Reply** or the mic to answer without opening it; swipe the card left for **Not now**. In another session, a bar under the header shows who is next.
 - **Header:** ‹ back to Home, the session's title (tap it to go to any other), the speaker, and ⋯.
 - **⋯ menu:** New session · Board, Logbook, Files, Browser · Settings · the build.
 - **Board:** what waits on you, every agent (model and context), each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
@@ -87,6 +88,7 @@ E.T. pings your phone when something needs you, even when the app is closed.
 
 - **A long command finishes:** any shell command that ran 15 seconds or more.
 - **Claude is done or waiting:** the notification quotes the start of Claude's last message.
+- **An agent asks a question:** the notification shows it. Hold it for **Yes** and **Reply** (Face ID); the answer goes to the agent without opening E.T. If the agent has moved on, nothing is typed and E.T. tells you.
 - **Tap the notification:** E.T. opens on exactly that window, even from the lock screen.
 - **While E.T. is open:** no push; you get a buzz and a banner instead, and tapping the banner jumps to the window.
 - **No pile-ups:** a newer alert from the same window replaces the older one.

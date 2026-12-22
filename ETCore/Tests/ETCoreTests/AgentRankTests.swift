@@ -80,6 +80,18 @@ import Testing
         #expect(AgentRank.callNext("a", in: ring, current: "gone", waiting: []) == ring)
     }
 
+    @Test func aQuestionAsksForADay() {
+        func group(_ facts: AgentFacts) -> AgentGroup { AgentRank.group(facts, now: now) }
+        let ask = AgentFacts(id: "a", isAgent: true, question: true, active: now - 60, opened: now)
+        #expect(group(ask) == .asks) // also after a look at it
+        var working = ask
+        working.working = true // a background job runs on
+        #expect(group(working) == .asks)
+        var old = ask
+        old.active = now - 25 * 3600
+        #expect(group(old) == .quiet)
+    }
+
     @Test func titles() {
         func title(_ terminal: String, task: String? = nil, _ headline: String? = nil) -> String {
             AgentRank.title(task: task, terminal: terminal, headline: headline, name: "claude", program: "Claude Code")

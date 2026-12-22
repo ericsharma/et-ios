@@ -23,20 +23,23 @@ public struct AgentFacts: Equatable, Sendable {
     /// An AI agent runs in it (not a shell or another program).
     public var isAgent: Bool
     public var working: Bool
-    /// When it began to wait for an answer (a permission prompt).
+    /// When it began to wait at a permission prompt.
     public var asked: Date?
+    /// Its last reply ends with a question that nobody answered.
+    public var question: Bool
     /// Its last words; for a session with no transcript, its last output.
     public var active: Date
     /// When this device last had it on the screen.
     public var opened: Date?
     public var bell: Bool
 
-    public init(id: String, isAgent: Bool, working: Bool = false, asked: Date? = nil, active: Date,
+    public init(id: String, isAgent: Bool, working: Bool = false, asked: Date? = nil, question: Bool = false, active: Date,
                 opened: Date? = nil, bell: Bool = false) {
         self.id = id
         self.isAgent = isAgent
         self.working = working
         self.asked = asked
+        self.question = question
         self.active = active
         self.opened = opened
         self.bell = bell
@@ -64,6 +67,8 @@ public struct AgentRank: Sendable {
         }
         // Words after the prompt: it was answered at the machine.
         if let asked = facts.asked, facts.active <= asked.addingTimeInterval(grace) { return .asks }
+        // A day old: the owner left it, so it is quiet like the others.
+        if facts.question, now.timeIntervalSince(facts.active) <= quietAfter { return .asks }
         if facts.working { return .working }
         if facts.bell { return .done }
         if now.timeIntervalSince(facts.active) > quietAfter { return .quiet }

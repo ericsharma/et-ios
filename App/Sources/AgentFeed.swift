@@ -18,12 +18,23 @@ final class AgentFeed {
         var title: String
         /// The agent's last words, one line.
         var said: String?
+        /// The question it waits with; nil at a permission prompt.
+        var ask: Ask?
         var project: String?
         var active: Date
         var attached: Int
         var profile: AgentProfile?
 
         var id: String { machine + "/" + name }
+        var isAgent: Bool { profile != nil || said != nil }
+    }
+
+    /// What an agent's last reply asks. `id`: that message.
+    struct Ask: Equatable {
+        let id: String
+        let text: String
+        /// "Yes" answers it.
+        let yes: Bool
     }
 
     /// In order; the quiet ones last.
@@ -44,11 +55,17 @@ final class AgentFeed {
     @ObservationIgnored private var boardAgents: [String: BoardAgent] = [:]
     @ObservationIgnored private var rank = AgentRank()
     @ObservationIgnored private var refreshing = false
+    /// Questions answered from this device: gone at once, not only when the
+    /// Logbook has the answer.
+    @ObservationIgnored private var answered: Set<String> = []
+    /// Questions the owner put aside ("Not now"), by session id.
+    @ObservationIgnored private var aside: [String: String]
     /// The last output of sessions with no transcript, by id.
     @ObservationIgnored private var output: [String: Date] = [:]
     /// When this device last had each session on the screen.
     @ObservationIgnored private var opened: [String: Date]
     private static let openedKey = "agents.opened"
+    private static let asideKey = "agents.aside"
 
     init(archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) {
         self.archive = archive
@@ -56,6 +73,7 @@ final class AgentFeed {
         logbook = Logbook(archive: archive, hosts: { [:] }, log: log)
         let saved = UserDefaults.standard.dictionary(forKey: Self.openedKey) as? [String: Double] ?? [:]
         opened = saved.mapValues(Date.init(timeIntervalSince1970:))
+        aside = UserDefaults.standard.dictionary(forKey: Self.asideKey) as? [String: String] ?? [:]
     }
 
     // MARK: - Lookups
@@ -133,15 +151,20 @@ final class AgentFeed {
                     active = known.map { abs($0.timeIntervalSince(heard)) < 3 ? $0 : heard } ?? heard
                     output[id] = active
                 }
+                let entry = session.flatMap { logbook.entry($0) }
+                let ask = entry.flatMap { entry -> Ask? in
+                    guard let text = entry.ask, let askID = entry.askID, !answered.contains(askID), aside[id] != askID else { return nil }
+                    return Ask(id: askID, text: text, yes: entry.askYes)
+                }
                 let asked = agent?.state == "needs-you" ? agent.map { Date(timeIntervalSince1970: Double($0.seen)) } : nil
                 facts.append(AgentFacts(id: id, isAgent: profile != nil || session != nil, working: session?.status == "busy",
-                                        asked: asked, active: active, opened: opened[id], bell: info.bells > 0))
-                let entry = session.flatMap { logbook.entry($0) }
+                                        asked: asked, question: ask != nil, active: active, opened: opened[id], bell: info.bells > 0))
                 made[id] = Row(
                     machine: machine.name, name: info.name, group: .quiet,
                     title: AgentRank.title(task: agent?.doing.first?.title, terminal: info.title, headline: entry?.headline,
                                            name: info.name, program: profile?.name),
                     said: entry?.said,
+                    ask: ask,
                     project: agent?.project.flatMap { $0.isEmpty ? nil : $0 }
                         ?? session.flatMap { AgentRank.project(repo: $0.repo, cwd: $0.cwd) },
                     active: active, attached: info.attached, profile: profile)
@@ -166,6 +189,22 @@ final class AgentFeed {
         // Old ones go: a day later the session is quiet anyway.
         opened = opened.filter { Date().timeIntervalSince($0.value) < 14 * 86400 }
         UserDefaults.standard.set(opened.mapValues(\.timeIntervalSince1970), forKey: Self.openedKey)
+    }
+
+    // MARK: - Questions
+
+    /// The owner answered `ask`, or it is not open any more.
+    func settled(_ ask: Ask) { answered.insert(ask.id) }
+
+    /// "Not now": the question leaves the top; the agent's next one is back.
+    func putAside(_ row: Row) {
+        guard let ask = row.ask else { return }
+        aside[row.id] = ask.id
+        opened[row.id] = .now
+        // Only questions that sessions still have.
+        let known = Set(rows.map(\.id))
+        aside = aside.filter { known.contains($0.key) }
+        UserDefaults.standard.set(aside, forKey: Self.asideKey)
     }
 
     // MARK: - Board answers
