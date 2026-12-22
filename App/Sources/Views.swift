@@ -334,7 +334,8 @@ struct SessionView: View {
                 }
                 mmTitle
                 Spacer(minLength: 4)
-                if session.currentWindow != nil {
+                if let page = session.currentWindow {
+                    if session.transcript(of: page) != nil { readButton(page) }
                     speakerButton
                 }
                 // Home has no tab row, so no tab-row +.
@@ -448,6 +449,16 @@ struct SessionView: View {
 
     private var hello: some View {
         Text("Hi Isabel 👋").fontWeight(.semibold).foregroundStyle(Theme.accent).lineLimit(1)
+    }
+
+    /// The agent's conversation as a page, or its terminal.
+    private func readButton(_ page: WindowPage) -> some View {
+        let reading = session.isReading(page)
+        return Button { withAnimation(.snappy) { session.setReading(!reading, page) } } label: {
+            Image(systemName: reading ? "terminal" : "doc.plaintext").font(.title3)
+                .frame(width: 28, height: 36).contentShape(Rectangle())
+        }
+        .accessibilityLabel(reading ? "Show the terminal" : "Show as a page")
     }
 
     /// Tap: read the last "Next:" line. Hold: summarize Claude's whole
@@ -577,17 +588,26 @@ struct SessionView: View {
     /// Pages, key row and compose bar. While not connected, the last screen
     /// stays visible, dimmed, with a status banner (SPEC §5.7).
     private var terminalArea: some View {
-        VStack(spacing: 6) {
+        let reading = session.currentWindow.map { session.isReading($0) } ?? false
+        return VStack(spacing: 6) {
             Group {
                 if session.copilotMode, let page = session.currentWindow, session.state == .connected {
                     CopilotView(session: session, page: page)
                         .transition(.opacity)
                 } else {
+                    // The terminals stay under the page: attached, and at
+                    // the right size.
                     WindowPager(session: session)
+                        .overlay {
+                            if reading, let page = session.currentWindow, let key = session.transcript(of: page) {
+                                ReadView(session: session, page: page, key: key).id(key).transition(.opacity)
+                            }
+                        }
                 }
             }
-                .overlay { if session.state != .connected { Color.black.opacity(0.3) } }
-                .allowsHitTesting(session.state == .connected)
+                // What is on a page can be read without a connection.
+                .overlay { if session.state != .connected, !reading { Color.black.opacity(0.3) } }
+                .allowsHitTesting(session.state == .connected || reading)
                 .animation(.snappy, value: session.copilotMode)
             if let page = session.currentWindow, session.state == .connected {
                 if page.readOnly {
@@ -864,6 +884,9 @@ struct ShortcutKeys: View {
             Button("Compose") {
                 if let page = session.currentWindow { session.composeRequest = ComposeRequest(page: page, text: "") }
             }.keyboardShortcut("k", modifiers: .command)
+            Button("Page or terminal") {
+                if let page = session.currentWindow, session.transcript(of: page) != nil { session.setReading(!session.isReading(page), page) }
+            }.keyboardShortcut("r", modifiers: .command)
             Button("Toggle sidebar", action: toggleSidebar).keyboardShortcut("\\", modifiers: .command)
         }
         .opacity(0)

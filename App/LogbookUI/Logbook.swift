@@ -335,6 +335,9 @@ final class Logbook {
 
     // MARK: - Transcripts
 
+    /// The transcript's size now, for `LogbookTranscript.start`.
+    func bytes(_ key: LogbookKey) -> UInt64 { session(key)?.bytes ?? 0 }
+
     func transcript(_ key: LogbookKey) -> LogbookTranscript {
         LogbookTranscript(key: key, archive: archive, log: log)
     }
@@ -375,9 +378,19 @@ final class LogbookTranscript {
     @ObservationIgnored private var dirty = false
     /// The stored part is all read (a chunk said `live`).
     @ObservationIgnored private var caughtUp = false
+    /// The byte after the last line read.
+    @ObservationIgnored private var next: UInt64 = 0
+    /// Bytes loaded first, and per "Load earlier".
+    @ObservationIgnored private let tail: UInt64
+    /// Load earlier until the first turn has its prompt.
+    @ObservationIgnored private let wantsPrompt: Bool
 
-    init(key: LogbookKey, archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) {
+    /// `tail`: smaller for a page that opens on a phone away from home.
+    init(key: LogbookKey, tail: UInt64 = LogbookTranscript.tail, wantsPrompt: Bool = true,
+         archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) {
         self.key = key
+        self.tail = tail
+        self.wantsPrompt = wantsPrompt
         self.archive = archive
         self.log = log
     }
@@ -386,7 +399,14 @@ final class LogbookTranscript {
 
     /// Follows from the last `tail` bytes of a `size`-byte transcript.
     func start(size: UInt64) {
-        follow(from: size > Self.tail ? size - Self.tail : 0, keep: false)
+        follow(from: size > tail ? size - tail : 0, keep: false)
+    }
+
+    /// Goes on after `stop` or a lost connection, from the last line read.
+    func resume(size: UInt64) {
+        guard task == nil else { return }
+        guard !lines.isEmpty, !loadingEarlier else { return start(size: size) }
+        follow(from: next, keep: true, more: true)
     }
 
     /// 3 MB more before the loaded part.
@@ -402,16 +422,19 @@ final class LogbookTranscript {
         feed = nil
     }
 
-    private var earlier: UInt64 { startOffset > Self.tail ? startOffset - Self.tail : 0 }
+    private var earlier: UInt64 { startOffset > tail ? startOffset - tail : 0 }
 
     /// `keep`: show the current turns until the new follow has read its
-    /// stored part (no jump back to a half-loaded list).
-    private func follow(from offset: UInt64, keep: Bool) {
+    /// stored part (no jump back to a half-loaded list). `more`: the lines
+    /// go after the ones that are here.
+    private func follow(from offset: UInt64, keep: Bool, more: Bool = false) {
         stop()
-        startOffset = offset
-        lines = []
+        if !more {
+            startOffset = offset
+            lines = []
+        }
         caughtUp = false
-        loadingEarlier = keep
+        loadingEarlier = keep && !more
         if !keep {
             turns = []
             loading = true
@@ -421,6 +444,7 @@ final class LogbookTranscript {
         task = Task {
             guard let host = archive() else {
                 error = "No archive machine connected"
+                task = nil
                 loading = false
                 loadingEarlier = false
                 return
@@ -440,11 +464,14 @@ final class LogbookTranscript {
                         startOffset = chunk.offset - UInt64(chunk.lines.reduce(0) { $0 + $1.utf8.count + 1 })
                     }
                     lines += chunk.lines
+                    next = chunk.offset
                     if chunk.live { caughtUp = true }
                     if !chunk.lines.isEmpty || chunk.live { reparse() }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                self.feed = nil
+                self.task = nil
                 self.error = Logbook.describe(error)
                 log("Logbook: follow \(key.id) failed: \(error)")
                 loading = false
@@ -472,7 +499,12 @@ final class LogbookTranscript {
             }
             guard var last = folded.popLast() else { continue }
             aliases[turn.id] = last.id
+            let shift = last.tools.count
             last.tools += turn.tools
+            last.parts += turn.parts.map {
+                if case .tools(let range) = $0 { .tools(range.lowerBound + shift..<range.upperBound + shift) } else { $0 }
+            }
+            last.ended = turn.ended
             if !turn.reply.isEmpty { last.reply += (last.reply.isEmpty ? "" : "\n\n") + turn.reply }
             folded.append(last)
         }
@@ -503,8 +535,8 @@ final class LogbookTranscript {
             if loadingEarlier && !caughtUp { return }
             // A loaded part without a prompt (large tool output, such as
             // images): start 3 MB earlier.
-            if caughtUp, startOffset > 0, !parsed.contains(where: { $0.id != Transcript.leadingTurnID }) {
-                log("Logbook: \(key.id): no prompt after \(startOffset), loading 3 MB more")
+            if caughtUp, startOffset > 0, !parsed.contains(where: { $0.id != Transcript.leadingTurnID || (!wantsPrompt && !$0.reply.isEmpty) }) {
+                log("Logbook: \(key.id): no prompt after \(startOffset), loading more")
                 follow(from: earlier, keep: loadingEarlier)
                 return
             }

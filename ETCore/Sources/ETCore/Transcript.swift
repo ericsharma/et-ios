@@ -13,6 +13,10 @@ public enum Transcript {
         public var reply: String
         public var timestamp: Date?
         public var tools: [ToolCall]
+        /// The text and the tool calls in the order they came.
+        public var parts: [Part] = []
+        /// The agent finished it, or was interrupted.
+        public var ended = false
 
         public init(id: String, prompt: String, reply: String, timestamp: Date? = nil, tools: [ToolCall] = []) {
             self.id = id
@@ -21,6 +25,13 @@ public enum Transcript {
             self.timestamp = timestamp
             self.tools = tools
         }
+    }
+
+    public enum Part: Equatable, Sendable {
+        /// `id`: the entry's uuid (`AgentFeed.Ask.id` names one).
+        case text(id: String, String)
+        /// Calls with no text between them, by their places in `Turn.tools`.
+        case tools(Range<Int>)
     }
 
     /// A tool call in a turn: the tool, its input on one line, and its
@@ -94,8 +105,17 @@ public enum Transcript {
                   let entry = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let type = entry["type"] as? String,
                   entry["isSidechain"] as? Bool != true,
-                  entry["isMeta"] as? Bool != true,
-                  let message = entry["message"] as? [String: Any] else { continue }
+                  entry["isMeta"] as? Bool != true else { continue }
+            let date = (entry["timestamp"] as? String).flatMap { iso.date(from: $0) }
+            // The owner wrote it while the agent worked: it got it between
+            // two steps, and it is stored only here.
+            if type == "attachment", let queued = entry["attachment"] as? [String: Any],
+               queued["type"] as? String == "queued_command", queued["humanTurn"] as? Bool == true {
+                let text = Self.text(of: queued["prompt"])
+                if !text.isEmpty { turns.append(Turn(id: entry["uuid"] as? String ?? UUID().uuidString, prompt: text, reply: "", timestamp: date)) }
+                continue
+            }
+            guard let message = entry["message"] as? [String: Any] else { continue }
             if let blocks = message["content"] as? [[String: Any]], !turns.isEmpty {
                 let last = turns.count - 1
                 for block in blocks {
@@ -104,7 +124,13 @@ public enum Transcript {
                         guard let id = block["id"] as? String else { continue }
                         let name = block["name"] as? String ?? "tool"
                         calls[id] = (last, turns[last].tools.count)
+                        let at = turns[last].tools.count
                         turns[last].tools.append(ToolCall(id: id, name: name, summary: summary(of: block["input"])))
+                        if case .tools(let range) = turns[last].parts.last {
+                            turns[last].parts[turns[last].parts.count - 1] = .tools(range.lowerBound..<at + 1)
+                        } else {
+                            turns[last].parts.append(.tools(at..<at + 1))
+                        }
                     case "tool_result" where type == "user":
                         guard let id = block["tool_use_id"] as? String, let at = calls[id] else { continue }
                         turns[at.0].tools[at.1].output = resultText(of: block["content"])
@@ -114,19 +140,25 @@ public enum Transcript {
                     }
                 }
             }
+            if !turns.isEmpty {
+                turns[turns.count - 1].ended = type == "assistant" && ["end_turn", "stop_sequence"].contains(message["stop_reason"] as? String)
+            }
             let text = Self.text(of: message["content"])
             guard !text.isEmpty else { continue }
             switch type {
             case "user":
                 // Slash commands and their output aren't prompts.
-                if text.hasPrefix("<command-") || text.hasPrefix("<local-command") || text.hasPrefix("[Request interrupted") { continue }
+                if text.hasPrefix("<command-") || text.hasPrefix("<local-command") || text.hasPrefix("[Request interrupted") {
+                    if !turns.isEmpty { turns[turns.count - 1].ended = true }
+                    continue
+                }
                 let id = entry["uuid"] as? String ?? UUID().uuidString
-                let date = (entry["timestamp"] as? String).flatMap { iso.date(from: $0) }
                 turns.append(Turn(id: id, prompt: text, reply: "", timestamp: date))
             case "assistant":
                 guard !turns.isEmpty else { continue }
                 let last = turns.count - 1
                 turns[last].reply += (turns[last].reply.isEmpty ? "" : "\n\n") + text
+                turns[last].parts.append(.text(id: entry["uuid"] as? String ?? "\(turns[last].id)-\(turns[last].parts.count)", text))
             default:
                 continue
             }

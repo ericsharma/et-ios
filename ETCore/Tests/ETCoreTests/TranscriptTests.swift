@@ -107,3 +107,47 @@ struct TranscriptTests {
         #expect(newest.path.hasSuffix("other.jsonl"))
     }
 }
+
+@Suite struct TranscriptPartsTests {
+    @Test func textAndToolsKeepTheirOrder() {
+        func line(_ type: String, _ uuid: String, _ content: String, stop: String = "null") -> String {
+            #"{"type":"\#(type)","uuid":"\#(uuid)","message":{"stop_reason":\#(stop),"content":\#(content)}}"#
+        }
+        func use(_ id: String) -> String { #"[{"type":"tool_use","id":"\#(id)","name":"Bash","input":{"command":"ls"}}]"# }
+        func result(_ id: String) -> String { #"[{"type":"tool_result","tool_use_id":"\#(id)","content":"ok"}]"# }
+        var lines = [
+            line("user", "p1", #""fix it""#),
+            line("assistant", "t1", #"[{"type":"text","text":"Looking."}]"#),
+            line("assistant", "a1", use("x")), line("user", "r1", result("x")),
+            line("assistant", "a2", use("y")), line("user", "r2", result("y")),
+        ]
+        let open = Transcript.parse(lines: lines)[0]
+        #expect(open.parts == [.text(id: "t1", "Looking."), .tools(0..<2)])
+        #expect(!open.ended)
+        lines.append(line("assistant", "t2", #"[{"type":"text","text":"Done."}]"#, stop: #""end_turn""#))
+        let done = Transcript.parse(lines: lines)[0]
+        #expect(done.parts.last == .text(id: "t2", "Done."))
+        #expect(done.ended)
+        #expect(done.reply == "Looking.\n\nDone.")
+        // Stopped with Esc: it does not work any more.
+        #expect(Transcript.parse(lines: lines.dropLast() + [line("user", "i", #""[Request interrupted by user]""#)])[0].ended)
+    }
+
+    /// Written while the agent worked; a late tool result still finds its call.
+    @Test func queuedMessageIsATurn() {
+        func queued(_ id: String, _ rest: String) -> String {
+            #"{"type":"attachment","uuid":"\#(id)","attachment":{"type":"queued_command","prompt":"\#(id) text"\#(rest)}}"#
+        }
+        let turns = Transcript.parse(lines: [
+            #"{"type":"user","uuid":"p1","message":{"content":"fix it"}}"#,
+            #"{"type":"assistant","uuid":"a1","message":{"content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"ls"}}]}}"#,
+            queued("note", #","commandMode":"task-notification""#),
+            queued("q1", #","commandMode":"prompt","humanTurn":true"#),
+            #"{"type":"user","uuid":"r1","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":"ok"}]}}"#,
+            #"{"type":"assistant","uuid":"t1","message":{"content":[{"type":"text","text":"Yes."}]}}"#,
+        ])
+        #expect(turns.map(\.prompt) == ["fix it", "q1 text"])
+        #expect(turns[0].tools[0].output == "ok")
+        #expect(turns[1].reply == "Yes.")
+    }
+}

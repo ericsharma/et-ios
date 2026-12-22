@@ -1,4 +1,5 @@
 @preconcurrency import SwiftTerm
+import ETCore
 import SwiftUI
 import UIKit
 
@@ -255,6 +256,8 @@ final class TerminalHost: NSObject {
         return Array(rows.suffix(count))
     }
 
+
+    var showsMenu: Bool { AgentScreen.showsMenu(snapshot(lines: 40)) }
 
     func feed(_ bytes: [UInt8]) {
         view.feed(byteArray: bytes[...])

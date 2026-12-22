@@ -107,6 +107,8 @@ final class SessionController {
     /// Every session of every machine, ranked by who needs the owner.
     @ObservationIgnored private(set) lazy var feed = AgentFeed(archive: { [weak self] in self?.archiveHost() },
                                                                log: { [weak self] in self?.log.add($0) })
+    /// Which sessions show as a page, and their messages being written.
+    let reader = Reader()
     var currentWindowID: WindowID? {
         didSet {
             guard currentWindowID != oldValue else { return }
@@ -120,10 +122,14 @@ final class SessionController {
                 selectMode = nil
             }
             clearBadges()
+            // It waits at a menu, which only the terminal shows.
+            let row = currentWindow.flatMap { self.row(for: $0) }
+            reader.terminalVisit = row?.group == .asks && row?.ask == nil ? currentWindowID : nil
             mmCurrentChanged()
             for page in windows where page.id != currentWindowID { page.terminal.dismissDictationPrompt() }
             // Keep the keyboard up across a switch if it was up.
-            if let old = windows.first(where: { $0.id == oldValue }), old.terminal.view.isFirstResponder {
+            if let old = windows.first(where: { $0.id == oldValue }), old.terminal.view.isFirstResponder,
+               !(currentWindow.map { isReading($0) } ?? false) {
                 _ = currentWindow?.terminal.view.becomeFirstResponder()
             }
         }
@@ -464,6 +470,43 @@ final class SessionController {
     }
 
     func dismissBellBanner() { bellBanner = nil }
+
+    // MARK: - Read view (docs/PLAN-focus.md §3.3)
+
+    /// The transcript the page can show instead of its terminal.
+    func transcript(of page: WindowPage) -> LogbookKey? { row(for: page)?.transcript }
+
+    func isReading(_ page: WindowPage) -> Bool {
+        reader.isOn(page) && reader.terminalVisit != page.id && transcript(of: page) != nil
+    }
+
+    func setReading(_ on: Bool, _ page: WindowPage) {
+        reader.set(on, page)
+        if on { _ = page.terminal.view.resignFirstResponder() }
+        log.add("\(page.name): \(on ? "read" : "terminal")")
+    }
+
+    /// The ⏎ key: on the page it sends the message.
+    func enter(on page: WindowPage) {
+        guard isReading(page) else { return _ = send([0x0D], to: page) }
+        if !reader.draft(of: page).isEmpty {
+            sendDraft(of: page)
+        } else if page.terminal.showsMenu {
+            flash("A menu is open in the terminal. Nothing was sent.")
+        } else {
+            send([0x0D], to: page)
+        }
+    }
+
+    /// Sends the message written under the page. Not while the terminal
+    /// shows a menu: the text could pick an item.
+    func sendDraft(of page: WindowPage) {
+        let text = reader.draft(of: page).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        guard !page.terminal.showsMenu else { return flash("A menu is open in the terminal. Nothing was sent.") }
+        guard sendComposed(text, to: page, pressEnter: true) else { return flash("Not connected. Your text is still here.") }
+        reader.sent(text, from: page, transcript: transcript(of: page))
+    }
 
     // MARK: - Questions (docs/PLAN-focus.md §3.2, §3.4)
 
@@ -853,6 +896,7 @@ final class SessionController {
     func sendDictated(_ text: String, to page: WindowPage) {
         page.terminal.dismissDictationPrompt()
         guard !text.isEmpty else { return }
+        if isReading(page) { return reader.write(text, to: page) }
         send(Array(text.utf8), to: page)
         page.terminal.offerEdit(text)
     }
@@ -1046,6 +1090,7 @@ final class SessionController {
     func paste(_ text: String, to page: WindowPage) {
         guard !text.isEmpty else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if isReading(page) { return reader.write(text, to: page) }
         if page.terminal.terminal.bracketedPasteMode {
             send(Array("\u{1b}[200~".utf8) + Array(text.utf8) + Array("\u{1b}[201~".utf8), to: page)
         } else {

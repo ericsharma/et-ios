@@ -8,7 +8,8 @@ E.T. puts the sessions of every machine you own on iPhone and iPad: each session
 
 - **Home:** every agent on every machine, the one that needs you first; then who works, who finished, and what you have seen. Shells and old agents are in one closed row. The ▤ button shows the same by machine.
 - **An agent asks you something:** its question is at the top of Home. Tap **Yes**, **Reply** or the mic to answer without opening it; swipe the card left for **Not now**. In another session, a bar under the header shows who is next.
-- **Header:** ‹ back to Home, the session's title (tap it to go to any other), the speaker, and ⋯.
+- **Header:** ‹ back to Home, the session's title (tap it to go to any other), page or terminal, the speaker, and ⋯.
+- **Read an answer as a page:** tap the page button next to the speaker. You get headings, tables, and code with a **Copy** button; it goes on while the agent writes. Write or dictate in the **Message** field. Tap the button again for the terminal. E.T. remembers the choice for each session. A menu or a permission prompt is only in the terminal; the page tells you.
 - **⋯ menu:** New session · Board, Logbook, Files, Browser · Settings · the build.
 - **Board:** what waits on you, every agent (model and context), each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
 - **Settings:** Network, Dictation words, Read aloud, This device's key, Debug log, Servers.

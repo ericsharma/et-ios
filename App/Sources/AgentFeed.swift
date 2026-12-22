@@ -20,6 +20,8 @@ final class AgentFeed {
         var said: String?
         /// The question it waits with; nil at a permission prompt.
         var ask: Ask?
+        /// Its live transcript, for the Read view.
+        var transcript: LogbookKey?
         var project: String?
         var active: Date
         var attached: Int
@@ -77,6 +79,8 @@ final class AgentFeed {
     }
 
     // MARK: - Lookups
+
+    func transcriptBytes(_ key: LogbookKey) -> UInt64 { logbook.bytes(key) }
 
     func row(machine: String, name: String) -> Row? {
         rows.first { $0.machine == machine && $0.name == name }
@@ -165,6 +169,7 @@ final class AgentFeed {
                                            name: info.name, program: profile?.name),
                     said: entry?.said,
                     ask: ask,
+                    transcript: session?.key,
                     project: agent?.project.flatMap { $0.isEmpty ? nil : $0 }
                         ?? session.flatMap { AgentRank.project(repo: $0.repo, cwd: $0.cwd) },
                     active: active, attached: info.attached, profile: profile)

@@ -128,7 +128,7 @@ struct KeyRow: View {
             HStack(spacing: 8) {
             barButton(systemName: "square.and.pencil", active: false) {
                 session.keyWheelOpen = false
-                session.composeRequest = ComposeRequest(page: page, text: "")
+                session.composeRequest = ComposeRequest(page: page, text: session.isReading(page) ? session.reader.draft(of: page) : "")
             }
             barButton(systemName: "text.cursor", active: false) {
                 session.enterSelectMode(page, initial: nil)
@@ -200,7 +200,7 @@ struct KeyRow: View {
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 session.keyWheelOpen = false
-                session.send([0x0D], to: page)
+                session.enter(on: page)
             } label: {
                 Label("Send", systemImage: "return")
                     .labelStyle(.iconOnly)
@@ -388,16 +388,15 @@ struct ComposeSheet: View {
     @State private var tightenTask: Task<Void, Never>?
     @State private var tightenStarted: Date?
     @State private var tightenError: String?
-    /// Send found no attachment: the text stays, with a notice.
-    @State private var notSent = false
+    /// Why nothing was sent; the text stays.
+    @State private var notSent: String?
 
     var body: some View {
         let isAgent = session.preset(for: page).profile != nil
         NavigationStack {
             VStack(spacing: 0) {
-                if notSent {
-                    Label(page.readOnly ? "View only: nothing was sent." : "Not connected: nothing was sent. Your text is still here.",
-                          systemImage: "exclamationmark.triangle")
+                if let notSent {
+                    Label(notSent, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                 }
@@ -435,7 +434,7 @@ struct ComposeSheet: View {
         .presentationDetents([.medium, .large])
         .onAppear { focused = true }
         .onDisappear { tightenTask?.cancel() }
-        .onChange(of: session.state) { _, state in if state == .connected { notSent = false } }
+        .onChange(of: session.state) { _, state in if state == .connected { notSent = nil } }
         .task(id: text) {
             // Debounced: offer names once typing pauses. A rewrite isn't a
             // spelling fix, so nothing to learn from it.
@@ -560,11 +559,14 @@ struct ComposeSheet: View {
 
     private func send(pressEnter: Bool) {
         tightenTask?.cancel()
-        guard session.sendComposed(text, to: page, pressEnter: pressEnter) else {
-            notSent = true
+        let menu = session.isReading(page) && page.terminal.showsMenu
+        guard !menu, session.sendComposed(text, to: page, pressEnter: pressEnter) else {
+            notSent = menu ? "A menu is open in the terminal: nothing was sent."
+                : page.readOnly ? "View only: nothing was sent." : "Not connected: nothing was sent. Your text is still here."
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             return
         }
+        if session.isReading(page) { session.reader.sent(text, from: page, transcript: pressEnter ? session.transcript(of: page) : nil) }
         dismiss()
     }
 }
