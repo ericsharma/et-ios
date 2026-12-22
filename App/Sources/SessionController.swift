@@ -101,6 +101,9 @@ final class SessionController {
     private(set) var windows: [WindowPage] = []
     /// Shells and old agents: not in the swipe or the tabs.
     private var quietPages: Set<WindowID> = []
+    /// The app was closed or in the background: the order of the pages is
+    /// old, also with a session open. (A short network drop keeps it.)
+    @ObservationIgnored private var ringIsOld = true
     /// Every session of every machine, ranked by who needs the owner.
     @ObservationIgnored private(set) lazy var feed = AgentFeed(archive: { [weak self] in self?.archiveHost() },
                                                                log: { [weak self] in self?.log.add($0) })
@@ -292,6 +295,7 @@ final class SessionController {
     /// Closes the connection on purpose (app in background, user left).
     func disconnect() {
         intentionalDisconnect = true
+        ringIsOld = true
         markOpened(currentWindowID)
         reconnectTask?.cancel()
         isReconnecting = false
@@ -1053,11 +1057,15 @@ extension SessionController {
     }
 
     /// Home opens in the right order: up to a second for the first news of
-    /// the agents. A session that is on the screen does not wait.
+    /// the agents. A session that is on the screen (still, or from a push)
+    /// does not wait; the pages around it are ranked when the news is there.
     private func firstRank() async {
         let news = Task {
             await feed.refresh()
             rerank()
+            guard ringIsOld else { return }
+            ringIsOld = false
+            if let current = currentWindow { rankRing(from: current) }
         }
         guard currentWindow == nil, Push.shared.pendingManymux == nil else { return }
         let started = Date()
@@ -1416,6 +1424,14 @@ extension SessionController {
         if pages.map(\.id) != windows.map(\.id) { windows = pages }
     }
 
+    /// `page`, then all others as ranked: the next swipe goes to the most
+    /// urgent other session.
+    private func rankRing(from page: WindowPage) {
+        let others = ranked(windows.filter { $0 !== page })
+        quietPages = quiet(others)
+        windows = [page] + others
+    }
+
     /// Pages in the feed's order.
     private func ranked(_ pages: [WindowPage]) -> [WindowPage] {
         let rank = Dictionary(feed.rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -1448,12 +1464,7 @@ extension SessionController {
         syncPages()
         let page = mmPage(machine: machine, name: name)
         if !windows.contains(where: { $0 === page }) { windows.append(page) }
-        if currentWindowID != page.id {
-            // The next swipe goes to the most urgent other session.
-            let others = ranked(windows.filter { $0 !== page })
-            quietPages = quiet(others)
-            windows = [page] + others
-        }
+        if currentWindowID != page.id { rankRing(from: page) }
         if page.readOnly != readOnly {
             if isAttached(page) { detachMm(page) }
             page.readOnly = readOnly
