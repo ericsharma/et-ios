@@ -168,6 +168,18 @@ final class Fleet {
         feeds = [:]
     }
 
+    /// Machines answer in well under a second; one that is asleep never does.
+    /// A visible terminal needs its machine to attach; a hidden one attaches
+    /// again when it is shown (`terminal(for:)`).
+    private func waitForMachines() async {
+        let needed = Set(terminals.values.filter(\.isVisible).map(\.ref.machine))
+        let started = Date()
+        while !Task.isCancelled,
+              StartWait.keepWaiting(waited: Date().timeIntervalSince(started), connecting: mmConnecting, needed: needed) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
     private func start(_ host: IrohHost) async throws {
         phase = .connecting("Loading machines…")
         let hostName = try await host.hostName()
@@ -175,10 +187,9 @@ final class Fleet {
         await loadNetwork(host)
         hubName = network?.members.first { $0.endpointId == hub?.irohEndpointId }?.name ?? hostName
         connectNetworkMachines()
-        // Give the network machines a moment, so the first list has them.
-        for _ in 0..<25 where !mmConnecting.isEmpty {
-            try? await Task.sleep(for: .milliseconds(200))
-        }
+        // Give the network machines a moment, so the first list has them; a
+        // late one joins it when it connects (scheduleRefresh).
+        await waitForMachines()
         await refreshMachines()
         guard hubHost === host else { return }
         phase = .ready

@@ -970,17 +970,30 @@ extension SessionController {
         return mmHostNames.first { $0.value == name }?.key ?? name
     }
 
+    /// Machines answer in well under a second; one that is asleep never does.
+    /// The session on the screen (or the one a notification opens) needs its
+    /// machine, or `attachMm` goes back to the Machines screen.
+    private func waitForMachines() async {
+        var needed: Set<String> = []
+        if let machine = currentWindow?.mm?.machine { needed.insert(machine) }
+        if let target = Push.shared.pendingManymux { needed.insert(mmMachineName(for: target.machine)) }
+        let started = Date()
+        while !Task.isCancelled,
+              StartWait.keepWaiting(waited: Date().timeIntervalSince(started), connecting: mmConnecting, needed: needed) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
     private func startManymux(_ host: IrohHost) async throws {
         state = .connecting("Loading machines…")
         let hostName = try await host.hostName()
         hubHostName = hostName
         await loadNetwork(host)
         hubName = network?.members.first { $0.endpointId == server.irohEndpointId }?.name ?? hostName
-        // Give the network machines a moment, so the first list has them.
+        // Give the network machines a moment, so the first list has them; a
+        // late one joins it when it connects (scheduleMmRefresh).
         connectNetworkMachines()
-        for _ in 0..<25 where !mmConnecting.isEmpty {
-            try? await Task.sleep(for: .milliseconds(200))
-        }
+        await waitForMachines()
         await refreshMachines()
         guard connection === host else { return }
         state = .connected

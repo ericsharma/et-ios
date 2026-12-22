@@ -9,7 +9,7 @@ they run on the Mac mini.
 
 | Plan | Title | Priority | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
-| 001 | [E.T. is ready at once, also when a machine is asleep](001-start-without-sleeping-machines.md) | P1 | S | — | TODO |
+| 001 | [E.T. is ready at once, also when a machine is asleep](001-start-without-sleeping-machines.md) | P1 | S | — | DONE |
 | 002 | [A composed message is sent, or it stays on the screen](002-keep-composed-text.md) | P1 | S | 001 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line reason)
