@@ -1,3 +1,4 @@
+import ETCore
 import SwiftUI
 #if os(iOS)
 import WidgetKit
@@ -120,7 +121,7 @@ struct BoardView: View {
                 }
                 ForEach(board.projects, id: \.self) { project in
                     Section(project.isEmpty ? "Tasks" : project) {
-                        ForEach(board.tasks(in: project)) { task in taskLink(task) }
+                        ForEach(board.tasks(in: project), id: \.item.id) { row in taskLink(row.item, child: row.child) }
                     }
                 }
             }
@@ -175,8 +176,8 @@ struct BoardView: View {
         return agents.running.filter { !listed.contains("\($0.machine)/\($0.mmSession)") }
     }
 
-    private func taskLink(_ task: BoardTask) -> some View {
-        NavigationLink(value: task.id) { TaskRow(task: task) }
+    private func taskLink(_ task: BoardTask, child: Bool = false) -> some View {
+        NavigationLink(value: task.id) { TaskRow(task: task, child: child) }
             .copyMenu("#\(task.id) \(task.title)")
             .swipeActions {
                 if !task.status.closed {
@@ -220,7 +221,7 @@ final class BoardModel {
 
     /// Projects of the open tasks not already under For you, by name.
     var projects: [String] {
-        Set(others.map { $0.project ?? "" }).sorted()
+        Set(others.map(section)).sorted()
     }
 
     /// Every project the Board's tasks and agents name, for approvals.
@@ -228,8 +229,15 @@ final class BoardModel {
         Set((open + forYou + review).compactMap(\.project) + agents.compactMap(\.project)).filter { !$0.isEmpty }.sorted()
     }
 
-    func tasks(in project: String) -> [BoardTask] {
-        others.filter { ($0.project ?? "") == project }
+    /// The open tasks of a project, each child agent's below its parent's
+    /// (Board #119), also when the child works in another project.
+    func tasks(in project: String) -> [NestedRow<BoardTask>] {
+        nestChildren(others.filter { section($0) == project }, id: \.id, parent: \.parentTask)
+    }
+
+    private func section(_ task: BoardTask) -> String {
+        let parent = task.parentTask.flatMap { id in others.first { $0.id == id } }
+        return (parent ?? task).project ?? ""
     }
 
     private var others: [BoardTask] {
@@ -397,6 +405,7 @@ private struct TaskPage: View {
     let openSession: (String, String) -> Void
     @State private var task: BoardTask?
     @State private var messages: [BoardMessage] = []
+    @State private var children: [BoardChild] = []
     @State private var reply = ""
     @State private var sending = false
 
@@ -419,9 +428,37 @@ private struct TaskPage: View {
                         Label(branch, systemImage: "arrow.triangle.branch").font(.caption.monospaced()).textSelection(.enabled)
                     }
                 }
+                if let parent = task.parent {
+                    Section("Child of") {
+                        if let id = parent.task {
+                            NavigationLink(value: id) { Text("#\(id) · \(parent.by)") }
+                        } else {
+                            Text(parent.by)
+                        }
+                        if parent.ended == true {
+                            Text("That agent ended first, so this one comes to you.").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if !children.isEmpty {
+                    Section("Child agents") {
+                        ForEach(children) { child in
+                            NavigationLink(value: child.id) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("#\(child.id) \(child.title)").lineLimit(2)
+                                    Text(child.state).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
                 if task.status.state == "review" {
                     Section("Delivered") {
                         BoardText(text: task.status.delivery ?? "")
+                        if task.parentWaits, let parent = task.parent {
+                            Text("This answer is for \(parent.by), not for your review. You need to do nothing.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         Text("Accept marks it done\(task.branch.map { $0.isEmpty ? "" : " and merges \($0)" } ?? ""). Revise sends your reply below to the same agent.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -501,6 +538,7 @@ private struct TaskPage: View {
         if let reply = try? await board.ask(.show(id)) {
             task = reply.task
             messages = reply.messages ?? []
+            children = reply.children ?? []
         } else if task == nil {
             board.error = "Couldn't load task #\(id)"
         }
@@ -905,16 +943,30 @@ private struct ConfirmRow: View {
 
 private struct TaskRow: View {
     let task: BoardTask
+    /// It stands below its parent's task.
+    var child = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("#\(task.id) \(task.title)").lineLimit(2)
-            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        HStack(alignment: .firstTextBaseline) {
+            if child {
+                Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary).accessibilityLabel("Child agent")
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("#\(task.id) \(task.title)").lineLimit(2)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
     }
 
     private var detail: String {
+        // Not below its parent: the row says whose child it is.
+        guard let parent = task.parent, !child else { return state }
+        return "\(state) · child of \(parent.task.map { "#\($0) " } ?? "")\(parent.by)"
+    }
+
+    private var state: String {
         switch task.status.state {
+        case "review" where task.parentWaits: "answer for \(task.parent?.by ?? "?")"
         case "starting": "starting for \(task.status.by ?? "?")"
         case "doing": "\(task.status.by ?? "?") since \(boardAgo(task.status.since ?? task.updated))"
         case "blocked": "blocked: \(task.status.why ?? "")"

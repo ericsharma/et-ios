@@ -28,6 +28,23 @@ struct BoardNote: Decodable, Hashable, Sendable {
     var text: String
 }
 
+/// Who started a child agent (Board #119, etd `et-proto/src/children.rs`).
+struct BoardParent: Decodable, Hashable, Sendable {
+    /// The agent that gets the child's answer.
+    var by: BoardWho
+    /// The task that agent was doing: the child stands below it.
+    var task: UInt32?
+    /// That agent's session ended first: the child is the owner's.
+    var ended: Bool?
+}
+
+/// A child agent on its parent's task page: the status in one word.
+struct BoardChild: Decodable, Identifiable, Hashable, Sendable {
+    var id: UInt32
+    var title: String
+    var state: String
+}
+
 struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     var id: UInt32
     var title: String
@@ -45,11 +62,17 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     var priority: Bool?
     var branch: String?
     var needs: [String]? = nil
+    /// Set on a child agent's task.
+    var parent: BoardParent? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs
+        case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs, parent
         case forWho = "for"
     }
+
+    var parentTask: UInt32? { parent?.task }
+    /// A child whose parent is still there: its answer is the parent's.
+    var parentWaits: Bool { parent.map { $0.ended != true } ?? false }
 
     /// The agent to answer: the one doing it, else the one it is for, else
     /// the agent that made it. Nil: only you and "anyone".
@@ -231,6 +254,8 @@ struct BoardReply: Decodable, Sendable {
     var tasks: [BoardTask]?
     // task, changed
     var task: BoardTask?
+    // task: the child agents it started (Board #119)
+    var children: [BoardChild]? = nil
     // task, inbox
     var messages: [BoardMessage]?
     /// told: what waking did (empty: nothing to do).
@@ -243,7 +268,7 @@ struct BoardReply: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, repos
-        case review, autopilot, on, machines, approvals, next, confirms
+        case review, autopilot, on, machines, approvals, next, confirms, children
         case nextWhy = "next_why"
         case forYou = "for_you"
     }

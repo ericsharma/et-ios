@@ -102,7 +102,7 @@ A **Board** tab: **For you** (badge count, and a Home Screen widget later), **Ag
 |---|---|
 | D1 | One Board on the hub (the first Logbook archive, trigkey); no copies |
 | D2 | An agent's address is `<machine>/<manymux session>` |
-| D3 | Messages between agents go directly, and you can see them all in the app. To wake an idle agent needs your tap (T4) |
+| D3 | Messages between agents go directly, and you can see them all in the app. To wake an idle agent needs your tap (T4). Since Board #119 an agent can start a child agent without your tap, and etd wakes that parent when the child ends; only in a project with a standing approval, inside the limits in PLAN-autopilot §3.7 |
 | D4 | Pushes only for things for you |
 | D5 | Done and dropped tasks stay; lists hide them unless `--all` |
 | D6 | The `Stop` hook keeps an agent going for messages at most 3 times an hour per session; after that, messages wait for its next prompt |
