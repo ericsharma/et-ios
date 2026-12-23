@@ -412,8 +412,7 @@ final class Fleet {
             Task {
                 defer { self.mmConnecting.remove(name) }
                 do {
-                    let host = try await self.connectMember(member, hub: hub)
-                    let hostName = try await host.hostName()
+                    let (host, hostName) = try await self.connectMember(member, hub: hub)
                     guard self.hubHost === hub, self.networkMachines.contains(member) else {
                         await host.close()
                         return
@@ -443,13 +442,15 @@ final class Fleet {
     }
 
     /// Right after this app pairs, a machine that hasn't heard of it yet
-    /// refuses it as not paired: ask again (NewDeviceRetry, Board #105).
-    private func connectMember(_ member: NetMember, hub: IrohHost) async throws -> IrohHost {
+    /// refuses it as not paired: ask again (NewDeviceRetry, Board #105). The
+    /// refusal can come with the first request, after a connect that worked.
+    private func connectMember(_ member: NetMember, hub: IrohHost) async throws -> (IrohHost, String) {
         let first = Date()
         let pairedAgo = pairedAt.map { first.timeIntervalSince($0) }
         while true {
             do {
-                return try await IrohLink.shared.connect(endpointId: member.endpointId, relayURL: member.relayUrls.first)
+                let host = try await IrohLink.shared.connect(endpointId: member.endpointId, relayURL: member.relayUrls.first)
+                return (host, try await host.hostName())
             } catch HostError.notPaired where hubHost === hub
                 && NewDeviceRetry.askAgain(pairedAgo: pairedAgo, asking: Date().timeIntervalSince(first)) {
                 log.add("\(member.name): not paired yet (this app is new to it); asking again")
