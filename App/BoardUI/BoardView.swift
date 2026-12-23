@@ -725,9 +725,12 @@ private struct ReposSection: View {
     let openSession: (String, String) -> Void
 
     var body: some View {
-        let apart = board.repos.flatMap { repo in repo.checkouts.filter { !$0.level } }
+        let apart = board.repos.flatMap { repo in repo.checkouts.filter { !$0.level && !$0.blind } }
         let level = board.repos.filter { $0.checkouts.allSatisfy(\.level) }.map(\.name)
         Section("Repositories") {
+            ForEach(blind, id: \.first?.id) { checkouts in
+                BlindRow(checkouts: checkouts).copyMenu(checkouts.map(copyText).joined(separator: "\n"))
+            }
             ForEach(apart) { checkout in
                 if let task = checkout.task {
                     NavigationLink(value: task) { CheckoutRow(checkout: checkout) }.copyMenu(copyText(checkout))
@@ -745,6 +748,13 @@ private struct ReposSection: View {
         }
     }
 
+    /// The checkouts that cannot ask origin: together those of one machine
+    /// with one reason (no login, for example).
+    private var blind: [[BoardCheckout]] {
+        let all = board.repos.flatMap(\.checkouts).filter(\.blind)
+        return Dictionary(grouping: all) { "\($0.machine)\n\($0.text)\n\($0.why ?? "")" }.sorted { $0.key < $1.key }.map(\.value)
+    }
+
     private func fix(_ checkout: BoardCheckout) async {
         guard let started = await board.fix(checkout) else { return }
         // etd makes the manymux session after it answers.
@@ -754,6 +764,33 @@ private struct ReposSection: View {
 
     private func copyText(_ c: BoardCheckout) -> String {
         "\(c.machine) ~/\(c.name): \(c.text)" + (c.why.map { " (\($0))" } ?? "")
+    }
+}
+
+/// A machine that cannot ask origin: one row for all its repositories. An
+/// agent cannot log in there, so there is no Fix.
+private struct BlindRow: View {
+    let checkouts: [BoardCheckout]
+
+    var body: some View {
+        if let first = checkouts.first {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange).font(.subheadline)
+                    Text(checkouts.count == 1 ? first.name : "\(checkouts.count) repositories")
+                    Spacer()
+                    Text(first.machine).font(.caption).foregroundStyle(.secondary)
+                }
+                Text(first.text).font(.subheadline)
+                if let why = first.why, !why.isEmpty {
+                    Text(why).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                }
+                if checkouts.count > 1 {
+                    Text(checkouts.map(\.name).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        }
     }
 }
 

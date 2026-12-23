@@ -181,11 +181,12 @@ struct BoardCheckout: Decodable, Identifiable, Hashable, Sendable {
     var machine: String
     /// The folder in the machine's home folder.
     var name: String
-    /// `level`, `behind`, `off_origin`, `changed`, `unpushed`, `split`.
+    /// `level`, `behind`, `blind` (it cannot ask origin), `off_origin`,
+    /// `changed`, `unpushed`, `split`.
     var state: String
     /// The state in words: "split: 1 commit here, 2 on origin".
     var text: String
-    /// Why git did not move it forward.
+    /// Why git did not move it forward, or why it is blind.
     var why: String?
     /// When the machine last looked.
     var seen: UInt64
@@ -200,6 +201,7 @@ struct BoardCheckout: Decodable, Identifiable, Hashable, Sendable {
 
     var id: String { "\(machine)/\(name)" }
     var level: Bool { state == "level" }
+    var blind: Bool { state == "blind" }
 }
 
 /// `board::Reply`: one flat struct; `reply` says which fields are set.
