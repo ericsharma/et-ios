@@ -44,7 +44,29 @@ final class Setup {
     @ObservationIgnored private let fleet: Fleet
     @ObservationIgnored private var approvalTask: Task<Void, Never>?
 
-    static let agent = SMAppService.agent(plistName: "xyz.ericsharma.et.etd.plist")
+    /// The login item, and a second one that names etd by its full path in
+    /// /Applications. macOS 26 sometimes registers the first without its app
+    /// (after a move from Downloads): the status is "enabled", but launchd
+    /// cannot find `Contents/MacOS/etd` (exit 78) until the Mac restarts, also
+    /// when it is registered again. Only one is registered at a time (Board #104).
+    nonisolated private static let bundleLabel = "xyz.ericsharma.et.etd"
+    nonisolated private static let pathLabel = "xyz.ericsharma.et.etd.path"
+    /// The path in the second login item's plist.
+    private static let pathAgentApp = "/Applications/E.T..app"
+
+    private static func agent(_ label: String) -> SMAppService {
+        SMAppService.agent(plistName: "\(label).plist")
+    }
+
+    /// The label in use: the second login item only while it is registered.
+    private static var agentLabel: String {
+        switch agent(pathLabel).status {
+        case .enabled, .requiresApproval: pathLabel
+        default: bundleLabel
+        }
+    }
+
+    static var agent: SMAppService { agent(agentLabel) }
 
     /// The bundled CLI; nil in a build without it.
     let cli: EtdCLI? = Bundle.main.url(forAuxiliaryExecutable: "etd").map { EtdCLI(executable: $0) }
@@ -115,13 +137,53 @@ final class Setup {
         stage = .working("Making this Mac a machine…")
         await ensureAgent()
         guard Self.agent.status == .enabled else { return }
-        guard await waitForEtd(cli) else {
-            stage = .failed("etd didn't start. See ~/Library/Logs/etd.log.")
+        guard await startEtd(cli) else {
+            // needsApproval: the other login item asked; waitForApproval goes on.
+            if stage != .needsApproval {
+                stage = .failed("etd didn't start. Restart this Mac, then open E.T. again.")
+            }
             return
         }
         steps.append("etd runs as E.T.'s login item")
         await setUpManymux(cli)
         await afterEtd(cli)
+    }
+
+    /// Waits for etd; when launchd cannot find it, once more with the other
+    /// login item.
+    private func startEtd(_ cli: EtdCLI) async -> Bool {
+        let label = Self.agentLabel
+        if await waitForEtd(cli, stopIfBroken: label) { return true }
+        guard await Self.isBroken(label) else { return false }
+        let other = label == Self.bundleLabel ? Self.pathLabel : Self.bundleLabel
+        guard other == Self.bundleLabel || Bundle.main.bundlePath == Self.pathAgentApp else { return false }
+        fleet.log.add("launchd cannot find etd (\(label)): using \(other)")
+        do {
+            try await Self.agent(label).unregister()
+            try Self.agent(other).register()
+        } catch {
+            fleet.log.add("Login item \(other): \(error)")
+        }
+        await ensureAgent()
+        guard Self.agent.status == .enabled else { return false }
+        return await waitForEtd(cli, stopIfBroken: other)
+    }
+
+    /// launchd's last try found no program for this login item (EX_CONFIG).
+    private static func isBroken(_ label: String) async -> Bool {
+        let output = try? await offMain {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            process.arguments = ["print", "gui/\(getuid())/\(label)"]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return String(decoding: data, as: UTF8.self)
+        }
+        return output?.contains("last exit code = 78") ?? false
     }
 
     /// Registers the login item; asks for approval when macOS wants it.
@@ -148,7 +210,8 @@ final class Setup {
         guard let new = Self.bundledEtdVersion, old != new, Self.agent.status == .enabled else { return }
         stage = .working("Updating etd…")
         do {
-            try await Self.offMain { try Self.kickstartAgent() }
+            let label = Self.agentLabel
+            try await Self.offMain { try Self.kickstartAgent(label) }
         } catch {
             fleet.log.add("etd restart failed: \(error)")
             return
@@ -160,11 +223,11 @@ final class Setup {
         fleet.log.add("etd restarted: \(old ?? "?") -> \(status?.version ?? "?")")
     }
 
-    /// `launchctl kickstart -k gui/<uid>/xyz.ericsharma.et.etd`.
-    nonisolated private static func kickstartAgent() throws {
+    /// `launchctl kickstart -k gui/<uid>/<label>`.
+    nonisolated private static func kickstartAgent(_ label: String) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = ["kickstart", "-k", "gui/\(getuid())/xyz.ericsharma.et.etd"]
+        process.arguments = ["kickstart", "-k", "gui/\(getuid())/\(label)"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
@@ -196,7 +259,8 @@ final class Setup {
     }
 
     /// `version`: also until that etd answers, not the one before it.
-    private func waitForEtd(_ cli: EtdCLI, version: String? = nil) async -> Bool {
+    /// `stopIfBroken`: give up at once when launchd cannot find that login item's etd.
+    private func waitForEtd(_ cli: EtdCLI, version: String? = nil, stopIfBroken label: String? = nil) async -> Bool {
         for _ in 0..<60 {
             if let status = try? await Self.offMain({ try cli.status() }), status.running,
                version == nil || status.version == version {
@@ -204,6 +268,7 @@ final class Setup {
                 manager = status.resolvedManager
                 return true
             }
+            if let label, await Self.isBroken(label) { return false }
             try? await Task.sleep(for: .milliseconds(500))
         }
         return false

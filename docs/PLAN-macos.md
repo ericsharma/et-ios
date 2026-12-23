@@ -52,6 +52,8 @@ E.T.app/Contents/
   MacOS/etd, MacOS/etd-ssh          built from Vendor/etd (the same commit as EtLink)
   Library/LaunchAgents/xyz.ericsharma.et.etd.plist   SMAppService agent: BundleProgram MacOS/etd,
                                     KeepAlive, ETD_MANYMUX_HOSTS=1, ETD_LOG_FILE (A2)
+  Library/LaunchAgents/xyz.ericsharma.et.etd.path.plist   the same with etd's full path: used when macOS
+                                    registered the first without its app (Setup.startEtd)
 ~/.local/bin/mm                     manymux, from manymux's installer (pinned 0.2.2)
 ~/Library/LaunchAgents/xyz.ericsharma.etd.manymux.plist   the node, written by etd (never by the app)
 ~/.zshenv                           PATH + MM_SSH=<E.T.app>/Contents/MacOS/etd-ssh (etd's marked block)
