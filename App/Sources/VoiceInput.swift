@@ -74,8 +74,15 @@ final class VoiceInput {
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
             try session.setActive(true, options: .notifyOthersOnDeactivation)
             let input = engine.inputNode
-            input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0),
-                             block: Self.tapBlock(sink))
+            let format = input.outputFormat(forBus: 0)
+            // No sound comes in: a call has the microphone, or there is none
+            // (a simulator). A tap on such an input ends the app.
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                error = "No microphone now. Does a call or another app use it?"
+                cleanUp()
+                return
+            }
+            input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tapBlock(sink))
             engine.prepare()
             try engine.start()
         } catch {
