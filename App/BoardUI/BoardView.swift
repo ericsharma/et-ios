@@ -4,7 +4,8 @@ import WidgetKit
 #endif
 
 /// The Board (PLAN-board T3, T4): what is for you, what each agent does,
-/// the logins' usage, the open tasks by project, and messages to you. A
+/// the repositories that are not level on every machine, the logins' usage,
+/// the open tasks by project, and messages to you. A
 /// task page has the thread, Reply, Start, Done, Give to and Drop. A
 /// message from here wakes an idle agent. The iPhone shows it full screen
 /// (⋯ → Board), the Mac in its own window (⌘⇧B). It took in the Agents
@@ -103,6 +104,9 @@ struct BoardView: View {
                         }
                     }
                 }
+                if !board.repos.isEmpty {
+                    ReposSection(board: board) { machine, name in openSession(machine, name, true) }
+                }
                 if let agents {
                     Section("Usage") {
                         // A login E.T. cannot read is a note on the Usage page.
@@ -200,6 +204,8 @@ final class BoardModel {
     private(set) var confirms: [BoardConfirm] = []
     /// The `autopilot` reply; nil while this etd has no Autopilot.
     private(set) var autopilot: BoardReply?
+    /// The repositories on two or more machines; empty before etd 0.0.40.
+    private(set) var repos: [BoardRepo] = []
     private(set) var loaded = false
     var error: String?
     /// A short line over the screen ("Woke trigkey/claude").
@@ -256,6 +262,7 @@ final class BoardModel {
             confirms = overview.confirms ?? []
             // An etd without Autopilot refuses the op: no card.
             autopilot = try? await ask(.autopilot)
+            repos = (try? await ask(.repos))?.repos ?? []
             error = nil
             #if os(iOS)
             Self.feedWidget(overview)
@@ -324,6 +331,15 @@ final class BoardModel {
         guard let reply = await run(.start(id, on: machine), "start #\(id)"),
               let machine = reply.machine, let session = reply.session else { return nil }
         log("Board: started #\(id) on \(machine) (\(session))")
+        return (machine, session)
+    }
+
+    /// A new agent on the checkout's machine brings it level with origin;
+    /// returns its manymux session.
+    func fix(_ checkout: BoardCheckout) async -> (machine: String, session: String)? {
+        guard let reply = await run(.reposFix(repo: checkout.name, machine: checkout.machine), "fix \(checkout.id)"),
+              let machine = reply.machine, let session = reply.session else { return nil }
+        log("Board: an agent brings \(checkout.id) level (\(session))")
         return (machine, session)
     }
 
@@ -695,6 +711,119 @@ private struct AllowSheet: View {
                 }
             }
             .onAppear { if project.isEmpty { project = projects.first ?? "" } }
+        }
+    }
+}
+
+// MARK: - Repositories
+
+/// The checkouts that are not level with origin, and how many repositories
+/// are. etd moves a clean checkout forward by itself, so a row here has work
+/// in it that only a person or an agent can sort out.
+private struct ReposSection: View {
+    let board: BoardModel
+    let openSession: (String, String) -> Void
+
+    var body: some View {
+        let apart = board.repos.flatMap { repo in repo.checkouts.filter { !$0.level } }
+        let level = board.repos.filter { $0.checkouts.allSatisfy(\.level) }.map(\.name)
+        Section("Repositories") {
+            ForEach(apart) { checkout in
+                if let task = checkout.task {
+                    NavigationLink(value: task) { CheckoutRow(checkout: checkout) }.copyMenu(copyText(checkout))
+                } else {
+                    CheckoutRow(checkout: checkout) { await fix(checkout) }.copyMenu(copyText(checkout))
+                }
+            }
+            if !level.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("\(level.count) level on every machine", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                    Text(level.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                }
+                .copyMenu(level.joined(separator: "\n"))
+            }
+        }
+    }
+
+    private func fix(_ checkout: BoardCheckout) async {
+        guard let started = await board.fix(checkout) else { return }
+        // etd makes the manymux session after it answers.
+        try? await Task.sleep(for: .seconds(2))
+        openSession(started.machine, started.session)
+    }
+
+    private func copyText(_ c: BoardCheckout) -> String {
+        "\(c.machine) ~/\(c.name): \(c.text)" + (c.why.map { " (\($0))" } ?? "")
+    }
+}
+
+/// One checkout: what differs from origin, since when, who is at it, Fix.
+private struct CheckoutRow: View {
+    let checkout: BoardCheckout
+    var fix: (() async -> Void)?
+    @State private var starting = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Image(systemName: symbol).foregroundStyle(color).font(.subheadline)
+                Text(checkout.name)
+                Spacer()
+                Text(checkout.machine).font(.caption).foregroundStyle(.secondary)
+            }
+            Text(checkout.text).font(.subheadline)
+            if let why = checkout.why, !why.isEmpty {
+                Text(why).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+            }
+            HStack {
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if checkout.fix, let fix {
+                    Button("Fix with an agent", systemImage: "wrench.and.screwdriver") {
+                        starting = true
+                        Task {
+                            await fix()
+                            starting = false
+                        }
+                    }
+                    // Bordered: it takes its own taps, not the whole row's.
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(starting)
+                }
+            }
+        }
+        // Else the line between two rows starts at the button's text.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+    }
+
+    /// "for 2h · mac-mini/claude at work there".
+    private var detail: String {
+        var parts: [String] = []
+        let ago = boardAgo(checkout.since)
+        if checkout.since > 0, ago.hasSuffix(" ago") { parts.append("for \(ago.dropLast(4))") }
+        // A machine that is off or asleep: the row is that old.
+        if Date.now.timeIntervalSince1970 - Double(checkout.seen) > 900 { parts.append("seen \(boardAgo(checkout.seen))") }
+        if let agents = checkout.agents, !agents.isEmpty { parts.append("\(agents.joined(separator: ", ")) at work there") }
+        if let task = checkout.task { parts.append("#\(task) brings it level") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var symbol: String {
+        switch checkout.state {
+        case "split": "arrow.triangle.branch"
+        case "unpushed": "arrow.up.circle"
+        case "behind": "arrow.down.circle"
+        case "changed": "pencil.circle"
+        default: "questionmark.circle"
+        }
+    }
+
+    private var color: Color {
+        switch checkout.state {
+        case "split": .red
+        case "behind": .secondary
+        default: .orange
         }
     }
 }

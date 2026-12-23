@@ -166,6 +166,42 @@ struct BoardConfirm: Decodable, Hashable, Sendable, Identifiable {
     var asked: UInt64
 }
 
+/// A repository that two or more machines have (etd `et-proto/src/repos.rs`,
+/// etd 0.0.40): how far each checkout is from origin.
+struct BoardRepo: Decodable, Identifiable, Hashable, Sendable {
+    var name: String
+    /// `github.com/ericsharma/etd`.
+    var origin: String
+    var checkouts: [BoardCheckout]
+
+    var id: String { origin }
+}
+
+struct BoardCheckout: Decodable, Identifiable, Hashable, Sendable {
+    var machine: String
+    /// The folder in the machine's home folder.
+    var name: String
+    /// `level`, `behind`, `off_origin`, `changed`, `unpushed`, `split`.
+    var state: String
+    /// The state in words: "split: 1 commit here, 2 on origin".
+    var text: String
+    /// Why git did not move it forward.
+    var why: String?
+    /// When the machine last looked.
+    var seen: UInt64
+    /// Since when it is not level; 0: it is.
+    var since: UInt64
+    /// The agents at work in it: they bring it level themselves.
+    var agents: [BoardWho]?
+    /// The open task that brings it level.
+    var task: UInt32?
+    /// `BoardOp.reposFix` can start an agent for it.
+    var fix: Bool
+
+    var id: String { "\(machine)/\(name)" }
+    var level: Bool { state == "level" }
+}
+
 /// `board::Reply`: one flat struct; `reply` says which fields are set.
 struct BoardReply: Decodable, Sendable {
     var reply: String
@@ -195,9 +231,11 @@ struct BoardReply: Decodable, Sendable {
     // started
     var machine: String?
     var session: String?
+    // repos
+    var repos: [BoardRepo]?
 
     enum CodingKeys: String, CodingKey {
-        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session
+        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, repos
         case review, autopilot, on, machines, approvals, next, confirms
         case forYou = "for_you"
     }
@@ -230,6 +268,11 @@ enum BoardOp: Sendable {
     /// Confirm (`yes`) or Deny a change a shell asked for (`BoardConfirm`).
     /// Confirm answers with the change's own reply; Deny answers `ok`.
     case confirm(UInt32, yes: Bool)
+    /// The repositories on two or more machines (etd 0.0.40).
+    case repos
+    /// A new agent on `machine` brings its checkout `~/<repo>` level with
+    /// origin; answers `started`.
+    case reposFix(repo: String, machine: String)
 
     var json: String {
         let op: [String: Any]
@@ -255,6 +298,8 @@ enum BoardOp: Sendable {
             op = allow
         case .revoke(let id): op = ["op": "revoke", "id": id]
         case .confirm(let id, let yes): op = ["op": "confirm", "id": id, "yes": yes]
+        case .repos: op = ["op": "repos"]
+        case .reposFix(let repo, let machine): op = ["op": "repos_fix", "repo": repo, "machine": machine]
         }
         let ask: [String: Any] = ["by": ["kind": "you"], "op": op]
         let data = (try? JSONSerialization.data(withJSONObject: ask)) ?? Data()

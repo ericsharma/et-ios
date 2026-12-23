@@ -11,7 +11,8 @@ E.T. puts the sessions of every machine you own on iPhone and iPad: each session
 - **Header:** ‹ back to Home, the session's title (tap it to go to any other), page or terminal, the speaker, and ⋯.
 - **Read an answer as a page:** tap the page button next to the speaker. You get headings, tables, and code with a **Copy** button; it goes on while the agent writes. Write or dictate in the **Message** field. Tap the button again for the terminal. E.T. remembers the choice for each session. A menu or a permission prompt is only in the terminal; the page tells you.
 - **⋯ menu:** New session · Board, Logbook, Files, Browser · Settings · the build.
-- **Board:** what waits on you, every agent (model and context), each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
+- **Board:** what waits on you, every agent (model and context), the repositories, each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
+- **Board → Repositories:** every repository that two or more of your machines have. etd keeps the clean checkouts level with origin by itself. A row is a checkout that it leaves alone, with the reason: changes, commits that are not pushed, or a split. **Fix with an agent** starts an agent on that machine that brings it level and loses nothing.
 - **Settings:** Network, Dictation words, Read aloud, This device's key, Debug log, Servers.
 - **Toasts:** one at a time over the terminal; the connection comes first, then bells, summaries, uploads.
 
