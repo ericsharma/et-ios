@@ -266,9 +266,16 @@ final class Fleet {
         if machine == hubName { return (hub, nil) }
         guard networkMachines.contains(where: { $0.name == machine }) else { return (hub, machine) }
         guard let host = mmHosts[machine] else {
-            throw HostError.unreachable(mmConnecting.contains(machine) ? "Connecting…" : "Not reachable: \(mmHostErrors[machine] ?? "not connected")")
+            throw HostError.unreachable(isFirstConnect(machine) ? "Connecting…" : "Not reachable: \(mmHostErrors[machine] ?? "not connected")")
         }
         return (host, nil)
+    }
+
+    /// A network machine's connection is being made, and no try has failed
+    /// yet. One that is asleep is asked again every 30 s: it keeps its error
+    /// meanwhile.
+    private func isFirstConnect(_ machine: String) -> Bool {
+        mmConnecting.contains(machine) && mmHostErrors[machine] == nil
     }
 
     /// Every machine with its own connection (hub and network machines),
@@ -410,7 +417,8 @@ final class Fleet {
             mmConnecting.insert(name)
             mmLastTry[name] = Date()
             Task {
-                defer { self.mmConnecting.remove(name) }
+                // A try that outlives its hub connection must not touch the next one's.
+                defer { if self.hubHost === hub { self.mmConnecting.remove(name) } }
                 do {
                     let (host, hostName) = try await self.connectMember(member, hub: hub)
                     guard self.hubHost === hub, self.networkMachines.contains(member) else {
@@ -432,6 +440,7 @@ final class Fleet {
                     })
                     self.scheduleRefresh(name)
                 } catch {
+                    guard self.hubHost === hub else { return }
                     self.log.add("\(name): \(error)")
                     self.mmHostErrors[name] = Self.describe(error)
                     // Its row says "Connecting…" until it is listed again.
@@ -485,7 +494,7 @@ final class Fleet {
             log.add("machines: \(error)")
         }
         let routes = names.map { name in Result { try route(name) } }
-        let connecting = mmConnecting
+        let connecting = Set(names.filter(isFirstConnect))
         let listed = await withTaskGroup(of: (Int, MmMachine).self) { group in
             for (i, name) in names.enumerated() {
                 let route = routes[i]
@@ -518,7 +527,7 @@ final class Fleet {
             let (target, machine) = try route(name)
             listed = MmMachine(name: name, sessions: try await target.mmList(machine: machine))
         } catch {
-            listed = Self.unlisted(name, error, connecting: mmConnecting.contains(name))
+            listed = Self.unlisted(name, error, connecting: isFirstConnect(name))
         }
         guard hubHost === host, let i = machines.firstIndex(where: { $0.name == name }) else { return }
         if machines[i] != listed { machines[i] = listed }
