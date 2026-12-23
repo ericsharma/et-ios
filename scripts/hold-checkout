@@ -1,0 +1,17 @@
+# shellcheck shell=sh
+# Sourced by the scripts that build a release, before they change the folder.
+# etd moves a clean checkout forward when origin gets a push (`etd repos`),
+# and a build must not get other sources halfway. So the checkout stays where
+# it is until the script ends, or until it calls `release_checkout`.
+checkout=$(cd "$(dirname "$0")/.." && pwd)
+held=
+release_checkout() {
+  [ -z "$held" ] || git -C "$checkout" config --unset etd.sync
+  held=
+}
+# Already set: its owner, or a script that called this one, holds it.
+if ! git -C "$checkout" config --local --get etd.sync >/dev/null; then
+  git -C "$checkout" config etd.sync false
+  held=1
+  trap release_checkout EXIT
+fi

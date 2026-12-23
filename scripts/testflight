@@ -3,6 +3,7 @@
 # signing and upload use the App Store Connect API key (scripts/asc.env).
 # The build number is the UTC time, so every upload is unique.
 set -eu
+. "$(dirname "$0")/hold-checkout"
 cd "$(dirname "$0")/../App"
 . ../scripts/asc.env
 ../scripts/unlock-signing
@@ -25,6 +26,7 @@ xcodebuild -project ET.xcodeproj -scheme ET -configuration Release \
   -skipPackagePluginValidation -skipMacroValidation $AUTH \
   CURRENT_PROJECT_VERSION="$BUILD" ET_GIT_COMMIT="$COMMIT" archive > ../.build-app/archive.log 2>&1 \
   || { grep -E 'error:' ../.build-app/archive.log | sort -u; exit 1; }
+release_checkout
 
 echo "Exporting signed .ipa…"
 EXPORT=../.build-app/export-$BUILD
