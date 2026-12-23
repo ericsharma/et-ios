@@ -248,7 +248,7 @@ struct SessionView: View {
         .background(Color(Theme.background))
         .background { ShortcutKeys(session: session, toggleSidebar: toggleSidebar) }
         .sheet(isPresented: $session.showNewWindow) {
-            NavigationStack { MmSpawnSheet(session: session, agents: agents) }
+            StartSheet(session: session, agents: agents)
         }
         .sheet(item: $session.composeRequest) { request in
             ComposeSheet(session: session, page: request.page, text: request.text,
@@ -895,9 +895,8 @@ struct ShortcutKeys: View {
     }
 }
 
-/// "Open in E.T.": pick the window a file goes to. E.T. sends it to
-/// ~/etd-downloads on that window's machine and its path is typed there
-/// (no Enter).
+/// "Open in E.T.": pick the agent or session a file goes to. E.T. sends it
+/// to ~/etd-downloads on its machine and types the path there (no Enter).
 struct SendFileSheet: View {
     let session: SessionController
     let file: IncomingFile
@@ -906,26 +905,15 @@ struct SendFileSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    ForEach(session.windows) { page in
-                        Button {
-                            session.currentWindowID = page.id
-                            session.sendFiles([file.url], to: page, staged: true)
-                            done()
-                        } label: {
-                            HStack {
-                                Text(page.name)
-                                Spacer()
-                                Text(page.currentCommand).font(.caption.monospaced()).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                } header: {
-                    Text("Send to window")
-                } footer: {
-                    Text("The file goes to ~/etd-downloads on the window's machine, and its path is typed into the window, ready to send.")
+                Text("The file goes to the agent's machine, and its path is typed at the prompt, ready to send.")
+                    .font(.caption).foregroundStyle(.secondary)
+                SessionPickerRows(machines: session.machines) { machine, name in
+                    session.openMm(machine: machine, name: name)
+                    if let page = session.currentWindow { session.sendFiles([file.url], to: page, staged: true) }
+                    done()
                 }
             }
+            .environment(\.rankedSessions, session.feed.picks)
             .navigationTitle(file.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

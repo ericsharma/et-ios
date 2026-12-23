@@ -52,6 +52,7 @@ struct FilesView: View {
         .quickLookPreview(Binding(get: { files.preview }, set: { files.preview = $0 }))
         .sheet(item: $picking) { pick in
             SharedFilePicker(pick: pick, files: files, machines: session.machines)
+                .environment(\.rankedSessions, session.feed.picks)
         }
         .overlay(alignment: .bottom) {
             if let notice = files.notice {

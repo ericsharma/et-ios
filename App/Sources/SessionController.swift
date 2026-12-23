@@ -109,6 +109,11 @@ final class SessionController {
                                                                log: { [weak self] in self?.log.add($0) })
     /// Which sessions show as a page, and their messages being written.
     let reader = Reader()
+    /// Where + can start an agent.
+    let projects = ProjectStore()
+    /// What the next agent must do. It stays when the sheet closes, until
+    /// that agent starts.
+    let firstPrompt = Dictation()
     var currentWindowID: WindowID? {
         didSet {
             guard currentWindowID != oldValue else { return }
@@ -184,7 +189,6 @@ final class SessionController {
     private(set) var mmMachine: String?
     /// A short message (session ended, rename refused).
     private(set) var mmNotice: String?
-    private(set) var mmSpawning = false
     /// Saved sessions not running (`mm checkpoint show` on the hub), for
     /// Home's Restore row; nil when none are missing.
     private(set) var mmMissing: (checkpoint: MmCheckpoint, sessions: [MmCheckpoint.Saved])?
@@ -726,6 +730,8 @@ final class SessionController {
     /// (tried again at the next launch).
     @ObservationIgnored private var shareJobsSending: Set<String> = []
     @ObservationIgnored private var shareJobsFailed: Set<String> = []
+    /// What the share extension has now.
+    @ObservationIgnored fileprivate var sharedAgents: [ShareStore.Agent]?
 
     /// A photo from the key row: pasted into the session (Claude sees an
     /// image).
@@ -757,7 +763,7 @@ final class SessionController {
                 if !sent.typed, !sent.paths.isEmpty {
                     send(Array((sent.paths.map(Self.shellQuoted).joined(separator: " ") + " ").utf8), to: page)
                 }
-                flashUpload("\(label) sent; path typed into \(page.name)")
+                flashUpload("\(label) sent; its path is at the prompt of \(title(for: page))")
             } catch {
                 log.add("Send failed: \(error)")
                 flashUpload("Couldn't send: \(Self.describeMm(error))")
@@ -1593,6 +1599,7 @@ extension SessionController {
             pages = pages.enumerated().sorted { (place[$0.element.id] ?? .max, $0.offset) < (place[$1.element.id] ?? .max, $1.offset) }.map(\.element)
         }
         if pages.map(\.id) != windows.map(\.id) { windows = pages }
+        shareAgents()
     }
 
     /// `page`, then all others as ranked: the next swipe goes to the most
@@ -1955,31 +1962,50 @@ extension SessionController {
 
     // MARK: Spawn, rename, end, paste
 
-    /// Starts a session and opens it. `command` empty = the login shell.
-    func spawnMm(machine: String, name: String?, command: [String]) {
-        guard !mmSpawning else { return }
-        let host: IrohHost, api: String?
-        do {
-            (host, api) = try route(machine)
-        } catch {
-            flash("Couldn't start: \(Self.describeMm(error))")
-            return
-        }
+    /// Starts a session and opens it. `command` empty = the login shell;
+    /// `folder` nil = the home folder, else a full path.
+    func startMm(machine: String, folder: String?, command: [String], name: String? = nil) async throws {
         let size = terminalSize ?? (cols: 80, rows: 24)
-        mmSpawning = true
-        Task {
-            defer { mmSpawning = false }
-            do {
-                let got = try await host.mmSpawn(machine: api, name: name, command: command,
-                                                 cols: size.cols, rows: size.rows)
-                log.add("Spawned \(machine)/\(got): \(command.isEmpty ? "shell" : command.joined(separator: " "))")
-                await refreshMachines()
-                openMm(machine: machine, name: got)
-            } catch {
-                log.add("Spawn failed: \(error)")
-                flash("Couldn't start: \(Self.describeMm(error))")
-            }
+        do {
+            let (host, api) = try route(machine)
+            let got = try await host.mmSpawn(machine: api, name: name, command: command, folder: folder,
+                                             cols: size.cols, rows: size.rows)
+            // Without the words for an agent: the log can be shared.
+            log.add("Spawned \(machine)/\(got): \(command.first ?? "shell")\(folder.map { " in \($0)" } ?? "")")
+            await refreshMachines()
+            openMm(machine: machine, name: got)
+        } catch {
+            log.add("Spawn on \(machine) failed: \(error)")
+            throw error
         }
+    }
+
+    /// Why nothing started, for the + sheet. If the owner closed it
+    /// meanwhile, a notice says it; the words for the agent are still there.
+    func startFailed(_ error: Error) -> String? {
+        let why = Self.describeMm(error)
+        if showNewWindow { return why }
+        flash("Couldn't start: \(why)")
+        return nil
+    }
+
+    /// The projects again, for +.
+    func refreshProjects() async {
+        guard !machines.isEmpty else { return }
+        await projects.refresh(directHosts(), known: Set(machines.map(\.name)), uses: feed.folders)
+    }
+
+    /// The full path of a folder the owner typed: manymux takes no other.
+    /// Nil: the home folder.
+    func folder(_ typed: String, on machine: String) async throws -> String? {
+        guard let script = Projects.folderScript(typed) else { return nil }
+        let (host, api) = try route(machine)
+        let answer = if let api { try await host.run(script, on: api) } else { try await host.run(script) }
+        let path = answer.output.trimmingCharacters(in: .newlines)
+        guard answer.exitCode == 0, path.hasPrefix("/") else {
+            throw HostError.other("There is no folder \(typed) on \(Nicknames.shared.machine(machine)).")
+        }
+        return path
     }
 
     /// The attached page renames through its attachment (the answer updates
@@ -2064,6 +2090,15 @@ extension SessionController {
         }
         ShareStore.saveMachines(shared)
         sendShareOutbox()
+    }
+
+    /// The ranked agents: the share extension shows them first.
+    fileprivate func shareAgents() {
+        guard !machines.isEmpty else { return }
+        let agents = feed.picks.map { ShareStore.Agent(machine: $0.machine, session: $0.name, title: $0.title, place: $0.place) }
+        guard agents != sharedAgents else { return }
+        sharedAgents = agents
+        ShareStore.saveAgents(agents)
     }
 
     /// Large files the share extension left in the App Group: each job is

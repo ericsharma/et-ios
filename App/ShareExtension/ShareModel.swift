@@ -16,7 +16,8 @@ final class ShareModel {
         case sending
         /// Cancel waits for the send to stop before deleting its files.
         case cancelling
-        case sent(String)
+        /// Where the files are; `typed`: the session has their paths.
+        case sent(String, typed: Bool)
         case queued
         case failed(String)
     }
@@ -25,7 +26,9 @@ final class ShareModel {
     private(set) var files: [URL] = []
     private(set) var totalBytes: Int64 = 0
     private(set) var skipped = 0
-    let machines = ShareStore.loadMachines()
+    let machines: [ShareStore.Machine]
+    /// The agents in the order of E.T.'s Home when it was last open.
+    let agents: [ShareStore.Agent]
     var machine: ShareStore.Machine? {
         didSet {
             if machine != oldValue {
@@ -40,15 +43,22 @@ final class ShareModel {
     private(set) var sessions: [ShareStore.Session] = []
     private(set) var connecting = false
     private(set) var connectError: String?
+    /// The agent that was picked, but has ended.
+    private(set) var gone: String?
     private(set) var fraction: Double?
 
     @ObservationIgnored private var host: IrohHost?
     @ObservationIgnored private var hostFor: String?
+    /// `sessions` is the machine's answer, not the cache.
+    @ObservationIgnored private var listed = false
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let finish: () -> Void
 
     init(finish: @escaping () -> Void) {
         self.finish = finish
+        let machines = ShareStore.loadMachines()
+        self.machines = machines
+        agents = ShareStore.loadAgents().filter { agent in machines.contains { $0.name == agent.machine } }
     }
 
     var label: String { files.count == 1 ? files[0].lastPathComponent : "\(files.count) files" }
@@ -124,8 +134,30 @@ final class ShareModel {
 
     // MARK: - Machine and session
 
+    /// The agent that the session is, if E.T. ranked it.
+    var agent: ShareStore.Agent? {
+        agents.first { $0.machine == machine?.name && $0.session == session }
+    }
+
+    func pick(_ agent: ShareStore.Agent) {
+        machine = machines.first { $0.name == agent.machine }
+        session = agent.session
+        gone = nil
+        if listed { dropEnded() }
+    }
+
+    /// The list of agents can be old: one that ended is not sent to.
+    private func dropEnded() {
+        guard phase == .picking, let session, !sessions.contains(where: { $0.name == session }) else { return }
+        let title = agent?.title ?? session
+        machine = nil
+        gone = title
+    }
+
     /// Connects to the picked machine and lists its sessions now.
     private func connect() {
+        listed = false
+        gone = nil
         guard let machine else { return }
         sessions = machine.sessions
         connectError = nil
@@ -141,6 +173,8 @@ final class ShareModel {
                 let live = try await host.mmList(machine: nil)
                 guard self.machine == machine else { return }
                 sessions = live.map { ShareStore.Session(name: $0.name, title: $0.title) }
+                listed = true
+                dropEnded()
             } catch {
                 guard self.machine == machine else { return }
                 connectError = Self.describe(error)
@@ -179,7 +213,7 @@ final class ShareModel {
                     Task { @MainActor in self.fraction = fraction }
                 }
                 guard !Task.isCancelled else { return }
-                phase = .sent(sent.paths.joined(separator: "\n"))
+                phase = .sent(sent.paths.joined(separator: "\n"), typed: sent.typed)
                 try? await Task.sleep(for: .seconds(1.5))
                 close()
             } catch {

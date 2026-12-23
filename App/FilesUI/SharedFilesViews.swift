@@ -111,23 +111,56 @@ struct SharedFilePicker: View {
     }
 }
 
-/// Every machine's manymux sessions as picker rows, a section per machine.
-/// Shared Files and the Logbook's "Send to session…" use it.
+/// An agent that a file can go to.
+struct SessionPick: Identifiable, Hashable, Sendable {
+    let machine: String
+    let name: String
+    let title: String
+    /// "etd on trigkey".
+    let place: String
+    var id: String { machine + "/" + name }
+}
+
+extension EnvironmentValues {
+    /// The agents in the order of the iPhone's Home, for `SessionPickerRows`.
+    /// Empty (the Mac): only the machines and their sessions.
+    @Entry var rankedSessions: [SessionPick] = []
+}
+
+/// The ranked agents, then every machine's manymux sessions, a section per
+/// machine. Shared Files and the Logbook's "Send to session…" use it.
 struct SessionPickerRows: View {
     let machines: [MmMachine]
     let pick: (_ machine: String, _ session: String) -> Void
+    @Environment(\.rankedSessions) private var ranked
+    @State private var showAll = false
 
     var body: some View {
-        ForEach(machines.filter { !$0.sessions.isEmpty }) { machine in
-            Section(machine.name) {
-                ForEach(machine.sessions) { session in
-                    Button {
-                        pick(machine.name, session.name)
-                    } label: {
+        if !ranked.isEmpty {
+            Section("Agents") {
+                ForEach(ranked) { agent in
+                    Button { pick(agent.machine, agent.name) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(session.name).font(.body.monospaced())
-                            if !session.title.isEmpty {
-                                Text(session.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(agent.title).lineLimit(1)
+                            Text(agent.place).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                if !showAll { Button("All sessions…") { showAll = true }.foregroundStyle(.secondary) }
+            }
+        }
+        if showAll || ranked.isEmpty {
+            ForEach(machines.filter { !$0.sessions.isEmpty }) { machine in
+                Section(machine.name) {
+                    ForEach(machine.sessions) { session in
+                        Button {
+                            pick(machine.name, session.name)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(session.name).font(.body.monospaced())
+                                if !session.title.isEmpty {
+                                    Text(session.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
                             }
                         }
                     }

@@ -326,36 +326,15 @@ struct ReplySheet: View {
     @Environment(\.dismiss) private var dismiss
     let session: SessionController
     let request: ReplyRequest
-    @State private var text = ""
+    @State private var answer = Dictation()
     @State private var sending = false
-    @State private var voice = VoiceInput()
     @FocusState private var typing: Bool
-
-    private var listening: Bool { voice.state == .listening }
-    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
                 Text(request.ask.text).font(.headline).fixedSize(horizontal: false, vertical: true)
-                HStack(alignment: .bottom, spacing: 10) {
-                    TextField(listening ? "Listening…" : "Your answer", text: listening ? .constant(voice.text) : $text, axis: .vertical)
-                        .lineLimit(2...8)
-                        .focused($typing)
-                        .disabled(listening)
-                        .padding(10)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-                    Button { Task { await toggleMic() } } label: {
-                        Image(systemName: listening ? "stop.fill" : "mic.fill")
-                            .foregroundStyle(listening ? .white : Color(Theme.background))
-                            .frame(width: 44, height: 44)
-                            .background(listening ? Color.red : Theme.accent, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(voice.state == .stopping)
-                    .accessibilityLabel(listening ? "Stop" : "Dictate")
-                }
-                if let error = voice.error { Text(error).font(.caption).foregroundStyle(.red) }
+                DictationField(dictation: answer, placeholder: "Your answer", typing: $typing)
                 Spacer(minLength: 0)
             }
             .padding()
@@ -364,33 +343,25 @@ struct ReplySheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") { Task { await send() } }.disabled(sending || voice.state == .stopping || (empty && !listening))
+                    Button("Send") { Task { await send() } }
+                        .disabled(sending || answer.stopping || (answer.empty && !answer.listening))
                 }
             }
         }
         .presentationDetents([.medium, .large])
-        .task { if request.dictate { await toggleMic() } else { typing = true } }
-        .onDisappear { Task { _ = await voice.stop() } }
-    }
-
-    private func toggleMic() async {
-        if listening {
-            let heard = await voice.stop()
-            let fixed = Vocabulary.shared.correct(heard, mention: request.row.profile?.mention)
-            text = [text, fixed].filter { !$0.isEmpty }.joined(separator: " ")
-        } else {
-            Speaker.shared.stop()
-            typing = false
-            await voice.start(contextualStrings: Vocabulary.shared.contextualStrings, languageModel: Vocabulary.shared.languageModel)
+        .dictation(answer)
+        .task {
+            answer.mention = request.row.profile?.mention
+            if request.dictate { await answer.toggle() } else { typing = true }
         }
     }
 
     /// Send while listening ends the dictation first.
     private func send() async {
-        if listening { await toggleMic() }
-        guard !empty else { return }
+        await answer.finish()
+        guard !answer.empty else { return }
         sending = true
-        if await session.answer(request.row, request.ask, with: text) { dismiss() }
+        if await session.answer(request.row, request.ask, with: answer.text) { dismiss() }
         sending = false
     }
 }

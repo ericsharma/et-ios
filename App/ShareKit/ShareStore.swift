@@ -2,9 +2,11 @@ import Foundation
 
 /// What the iOS app and its share extension exchange through the App Group
 /// (PLAN-files F7): the machines to send to (from the app's last manymux
-/// refresh) and large files left for the app to send.
+/// refresh), the agents in the order of Home, and large files left for the
+/// app to send.
 ///
 ///   share/machines.json          [Machine]
+///   share/agents.json            [Agent]
 ///   outbox/<id>/job.json         Job
 ///   outbox/<id>/files/…          the files, as shared
 enum ShareStore {
@@ -28,6 +30,16 @@ enum ShareStore {
         var title: String
     }
 
+    /// An agent; the first is the one that needs the owner most.
+    struct Agent: Codable, Identifiable, Hashable, Sendable {
+        var machine: String
+        var session: String
+        var title: String
+        /// "etd on trigkey".
+        var place: String
+        var id: String { machine + "/" + session }
+    }
+
     struct Job: Codable, Sendable {
         var machine: String
         var session: String?
@@ -38,18 +50,24 @@ enum ShareStore {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
     }
 
-    // MARK: - Machines
+    // MARK: - Machines and agents
 
-    static func saveMachines(_ machines: [Machine]) {
-        guard let url = folder?.appendingPathComponent("share/machines.json") else { return }
+    static func saveMachines(_ machines: [Machine]) { save(machines, as: "machines") }
+    static func loadMachines() -> [Machine] { load("machines") }
+
+    static func saveAgents(_ agents: [Agent]) { save(agents, as: "agents") }
+    static func loadAgents() -> [Agent] { load("agents") }
+
+    private static func save(_ items: [some Encodable], as name: String) {
+        guard let url = folder?.appendingPathComponent("share/\(name).json") else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(machines).write(to: url, options: .atomic)
+        try? JSONEncoder().encode(items).write(to: url, options: .atomic)
     }
 
-    static func loadMachines() -> [Machine] {
-        guard let url = folder?.appendingPathComponent("share/machines.json"),
+    private static func load<Item: Decodable>(_ name: String) -> [Item] {
+        guard let url = folder?.appendingPathComponent("share/\(name).json"),
               let data = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([Machine].self, from: data)) ?? []
+        return (try? JSONDecoder().decode([Item].self, from: data)) ?? []
     }
 
     // MARK: - Outbox

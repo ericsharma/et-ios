@@ -1,10 +1,10 @@
 # PLAN-focus: open E.T. and see who needs you
 
 Dec 22, 2026 · design audit and plan for iPhone, then iPad and Mac.
-Status: P1 and P2 work (the owner tried them, Dec 22; P2 from the card on Home,
-the lock screen is not tried yet). P3 is built (Dec 22); the owner tries it
-before P4. The owner said yes to D1, D2 and D6 (with P1) and to D4 and D5 (with
-P2). D3 is decided after P3 is tried; D7 (§6) is open.
+Status: P1, P2 and P3 work (the owner tried them, Dec 22 and 23; P2 from the
+card on Home, the lock screen is not tried yet). P4 is built (Dec 23); the owner
+tries it before P5. The owner said yes to D1, D2 and D6 (with P1) and to D4 and
+D5 (with P2). D3 and D7 (§6) are open.
 
 The owner's words: the main view should be the agents, from most to least
 active. By machine can be a toggle. "I often find myself uselessly swiping to
@@ -143,7 +143,7 @@ Each step is one app build. The owner tries it before the next one starts.
 | P1 | **Ranked Home and swipe.** `ETCore`: a pure `AgentRank` (group, order, ring with the "asks goes next" rule) with tests. App: Home, By machine button, swipe, tabs and ⌘1–9 in the new order, session header with the title first, ranked list on a tap | F1 F2 F3 F4 F7 | app only | M | DONE |
 | P2 | **Question and answer.** etd: `ask` fields, the answer request, the question in the push. App: Yes / Reply / mic on the cards, buttons on the push, the "Next" bar | F5 F6 | etd release, deploys, app | L | DONE |
 | P3 | **Read view.** Transcript as a page, Terminal one tap away, live while the agent writes | F9 | app only | L | DONE |
-| P4 | **Start and send by project.** + with a project and a first prompt, `cwd` in `mmSpawn`; the share sheet and "Type into…" show the ranked agents first | F8 F10 | app only | M | proposed |
+| P4 | **Start and send by project.** + with a project and a first prompt, `cwd` in `mmSpawn`; the share sheet and "Type into…" show the ranked agents first | F8 F10 | app only | M | DONE |
 | P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | proposed |
 
 P1 comes first because it needs no etd release and it fixes the swiping. Until
@@ -169,6 +169,17 @@ size. Text typed or dictated goes into a message field on the page, not into the
 terminal's input line, which the page does not show. When the terminal shows a
 menu with numbered choices, the page says so and sends nothing. Only agents with
 a transcript (Claude) have the button.
+
+**P4 as built.** A project needs no setting: a script on each machine lists the
+git repositories in its home folder and when git last worked in them (0.05 to
+0.15 s). The project on the screen stays the picked one, also when its machine
+goes away: Start then waits, and never takes another project. The first prompt
+is part of the agent's command line, so it names the session until the agent
+sets a title. A prompt of one word, or one that starts with a dash, gets a space
+before it: it is never a subcommand or an option. The share sheet has the order
+of Home from the last time E.T. was open. Known limit: `mm checkpoint restore`
+leaves the first prompt out only for Claude; after a reboot, another agent that
+still ran gets its first prompt again.
 
 ### How the owner tests each step
 

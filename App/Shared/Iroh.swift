@@ -309,15 +309,17 @@ final class IrohHost: @unchecked Sendable {
 
     func mmList(machine: String?) async throws -> [MmSessionInfo] {
         try await mapped { try await host.mmList(machine: machine) }.map {
-            MmSessionInfo(name: $0.name, title: Manymux.cleanTitle($0.title), command: $0.command, attached: Int($0.attached),
+            MmSessionInfo(name: $0.name, title: AgentProfile.title(terminal: $0.title, command: $0.command),
+                          command: $0.command, attached: Int($0.attached),
                           idleSecs: Int($0.idleSecs), bells: Int($0.bells), started: Int($0.started),
                           cols: Int($0.cols), rows: Int($0.rows))
         }
     }
 
-    /// Starts a session; returns the name it got. `command` empty = login shell.
-    func mmSpawn(machine: String?, name: String?, command: [String], cols: Int, rows: Int) async throws -> String {
-        let spec = MmSpawn(name: name, command: command, cwd: nil, cols: UInt16(clamping: cols), rows: UInt16(clamping: rows))
+    /// Starts a session; returns the name it got. `command` empty = login
+    /// shell; `folder` nil = the home folder, else a full path.
+    func mmSpawn(machine: String?, name: String?, command: [String], folder: String? = nil, cols: Int, rows: Int) async throws -> String {
+        let spec = MmSpawn(name: name, command: command, cwd: folder, cols: UInt16(clamping: cols), rows: UInt16(clamping: rows))
         return try await mapped { try await host.mmSpawn(machine: machine, spec: spec) }
     }
 

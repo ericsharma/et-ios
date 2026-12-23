@@ -175,19 +175,29 @@ struct ClosedSessions: View {
     }
 }
 
-/// "+": machine, then Shell / an installed agent / a command, and an
-/// optional name (PLAN-multi-agent §4.2).
+/// "Another machine, folder or command…" in the + sheet: a machine, then
+/// Shell / an installed agent / a command, a folder and a name
+/// (PLAN-multi-agent §4.2).
 struct MmSpawnSheet: View {
-    @Environment(\.dismiss) private var dismiss
     let session: SessionController
     let agents: Agents?
+    /// It started: the + sheet closes.
+    let done: () -> Void
     @State private var machine = ""
     @State private var choice: SpawnChoice = .shell
     @State private var command = ""
+    @State private var folder = ""
     @State private var name = ""
+    @State private var starting = false
+    @State private var error: String?
+    @FocusState private var typing: Bool
+    @AppStorage(StartSheet.agentKey) private var agent = "claude"
+
+    private var prompt: Dictation { session.firstPrompt }
 
     private var arguments: [String] {
-        choice.launch ?? Manymux.splitCommand(command)
+        guard case .agent(let id) = choice else { return choice.launch ?? Manymux.splitCommand(command) }
+        return AgentLaunch.command(agent: id, launch: choice.launch ?? [], prompt: prompt.text)
     }
 
     var body: some View {
@@ -207,29 +217,56 @@ struct MmSpawnSheet: View {
                         .font(.body.monospaced())
                 }
             }
+            if case .agent = choice {
+                Section("What should it do?") {
+                    DictationField(dictation: prompt, placeholder: "Say it or type it", typing: $typing)
+                }
+            }
             Section {
-                TextField("Name (optional)", text: $name)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .font(.body.monospaced())
+                Group {
+                    TextField("Folder, e.g. ~/notes", text: $folder)
+                    TextField("Name (optional)", text: $name)
+                }
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .font(.body.monospaced())
             } footer: {
-                Text("Without a name, manymux names it after the command.")
+                Text("Without a folder it starts in the home folder. Without a name, manymux names it after the command.")
             }
         }
         .navigationTitle("New session")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Start") {
-                    let trimmed = name.trimmingCharacters(in: .whitespaces)
-                    session.spawnMm(machine: machine, name: trimmed.isEmpty ? nil : trimmed, command: arguments)
-                    dismiss()
+                if starting {
+                    ProgressView()
+                } else {
+                    Button("Start") { Task { await start() } }
+                        .disabled(machine.isEmpty || prompt.stopping || (choice == .command && arguments.isEmpty))
                 }
-                .disabled(machine.isEmpty || (choice == .command && arguments.isEmpty))
             }
         }
+        .startError($error)
         .onAppear {
-            if machine.isEmpty { machine = session.mmMachineName ?? session.machines.first?.name ?? "" }
+            guard machine.isEmpty else { return }
+            machine = session.mmMachineName ?? session.machines.first?.name ?? ""
+            // Words for an agent are there already.
+            if !prompt.empty || prompt.listening { choice = .agent(agent) }
+        }
+    }
+
+    private func start() async {
+        guard !starting else { return }
+        starting = true
+        defer { starting = false }
+        await prompt.finish()
+        let name = name.trimmingCharacters(in: .whitespaces)
+        do {
+            try await session.startMm(machine: machine, folder: session.folder(folder, on: machine), command: arguments,
+                                      name: name.isEmpty ? nil : name)
+            if case .agent = choice { prompt.text = "" }
+            done()
+        } catch {
+            self.error = session.startFailed(error)
         }
     }
 }

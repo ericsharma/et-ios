@@ -88,6 +88,18 @@ final class AgentFeed {
 
     func rows(in group: AgentGroup) -> [Row] { rows.filter { $0.group == group } }
 
+    /// The agents a file can go to, in this order.
+    var picks: [SessionPick] {
+        rows.filter { $0.isAgent && $0.group != .quiet }.map {
+            SessionPick(machine: $0.machine, name: $0.name, title: $0.displayTitle, place: $0.place)
+        }
+    }
+
+    /// Where agents ran, and when.
+    var folders: [FolderUse] {
+        logbook.sessions.map { FolderUse(machine: $0.key.machine, folder: $0.cwd, last: $0.last) }
+    }
+
     /// Everything that waits for an answer.
     var waiting: Int { rows(in: .asks).count + confirms.count + review.count }
 

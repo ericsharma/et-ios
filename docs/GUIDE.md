@@ -80,7 +80,9 @@ The toolbar adds **One line** (joins wrapped lines, handy for long commands), **
 
 Home ranks the sessions of every machine; a session is a tab, and two fingers move through them in that order. When another agent calls, it is one swipe left.
 
-- **New session (+ on Home or at the end of the tabs, ⌘T):** pick the machine and the agent or a shell.
+- **New agent (+ on Home or at the end of the tabs, ⌘T):** say or type what it must do, tap the project, tap **Start**. The projects are the git repositories in the home folders of your machines, the one used last first; each knows its machine and folder. The agent and the machine are below the list. With no words, the agent waits at its prompt. Close the sheet and your words are still there the next time. The first time in a folder, Claude asks in the terminal if you trust it.
+- **A shell, a command, or another folder:** + → **Another machine, folder or command…**
+- **Send a photo or a file from any app:** Share → **E.T.** → the agent. The order is the one of Home. The file goes to the agent's machine and its path stands at the prompt, without Enter: open E.T., add your words, send.
 - **Long-press a tab:** rename or end the session.
 - **Dots on tabs:** blue means new output, red means a bell.
 
@@ -103,7 +105,7 @@ On a full-width iPad, your windows live in a sidebar; the ▤ button hides it (t
 | --- | --- |
 | ⌘[ / ⌘] | Previous / next window |
 | ⌘1 … ⌘9 | Window by position |
-| ⌘T | New session |
+| ⌘T | New agent or session |
 | ⌘K | Open the editor |
 | ⌘\\ | Show or hide the sidebar |
 

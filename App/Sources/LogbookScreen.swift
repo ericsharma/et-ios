@@ -18,6 +18,7 @@ struct LogbookScreen: View {
             session.openMm(machine: entry.key.machine, name: entry.mmSession)
             done()
         }, done: done)
+        .environment(\.rankedSessions, session.feed.picks)
         .overlay(alignment: .bottom) {
             if let notice = logbook.notice {
                 Text(notice)

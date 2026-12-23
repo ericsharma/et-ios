@@ -13,20 +13,29 @@ extension AgentProfile {
         agentProfiles().first { $0.id == id }
     }
 
-    /// The first profile whose program runs here or starts the command, or
-    /// whose id or program is in the name, or whose id is in the command or
-    /// title. A window that runs an agent over ssh shows "ssh", so the name
-    /// and title matter too. ("agy" sessions are named "agy", "agy2", …)
+    /// The profile whose program runs here or starts the command. Else the
+    /// first whose id or program is in the name, or whose id is in the command
+    /// or title. A window that runs an agent over ssh shows "ssh", so the name
+    /// and title matter too. ("agy" sessions are named "agy", "agy2", …) The
+    /// program goes first: a first prompt can name another agent.
     static func matching(currentCommand: String = "", command: String = "", name: String, title: String) -> AgentProfile? {
         let program = command.isEmpty ? "" : Manymux.programName(command)
-        return agentProfiles().first { profile in
-            profile.processes.contains(currentCommand)
-                || profile.processes.contains(program)
-                || profile.processes.contains { name.lowercased().hasPrefix($0) }
+        let profiles = agentProfiles()
+        return profiles.first { $0.processes.contains(currentCommand) || $0.processes.contains(program) } ?? profiles.first { profile in
+            profile.processes.contains { name.lowercased().hasPrefix($0) }
                 || command.localizedCaseInsensitiveContains(profile.id)
                 || name.localizedCaseInsensitiveContains(profile.id)
                 || title.localizedCaseInsensitiveContains(profile.id)
         }
+    }
+
+    /// What a session's terminal says. A program that sets no title shows its
+    /// command line there; an agent's says what it must do.
+    static func title(terminal: String, command: String) -> String {
+        guard terminal == command,
+              let prompt = agentProfiles().lazy.compactMap({ AgentLaunch.prompt(in: command, launch: $0.launch) }).first
+        else { return Manymux.cleanTitle(terminal) }
+        return prompt
     }
 
     /// "Claude" for "Claude Code", "Gemini" for "Gemini CLI".

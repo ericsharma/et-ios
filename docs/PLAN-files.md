@@ -92,7 +92,7 @@ Response::Delivered { paths: Vec<String>, typed: bool }
 ### 4.5 Apps (phase 1)
 
 - **iOS session**: the key row's file/photo action and "Open in E.T." use `Link.send` with the window's machine and session. Any file type, any size. Images to a Claude session can still use `attachment.paste` (inline image); everything else is a send + typed path. The `~/.cache/et-uploads` code goes.
-- **iOS share sheet** (share extension, App Group): pick a machine, then optionally a session. Short files are sent by the extension. A large file is handed to the app through the App Group, and the app sends it.
+- **iOS share sheet** (share extension, App Group): pick an agent (in the order of Home, PLAN-focus P4), or a machine and then optionally a session. Short files are sent by the extension. A large file is handed to the app through the App Group, and the app sends it.
 - **Mac**: a drop on a terminal = send to that session; a drop on a sidebar machine = send to the machine, show the path with a **Copy** button. File → **Send File…** (⇧⌘S).
 
 ### 4.6 Phase 2: phone and iPad as receivers

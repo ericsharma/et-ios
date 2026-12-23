@@ -1,13 +1,15 @@
 import SwiftUI
 
-/// The share sheet: the files, a machine, then optionally a session.
+/// The share sheet: the files, then the agents; or a machine and, if wanted,
+/// a session on it.
 struct ShareView: View {
     @Bindable var model: ShareModel
+    @State private var showAll = false
 
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("Send to a machine")
+                .navigationTitle(model.agents.isEmpty ? "Send to a machine" : "Send to an agent")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -43,10 +45,11 @@ struct ShareView: View {
             .padding(32)
         case .cancelling:
             ProgressView("Cancelling…").padding(32)
-        case .sent(let paths):
+        case .sent(let paths, let typed):
             VStack(spacing: 10) {
                 Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.green)
-                Text(model.session == nil ? "Sent" : "Sent, path typed into \(model.session ?? "")")
+                Text(typed ? "Sent. Its path is at the prompt of “\(model.agent?.title ?? model.session ?? "the session")”." : "Sent")
+                    .multilineTextAlignment(.center)
                 Text(paths).font(.caption.monospaced()).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(32)
@@ -86,35 +89,57 @@ struct ShareView: View {
                 }
             }
 
-            Section("Machine") {
-                if model.machines.isEmpty {
-                    Text("Open E.T. once and connect, so it can list your machines here.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(model.machines) { machine in
-                    choice(machine.name, selected: model.machine == machine) { model.machine = machine }
+            if !model.agents.isEmpty {
+                Section {
+                    ForEach(model.agents) { agent in
+                        choice(agent.title, detail: agent.place, selected: model.agent == agent) { model.pick(agent) }
+                    }
+                    if !showAll { Button("Another session or machine…") { withAnimation { showAll = true } } }
+                } header: {
+                    Text("Agent")
+                } footer: {
+                    if !showAll { sessionFooter }
                 }
             }
+            if showAll || model.agents.isEmpty { machines }
+        }
+    }
 
-            if let machine = model.machine {
-                Section {
-                    choice("No session", detail: "Only ~/etd-downloads", selected: model.session == nil) { model.session = nil }
-                    ForEach(model.sessions, id: \.name) { session in
-                        choice(session.name, detail: session.title.isEmpty ? nil : session.title,
-                               selected: model.session == session.name) { model.session = session.name }
-                    }
-                } header: {
-                    HStack {
-                        Text("Session on \(machine.name)")
-                        if model.connecting { ProgressView().controlSize(.mini) }
-                    }
-                } footer: {
-                    if let error = model.connectError {
-                        Text(error).foregroundStyle(.orange)
-                    } else {
-                        Text("In a session, the path is typed at the prompt (no Enter).")
-                    }
+    @ViewBuilder private var sessionFooter: some View {
+        if let gone = model.gone {
+            Text("\(gone) does not run any more.").foregroundStyle(.orange)
+        } else if let error = model.connectError {
+            Text(error).foregroundStyle(.orange)
+        } else {
+            Text("In a session, the path is typed at the prompt (no Enter).")
+        }
+    }
+
+    @ViewBuilder private var machines: some View {
+        Section("Machine") {
+            if model.machines.isEmpty {
+                Text("Open E.T. once and connect, so it can list your machines here.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(model.machines) { machine in
+                choice(machine.name, selected: model.machine == machine) { model.machine = machine }
+            }
+        }
+
+        if let machine = model.machine {
+            Section {
+                choice("No session", detail: "Only ~/etd-downloads", selected: model.session == nil) { model.session = nil }
+                ForEach(model.sessions, id: \.name) { session in
+                    choice(session.name, detail: session.title.isEmpty ? nil : session.title,
+                           selected: model.session == session.name) { model.session = session.name }
                 }
+            } header: {
+                HStack {
+                    Text("Session on \(machine.name)")
+                    if model.connecting { ProgressView().controlSize(.mini) }
+                }
+            } footer: {
+                sessionFooter
             }
         }
     }
