@@ -40,13 +40,14 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     var updated: UInt64
     var refs: [String]?
     var notes: [BoardNote]?
-    /// PLAN-autopilot: may run on its own; goes first; worktree branch.
+    /// PLAN-autopilot: may run on its own; goes first; worktree branch; required abilities.
     var auto: Bool?
     var priority: Bool?
     var branch: String?
+    var needs: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch
+        case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs
         case forWho = "for"
     }
 
@@ -113,7 +114,7 @@ struct BoardUsage: Decodable, Hashable, Sendable {
     var resets: UInt64?
 }
 
-/// A machine as Autopilot sees it (PLAN-autopilot §3.1).
+/// A machine as Autopilot sees it (PLAN-autopilot §3.1, Board #118).
 struct AutopilotMachine: Decodable, Hashable, Sendable, Identifiable {
     var machine: String
     var slots: Int
@@ -122,6 +123,8 @@ struct AutopilotMachine: Decodable, Hashable, Sendable, Identifiable {
     var weekly: BoardUsage?
     var pausedUntil: UInt64?
     var why: String?
+    /// One-line summary of what this machine can do (`etd machines`).
+    var abilitiesText: String? = nil
 
     var id: String { machine }
 
@@ -129,6 +132,7 @@ struct AutopilotMachine: Decodable, Hashable, Sendable, Identifiable {
         case machine, slots, running, weekly, why
         case fiveHour = "five_hour"
         case pausedUntil = "paused_until"
+        case abilitiesText = "abilities_text"
     }
 }
 
@@ -219,6 +223,7 @@ struct BoardReply: Decodable, Sendable {
     var machines: [AutopilotMachine]?
     var approvals: [AutopilotApproval]?
     var next: UInt32?
+    var nextWhy: String? = nil
     var agents: [BoardAgent]?
     var open: Int?
     var unread: Int?
@@ -239,6 +244,7 @@ struct BoardReply: Decodable, Sendable {
     enum CodingKeys: String, CodingKey {
         case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, repos
         case review, autopilot, on, machines, approvals, next, confirms
+        case nextWhy = "next_why"
         case forYou = "for_you"
     }
 }

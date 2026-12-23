@@ -557,6 +557,7 @@ private struct TaskPage: View {
         if let why = task.status.why { parts.append(why) }
         parts.append("for \(task.forWho)")
         if let project = task.project, !project.isEmpty { parts.append(project) }
+        if let needs = task.needs, !needs.isEmpty { parts.append("needs " + needs.joined(separator: ", ")) }
         parts.append("from \(task.by), \(boardAgo(task.created))")
         return parts.joined(separator: " · ")
     }
@@ -593,7 +594,8 @@ private struct AutopilotCard: View {
                 Text(machineLine(machine)).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
             }
             if let next = autopilot.next {
-                Text("Next: #\(next)").font(.caption)
+                let why = autopilot.nextWhy.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
+                Text("Next: #\(next)\(why)").font(.caption)
             }
         }
     }
@@ -627,6 +629,9 @@ private struct AutopilotPage: View {
                 ForEach(autopilot?.machines ?? []) { machine in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(machineLine(machine)).font(.body.monospaced()).textSelection(.enabled)
+                        if let abilities = machine.abilitiesText, !abilities.isEmpty {
+                            Text(abilities).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
                         if !machine.running.isEmpty {
                             Text("Running " + machine.running.map { "#\($0)" }.joined(separator: ", ")).font(.caption)
                         }
