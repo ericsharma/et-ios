@@ -61,6 +61,9 @@ final class Fleet {
     private var mmHostErrors: [String: String] = [:]
     private var mmConnecting: Set<String> = []
     private var mmLastTry: [String: Date] = [:]
+    /// When this app paired with its Mac's etd (Setup, Join): the other
+    /// machines hear of it a moment later (NewDeviceRetry).
+    private var pairedAt: Date?
     private var feeds: [String: MmEventFeed] = [:]
     private var tasks: [Task<Void, Never>] = []
     private var networkLoaded: Date?
@@ -98,6 +101,7 @@ final class Fleet {
         server.irohEndpointId = endpointId
         server.irohRelayURL = relayURL
         save(server)
+        pairedAt = Date()
         connect()
     }
 
@@ -408,7 +412,7 @@ final class Fleet {
             Task {
                 defer { self.mmConnecting.remove(name) }
                 do {
-                    let host = try await IrohLink.shared.connect(endpointId: member.endpointId, relayURL: member.relayUrls.first)
+                    let host = try await self.connectMember(member, hub: hub)
                     let hostName = try await host.hostName()
                     guard self.hubHost === hub, self.networkMachines.contains(member) else {
                         await host.close()
@@ -431,7 +435,25 @@ final class Fleet {
                 } catch {
                     self.log.add("\(name): \(error)")
                     self.mmHostErrors[name] = Self.describe(error)
+                    // Its row says "Connecting…" until it is listed again.
+                    self.scheduleRefresh(name)
                 }
+            }
+        }
+    }
+
+    /// Right after this app pairs, a machine that hasn't heard of it yet
+    /// refuses it as not paired: ask again (NewDeviceRetry, Board #105).
+    private func connectMember(_ member: NetMember, hub: IrohHost) async throws -> IrohHost {
+        let first = Date()
+        let pairedAgo = pairedAt.map { first.timeIntervalSince($0) }
+        while true {
+            do {
+                return try await IrohLink.shared.connect(endpointId: member.endpointId, relayURL: member.relayUrls.first)
+            } catch HostError.notPaired where hubHost === hub
+                && NewDeviceRetry.askAgain(pairedAgo: pairedAgo, asking: Date().timeIntervalSince(first)) {
+                log.add("\(member.name): not paired yet (this app is new to it); asking again")
+                try await Task.sleep(for: .seconds(NewDeviceRetry.interval))
             }
         }
     }
@@ -462,6 +484,7 @@ final class Fleet {
             log.add("machines: \(error)")
         }
         let routes = names.map { name in Result { try route(name) } }
+        let connecting = mmConnecting
         let listed = await withTaskGroup(of: (Int, MmMachine).self) { group in
             for (i, name) in names.enumerated() {
                 let route = routes[i]
@@ -470,7 +493,7 @@ final class Fleet {
                         let (host, machine) = try route.get()
                         return (i, MmMachine(name: name, sessions: try await host.mmList(machine: machine)))
                     } catch {
-                        return (i, MmMachine(name: name, sessions: [], error: Self.describe(error)))
+                        return (i, Self.unlisted(name, error, connecting: connecting.contains(name)))
                     }
                 }
             }
@@ -494,11 +517,17 @@ final class Fleet {
             let (target, machine) = try route(name)
             listed = MmMachine(name: name, sessions: try await target.mmList(machine: machine))
         } catch {
-            listed = MmMachine(name: name, sessions: [], error: Self.describe(error))
+            listed = Self.unlisted(name, error, connecting: mmConnecting.contains(name))
         }
         guard hubHost === host, let i = machines.firstIndex(where: { $0.name == name }) else { return }
         if machines[i] != listed { machines[i] = listed }
         updateBadge()
+    }
+
+    /// A machine that couldn't be listed: "Connecting…" while its own
+    /// connection is being made (no error yet), else why.
+    nonisolated private static func unlisted(_ name: String, _ error: any Error, connecting: Bool) -> MmMachine {
+        MmMachine(name: name, sessions: [], error: connecting ? nil : describe(error), connecting: connecting)
     }
 
     /// Events come in bursts (title changes); one list a second is enough.

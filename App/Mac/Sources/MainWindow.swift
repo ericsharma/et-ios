@@ -176,7 +176,9 @@ struct Sidebar: View {
                 // A machine with no sessions is just its header: still a
                 // place to drop files.
                 Section {
-                    if let error = machine.error {
+                    if machine.connecting {
+                        Text("Connecting…").font(.caption).foregroundStyle(.secondary)
+                    } else if let error = machine.error {
                         Text(error).font(.caption).foregroundStyle(.red).lineLimit(3)
                     }
                     ForEach(machine.sessions) { info in
