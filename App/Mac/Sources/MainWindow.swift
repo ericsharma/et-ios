@@ -392,6 +392,8 @@ struct TerminalScreen: View {
                 Color(nsColor: Theme.background)
                 if let terminal {
                     TerminalPane(terminal: terminal)
+                        // Another terminal needs its own container.
+                        .id(ObjectIdentifier(terminal))
                     overlay(for: terminal)
                     TerminalSends(ref: terminal.ref)
                     ListeningBubble(terminal: terminal, voice: voice)
@@ -401,14 +403,13 @@ struct TerminalScreen: View {
                 InputBar(terminal: terminal, voice: voice)
             }
         }
-        .onAppear {
-            guard let selection else { return }
-            let t = fleet.terminal(for: selection)
-            t.isVisible = true
-            t.view.onSwipe = step
-            terminal = t
-        }
+        .onAppear { show() }
         .onDisappear { terminal?.isVisible = false }
+        // `exit`, then a new session of the same name: the selection stays the
+        // same, so nothing else replaces the ended terminal.
+        .onChange(of: selection.flatMap { fleet.info(for: $0)?.started }) { _, started in
+            if started != nil, case .ended? = terminal?.status { show() }
+        }
         // A rename from the menu or another client: keep showing it.
         .onChange(of: terminal?.ref) { _, ref in
             if let ref, ref != selection { selection = ref }
@@ -416,6 +417,15 @@ struct TerminalScreen: View {
         .onChange(of: fleet.phase) { _, phase in
             if phase == .ready, let terminal, !terminal.isAttached, terminal.status != .ended(0) { fleet.reattach(terminal) }
         }
+    }
+
+    private func show() {
+        guard let selection else { return }
+        terminal?.isVisible = false
+        let t = fleet.terminal(for: selection)
+        t.isVisible = true
+        t.view.onSwipe = step
+        terminal = t
     }
 
     @ViewBuilder private func overlay(for terminal: SessionTerminal) -> some View {
