@@ -184,7 +184,7 @@ final class AppModel {
                 save(server)
                 pendingPairing = nil
                 pairingStatus = nil
-                connect(server)
+                connect(server, pairedAt: Date())
             } catch {
                 log.add("Pairing failed: \(error)")
                 pairingStatus = "Pairing failed: \(SessionController.describe(error, server: ServerConfig(host: pending.ticket.hostName)))"
@@ -246,11 +246,12 @@ final class AppModel {
 
     // MARK: - Session
 
-    func connect(_ server: ServerConfig) {
+    /// `pairedAt`: when this device just paired with it (NewDeviceRetry).
+    func connect(_ server: ServerConfig, pairedAt: Date? = nil) {
         session?.disconnect()
         activeServerID = server.id
         UserDefaults.standard.set(server.id.uuidString, forKey: "lastServerID")
-        let session = SessionController(server: server, log: log)
+        let session = SessionController(server: server, log: log, pairedAt: pairedAt)
         self.session = session
         session.connect()
     }

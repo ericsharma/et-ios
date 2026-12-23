@@ -15,9 +15,11 @@ struct MachinesView: View {
             if let missing = session.mmMissing {
                 ClosedSessions(session: session, checkpoint: missing.checkpoint, closed: missing.sessions)
             }
-            ForEach(session.machines.filter { $0.error != nil || !$0.sessions.isEmpty }) { machine in
+            ForEach(session.machines.filter { $0.error != nil || $0.connecting || !$0.sessions.isEmpty }) { machine in
                 Section {
-                    if let error = machine.error {
+                    if machine.connecting {
+                        Text("Connecting…").font(.footnote).foregroundStyle(.secondary)
+                    } else if let error = machine.error {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
                     ForEach(session.feed.rows.filter { $0.machine == machine.name }) { row in
@@ -35,7 +37,7 @@ struct MachinesView: View {
                 }
             }
             // Machines with nothing running: one line, not a section each.
-            let idle = session.machines.filter { $0.error == nil && $0.sessions.isEmpty }
+            let idle = session.machines.filter { $0.error == nil && !$0.connecting && $0.sessions.isEmpty }
             if !idle.isEmpty {
                 Section {
                 } footer: {

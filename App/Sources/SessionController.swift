@@ -222,10 +222,14 @@ final class SessionController {
     @ObservationIgnored private var mmHostErrors: [String: String] = [:]
     @ObservationIgnored private var mmConnecting: Set<String> = []
     @ObservationIgnored private var mmLastTry: [String: Date] = [:]
+    /// When this device paired with the hub (confirmPairing): the network's
+    /// other machines hear of it a moment later (NewDeviceRetry).
+    private let pairedAt: Date?
 
-    init(server: ServerConfig, log: DebugLog) {
+    init(server: ServerConfig, log: DebugLog, pairedAt: Date? = nil) {
         self.server = server
         self.log = log
+        self.pairedAt = pairedAt
         if let saved = UserDefaults.standard.dictionary(forKey: presetKey) as? [String: String] {
             presetChoices = saved.compactMapValues(KeyPreset.init(rawValue:))
         }
@@ -1234,7 +1238,7 @@ extension SessionController {
         isReconnecting = false
         reconnectStarted = nil
         reconnectAttempt = 0
-        log.add("Ready: manymux on \(machines.map { "\($0.name) (\($0.error == nil ? "\($0.sessions.count)" : "error"))" }.joined(separator: ", "))")
+        log.add("Ready: manymux on \(machines.map { "\($0.name) (\($0.connecting ? "connecting" : $0.error == nil ? "\($0.sessions.count)" : "error"))" }.joined(separator: ", "))")
         tasks.append(Task { [weak self] in
             let error = await host.waitClosed()
             self?.mmConnectionEnded(host, error: error)
@@ -1316,7 +1320,7 @@ extension SessionController {
             Task {
                 defer { self.mmConnecting.remove(name) }
                 do {
-                    let host = try await IrohLink.shared.connect(endpointId: member.endpointId, relayURL: member.relayUrls.first)
+                    let host = try await self.connectMember(member, hub: hub)
                     let hostName = try await host.hostName()
                     guard self.connection === hub, self.networkMachines.contains(member) else {
                         await host.close()
@@ -1340,7 +1344,25 @@ extension SessionController {
                 } catch {
                     self.log.add("\(name): \(error)")
                     self.mmHostErrors[name] = Self.describeMm(error)
+                    // Its row says "Connecting…" until it is listed again.
+                    self.scheduleMmRefresh(name)
                 }
+            }
+        }
+    }
+
+    /// Right after this device pairs, a machine that hasn't heard of it yet
+    /// refuses it as not paired: ask again (NewDeviceRetry, Board #116).
+    private func connectMember(_ member: NetMember, hub: IrohHost) async throws -> IrohHost {
+        let first = Date()
+        let pairedAgo = pairedAt.map { first.timeIntervalSince($0) }
+        while true {
+            do {
+                return try await IrohLink.shared.connect(endpointId: member.endpointId, relayURL: member.relayUrls.first)
+            } catch HostError.notPaired where connection === hub
+                && NewDeviceRetry.askAgain(pairedAgo: pairedAgo, asking: Date().timeIntervalSince(first)) {
+                log.add("\(member.name): not paired yet (this device is new to it); asking again")
+                try await Task.sleep(for: .seconds(NewDeviceRetry.interval))
             }
         }
     }
@@ -1357,7 +1379,7 @@ extension SessionController {
 
     /// Dictation names: git repos and files on every machine.
     private func discoverMmVocabulary() async {
-        let names = machines.filter { $0.error == nil }.map(\.name)
+        let names = machines.filter { $0.error == nil && !$0.connecting }.map(\.name)
         guard !names.isEmpty else { return }
         Vocabulary.shared.setDiscoveryStatus("Searching \(names.joined(separator: ", "))…")
         let script = VocabDiscovery.searchScript
@@ -1403,6 +1425,7 @@ extension SessionController {
             log.add("manymux machines: \(error)")
         }
         let routes = names.map { name in Result { try route(name) } }
+        let connecting = mmConnecting
         let listed = await withTaskGroup(of: (Int, MmMachine).self) { group in
             for (i, name) in names.enumerated() {
                 let route = routes[i]
@@ -1412,7 +1435,7 @@ extension SessionController {
                         let (host, machine) = try route.get()
                         return (i, MmMachine(name: name, sessions: try await host.mmList(machine: machine)))
                     } catch {
-                        return (i, MmMachine(name: name, sessions: [], error: Self.listError(error, direct: direct)))
+                        return (i, Self.unlisted(name, error, direct: direct, connecting: connecting.contains(name)))
                     }
                 }
             }
@@ -1441,12 +1464,18 @@ extension SessionController {
             let (target, machine) = try route(name)
             listed = MmMachine(name: name, sessions: try await target.mmList(machine: machine))
         } catch {
-            listed = MmMachine(name: name, sessions: [], error: Self.listError(error, direct: direct))
+            listed = Self.unlisted(name, error, direct: direct, connecting: mmConnecting.contains(name))
         }
         guard connection === host, let i = machines.firstIndex(where: { $0.name == name }) else { return }
         if machines[i] != listed { machines[i] = listed }
         syncPages()
         publishForShare()
+    }
+
+    /// A machine that couldn't be listed: "Connecting…" while its own
+    /// connection is being made (no error yet), else why.
+    nonisolated private static func unlisted(_ name: String, _ error: any Error, direct: Bool, connecting: Bool) -> MmMachine {
+        MmMachine(name: name, sessions: [], error: connecting ? nil : listError(error, direct: direct), connecting: connecting)
     }
 
     nonisolated private static func listError(_ error: any Error, direct: Bool) -> String {
@@ -1465,7 +1494,7 @@ extension SessionController {
             }
         }
         // A machine not answering lists no sessions; its own may still run.
-        let unanswered = Set(machines.filter { $0.error != nil }.map(\.name))
+        let unanswered = Set(machines.filter { $0.error != nil || $0.connecting }.map(\.name))
         if let checkpoint = MmCheckpoint(show: output) {
             mmCheckpointUnread = false
             mmClosed.formIntersection(checkpoint.targets)
