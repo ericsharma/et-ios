@@ -177,9 +177,10 @@ goes away: Start then waits, and never takes another project. The first prompt
 is part of the agent's command line, so it names the session until the agent
 sets a title. A prompt of one word, or one that starts with a dash, gets a space
 before it: it is never a subcommand or an option. The share sheet has the order
-of Home from the last time E.T. was open. Known limit: `mm checkpoint restore`
-leaves the first prompt out only for Claude; after a reboot, another agent that
-still ran gets its first prompt again.
+of Home from the last time E.T. was open. After a restart of a machine,
+`mm checkpoint restore` leaves the first prompt out and each agent continues its
+last conversation in that folder (Board #130, nixos-config `71e9d2e`; before
+that, only Claude did).
 
 ### How the owner tests each step
 
