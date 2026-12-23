@@ -1,7 +1,8 @@
 /// The network's machines hear of a new device (this app, right after it
-/// pairs with its Mac's etd) a moment after it pairs, and refuse it as not
-/// paired until then. The app asks again for a while, "Connecting…"
-/// meanwhile, instead of showing that refusal (Board #105).
+/// pairs with its Mac's etd, or the phone right after it pairs with the
+/// hub) a moment after it pairs, and refuse it as not paired until then.
+/// The app asks again for a while, "Connecting…" meanwhile, instead of
+/// showing that refusal (Board #105, #116).
 public enum NewDeviceRetry {
     /// Seconds between asks.
     public static let interval: Double = 1.5
