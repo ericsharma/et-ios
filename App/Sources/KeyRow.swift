@@ -1,3 +1,4 @@
+import ETCore
 import EtLink
 import GameController
 import PhotosUI
@@ -418,8 +419,7 @@ struct ComposeSheet: View {
     @State private var learned: [String] = []
     /// The text before Tighten rewrote it, for Undo.
     @State private var beforeTighten: String?
-    @State private var tightenTask: Task<Void, Never>?
-    @State private var tightenStarted: Date?
+    @State private var tightening = CurrentRun()
     @State private var tightenError: String?
     /// Why nothing was sent; the text stays.
     @State private var notSent: String?
@@ -466,7 +466,7 @@ struct ComposeSheet: View {
         }
         .presentationDetents([.medium, .large])
         .onAppear { focused = true }
-        .onDisappear { tightenTask?.cancel() }
+        .onDisappear { tightening.cancel() }
         .onChange(of: session.state) { _, state in if state == .connected { notSent = nil } }
         .task(id: text) {
             // Debounced: offer names once typing pauses. A rewrite isn't a
@@ -517,7 +517,7 @@ struct ComposeSheet: View {
     /// concise message; Undo brings the original back.
     private var tightenBar: some View {
         HStack(spacing: 10) {
-            if let tightenStarted {
+            if let tightenStarted = tightening.started {
                 ProgressView().controlSize(.small)
                 TimelineView(.periodic(from: tightenStarted, by: 1)) { context in
                     Text("Tightening on \(SummarySettings.provider.label)… \(Int(context.date.timeIntervalSince(tightenStarted))) s")
@@ -557,17 +557,12 @@ struct ComposeSheet: View {
     private func tighten() {
         let original = text
         tightenError = nil
-        tightenStarted = Date()
         var system = TightenPrompt.system(session.preset(for: page).profile ?? session.copilotAgent(for: page))
         let names = Vocabulary.shared.keepNames
         if !names.isEmpty {
             system += "\n\nNames to keep spelled exactly as written here: " + names.joined(separator: ", ")
         }
-        tightenTask = Task {
-            defer {
-                tightenTask = nil
-                tightenStarted = nil
-            }
+        tightening.start {
             do {
                 // Output is never longer than the input; ~3 chars a token.
                 let answer = try await session.complete(system: system, user: original,
@@ -585,13 +580,11 @@ struct ComposeSheet: View {
     }
 
     private func cancelTighten() {
-        tightenTask?.cancel()
-        tightenTask = nil
-        tightenStarted = nil
+        tightening.cancel()
     }
 
     private func send(pressEnter: Bool) {
-        tightenTask?.cancel()
+        tightening.cancel()
         let menu = session.isReading(page) && page.terminal.showsMenu
         guard !menu, session.sendComposed(text, to: page, pressEnter: pressEnter) else {
             notSent = menu ? "A menu is open in the terminal: nothing was sent."

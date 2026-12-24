@@ -207,9 +207,9 @@ struct SessionView: View {
     /// Brief message under the header (e.g. no "Next:" to read).
     @State private var notice: String?
     @State private var showReadAloud = false
-    /// A running "hold the speaker" summary, and when it started.
-    @State private var summaryTask: Task<Void, Never>?
-    @State private var summaryStarted: Date?
+    /// The speaker's work: a summary of the last reply ("hold the
+    /// speaker"), or the voice of a "Next:" line.
+    @State private var speakerRun = CurrentRun()
     @State private var voice = VoiceInput()
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// Remembered. The split view needs it from the start: set when it
@@ -491,7 +491,7 @@ struct SessionView: View {
     /// last reply on the summary model, then read that. Tap again to stop
     /// or cancel.
     private var speakerButton: some View {
-        let busy = summaryTask != nil
+        let busy = speakerRun.isRunning
         return Group {
             if busy {
                 ProgressView().frame(width: 24, height: 24)
@@ -511,25 +511,18 @@ struct SessionView: View {
     }
 
     private func speakerTapped() {
-        if let task = summaryTask {
-            task.cancel()
-            summaryTask = nil
-            summaryStarted = nil
+        if speakerRun.isRunning {
+            speakerRun.cancel()
             return
         }
         speakNext()
     }
 
     private func summarizeReply() {
-        guard summaryTask == nil, let page = session.currentWindow else { return }
+        guard !speakerRun.isRunning, let page = session.currentWindow else { return }
         Speaker.shared.stop()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        summaryStarted = Date()
-        summaryTask = Task {
-            defer {
-                summaryTask = nil
-                summaryStarted = nil
-            }
+        speakerRun.start {
             do {
                 let summary = try await session.summarizeLastReply(in: page)
                 guard !Task.isCancelled else { return }
@@ -560,11 +553,10 @@ struct SessionView: View {
             Speaker.shared.stop()
             return
         }
-        guard summaryTask == nil, let page = session.currentWindow else { return }
-        // Under summaryTask so the button spins while the voice is fetched
-        // (about a second) and a tap cancels it.
-        summaryTask = Task {
-            defer { summaryTask = nil }
+        guard !speakerRun.isRunning, let page = session.currentWindow else { return }
+        // Under speakerRun so the button spins while the voice is fetched
+        // (about a second) and a tap cancels it; no "Summarizing" toast.
+        speakerRun.start(timed: false) {
             if let next = await session.nextStep(in: page) {
                 await session.say(next)
             } else {
@@ -709,7 +701,7 @@ struct SessionView: View {
                         .toast(tint: Theme.accent)
                 }
                 .buttonStyle(.plain)
-            } else if let started = summaryStarted {
+            } else if let started = speakerRun.started {
                 TimelineView(.periodic(from: started, by: 1)) { context in
                     Label("Summarizing Claude's reply… \(Int(context.date.timeIntervalSince(started))) s · tap 🔊 to cancel",
                           systemImage: "text.badge.checkmark")
@@ -736,7 +728,7 @@ struct SessionView: View {
 
     /// Changes whenever the toast does, for its animation.
     private var toastKey: String {
-        [session.state == .connected ? "" : "state", session.bellBanner?.name ?? "", summaryStarted == nil ? "" : "summary",
+        [session.state == .connected ? "" : "state", session.bellBanner?.name ?? "", speakerRun.started == nil ? "" : "summary",
          session.uploadStatus ?? "", notice ?? "", session.mmNotice ?? ""].joined(separator: "|")
     }
 

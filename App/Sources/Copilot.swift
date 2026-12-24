@@ -45,8 +45,7 @@ struct CopilotView: View {
     @State private var expanded: Set<String> = []
     @State private var instruction = ""
     @State private var output: Output?
-    @State private var task: Task<Void, Never>?
-    @State private var started: Date?
+    @State private var asking = CurrentRun()
     @FocusState private var editing: Bool
     /// Ask was tapped with no question: the box asks for one.
     @State private var askHint = false
@@ -70,7 +69,7 @@ struct CopilotView: View {
         .background(Color(Theme.background))
         // Each visit: cached steps at once, then refreshed (ticks kept).
         .task(id: page.id) { await load() }
-        .onDisappear { task?.cancel() }
+        .onDisappear { asking.cancel() }
         .onChange(of: session.copilotDictation) { _, heard in
             guard let heard, !heard.isEmpty else { return }
             session.copilotDictation = nil
@@ -245,7 +244,7 @@ struct CopilotView: View {
         VStack(spacing: 10) {
             if !elsewhere.isEmpty { poolBar }
             if let output { outputView(output) }
-            if let started {
+            if let started = asking.started {
                 TimelineView(.periodic(from: started, by: 1)) { context in
                     HStack {
                         ProgressView()
@@ -386,7 +385,7 @@ struct CopilotView: View {
 
     private func run(_ action: Action) {
         let groups = pool
-        guard !groups.isEmpty, task == nil else { return }
+        guard !groups.isEmpty, !asking.isRunning else { return }
         let ask = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         if action == .ask, ask.isEmpty {
             // Nothing to ask yet: type it, or tap the mic and say it.
@@ -425,12 +424,7 @@ struct CopilotView: View {
             if groups.count > 1 { user += "\n\nThe message goes to the \(agent.shortName) in window \(page.name)." }
             user += "\n\n### Instruction\n\(ask.isEmpty ? "Write the most useful next prompt." : ask)"
         }
-        started = Date()
-        task = Task {
-            defer {
-                task = nil
-                started = nil
-            }
+        asking.start {
             do {
                 let answer = try await session.complete(system: system, user: user, maxTokens: maxTokens)
                 guard !Task.isCancelled else { return }
@@ -449,8 +443,6 @@ struct CopilotView: View {
     }
 
     private func cancel() {
-        task?.cancel()
-        task = nil
-        started = nil
+        asking.cancel()
     }
 }
