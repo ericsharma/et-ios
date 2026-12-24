@@ -12,6 +12,10 @@ import UIKit
 /// system dictation, this keeps everything: finished stretches are kept in
 /// `committed`, and a new recognition task is started on the same audio
 /// stream whenever one ends while the user is still dictating.
+///
+/// A call, Siri or another app that takes the microphone stops it, and the
+/// words go to the owner. Another microphone (AirPods come or go) stops
+/// the engine too: it listens again in the new format.
 @MainActor @Observable
 final class VoiceInput {
     enum State: Equatable {
@@ -43,6 +47,7 @@ final class VoiceInput {
     @ObservationIgnored private var safetyStop: Task<Void, Never>?
     /// The owner's hand-over, from `start`, for a stop without a tap.
     @ObservationIgnored private var handOver: (@MainActor (String) async -> Void)?
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
 
     /// The language dictation uses (the custom name model is built for it).
     static var locale: Locale {
@@ -98,6 +103,7 @@ final class VoiceInput {
         }
         self.engine = engine
         self.handOver = handOver
+        watch(engine)
         state = .listening
         // Long dictation shouldn't let the screen auto-lock and cut it off.
         UIApplication.shared.isIdleTimerDisabled = true
@@ -116,6 +122,42 @@ final class VoiceInput {
     func finish() async {
         guard state == .listening, let handOver else { return }
         await handOver(await stop())
+    }
+
+    /// What stops the engine from outside: an interruption (a call, Siri,
+    /// another app takes the microphone) or a new input format.
+    private func watch(_ engine: AVAudioEngine) {
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
+                               queue: .main, using: Self.onInterruption { [weak self] in
+                Task { @MainActor in await self?.finish() }
+            }),
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                               queue: .main, using: Self.onNotification { [weak self] in
+                Task { @MainActor in self?.restartInput() }
+            }),
+        ]
+    }
+
+    /// Another microphone: the engine stopped itself. Listen again in the new
+    /// format, in a new recognition (the old one had the old format); with
+    /// no microphone now, stop and hand the words over.
+    private func restartInput() {
+        guard state == .listening, let engine else { return }
+        engine.stop()
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        commit()
+        task?.cancel()
+        startRecognition()
+        let format = input.outputFormat(forBus: 0)
+        if format.sampleRate > 0, format.channelCount > 0 {
+            input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tapBlock(sink))
+            engine.prepare()
+            if (try? engine.start()) != nil { return }
+        }
+        Task { await finish() }
     }
 
     /// Starts a recognition task fed by the running audio tap.
@@ -201,6 +243,8 @@ final class VoiceInput {
         engine = nil
         recognizer = nil
         handOver = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         generation += 1
         state = .idle
         UIApplication.shared.isIdleTimerDisabled = false
@@ -213,6 +257,17 @@ final class VoiceInput {
 
     nonisolated private static func tapBlock(_ sink: RequestSink) -> AVAudioNodeTapBlock {
         { buffer, _ in sink.append(buffer) }
+    }
+
+    nonisolated private static func onNotification(_ act: @escaping @Sendable () -> Void) -> @Sendable (Notification) -> Void {
+        { _ in act() }
+    }
+
+    nonisolated private static func onInterruption(_ began: @escaping @Sendable () -> Void) -> @Sendable (Notification) -> Void {
+        { note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            if type == .began { began() }
+        }
     }
 
     nonisolated private static func resultHandler(

@@ -9,6 +9,8 @@ import Speech
 /// Apple's recognizer ends a recognition after a pause or roughly 30–60 s
 /// of speech; finished stretches are kept in `committed` and a new
 /// recognition is started on the same audio while the user still dictates.
+/// Another microphone (AirPods come or go) stops the engine: it listens
+/// again in the new format.
 @MainActor @Observable
 final class VoiceInput {
     enum State: Equatable {
@@ -36,6 +38,7 @@ final class VoiceInput {
     @ObservationIgnored private var safetyStop: Task<Void, Never>?
     /// The owner's hand-over, from `start`, for a stop without a tap.
     @ObservationIgnored private var handOver: (@MainActor (String) async -> Void)?
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
 
     static var locale: Locale {
         SFSpeechRecognizer(locale: Locale.current) != nil ? Locale.current : Locale(identifier: "en-US")
@@ -82,6 +85,7 @@ final class VoiceInput {
         }
         self.engine = engine
         self.handOver = handOver
+        watch(engine)
         state = .listening
         startRecognition()
 
@@ -98,6 +102,36 @@ final class VoiceInput {
     func finish() async {
         guard state == .listening, let handOver else { return }
         await handOver(await stop())
+    }
+
+    /// A new input format stops the engine from outside.
+    private func watch(_ engine: AVAudioEngine) {
+        observers = [
+            NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                                                   queue: .main, using: Self.onNotification { [weak self] in
+                Task { @MainActor in self?.restartInput() }
+            }),
+        ]
+    }
+
+    /// Another microphone: the engine stopped itself. Listen again in the new
+    /// format, in a new recognition (the old one had the old format); with
+    /// no microphone now, stop and hand the words over.
+    private func restartInput() {
+        guard state == .listening, let engine else { return }
+        engine.stop()
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        commit()
+        task?.cancel()
+        startRecognition()
+        let format = input.outputFormat(forBus: 0)
+        if format.sampleRate > 0, format.channelCount > 0 {
+            input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tapBlock(sink))
+            engine.prepare()
+            if (try? engine.start()) != nil { return }
+        }
+        Task { await finish() }
     }
 
     private func startRecognition() {
@@ -180,6 +214,8 @@ final class VoiceInput {
         engine = nil
         recognizer = nil
         handOver = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         generation += 1
         state = .idle
     }
@@ -189,6 +225,10 @@ final class VoiceInput {
 
     nonisolated private static func tapBlock(_ sink: RequestSink) -> AVAudioNodeTapBlock {
         { buffer, _ in sink.append(buffer) }
+    }
+
+    nonisolated private static func onNotification(_ act: @escaping @Sendable () -> Void) -> @Sendable (Notification) -> Void {
+        { _ in act() }
     }
 
     nonisolated private static func resultHandler(
