@@ -2,23 +2,30 @@ import Foundation
 
 /// Where a dictation name came from. Lower is trusted more: it wins ties
 /// and is allowed looser (sound-alike) matches.
-enum TermSource: Int, Comparable, Codable {
+public enum TermSource: Int, Comparable, Codable, Sendable {
     case custom, window, repo, file, screen
 
-    static func < (a: TermSource, b: TermSource) -> Bool { a.rawValue < b.rawValue }
+    public static func < (a: TermSource, b: TermSource) -> Bool { a.rawValue < b.rawValue }
 }
 
 /// Fixes names in dictated text (SPEC §6.3): finds runs of words that sound
 /// like a known name ("nam shub", "key row dot swift") and writes the exact
 /// spelling (`nam-shub`, `KeyRow.swift`). Pure, so it can be tested off-device.
-struct VocabMatcher {
-    struct Term {
-        var text: String
-        var soundsLike: [String] = []
-        var source: TermSource
+public struct VocabMatcher {
+    public struct Term {
+        public var text: String
+        public var soundsLike: [String]
+        public var source: TermSource
         /// For files: the path to tag with "@" (repo-relative), when the
         /// file name is unique.
-        var path: String? = nil
+        public var path: String?
+
+        public init(text: String, soundsLike: [String] = [], source: TermSource, path: String? = nil) {
+            self.text = text
+            self.soundsLike = soundsLike
+            self.source = source
+            self.path = path
+        }
     }
 
     private struct Entry {
@@ -34,7 +41,7 @@ struct VocabMatcher {
     private var maxWords = 1
     private let isCommonWord: (String) -> Bool
 
-    init(terms: [Term], isCommonWord: @escaping (String) -> Bool) {
+    public init(terms: [Term], isCommonWord: @escaping (String) -> Bool) {
         self.isCommonWord = isCommonWord
         for term in terms.sorted(by: { $0.source < $1.source }) {
             let spoken = Self.words(term.text)
@@ -64,7 +71,7 @@ struct VocabMatcher {
         }
     }
 
-    var isEmpty: Bool { exact.isEmpty }
+    public var isEmpty: Bool { exact.isEmpty }
 
     // MARK: - Correcting text
 
@@ -77,48 +84,73 @@ struct VocabMatcher {
 
     /// `mention`: "at <file>" becomes "@path" (the agent profile's file
     /// mention, e.g. Claude Code's "@"); nil leaves files as words.
-    func correct(_ text: String, mention: String?) -> String {
+    public func correct(_ text: String, mention: String?) -> String {
         guard !exact.isEmpty else { return text }
         let tokens = Self.tokenize(text)
         var out: [Token] = []
         var i = 0
         while i < tokens.count {
-            var matched = false
-            let longest = min(maxWords + 2, tokens.count - i)
-            for n in stride(from: longest, through: 1, by: -1) {
-                let span = tokens[i..<(i + n)]
-                // A span never runs across a comma or sentence end.
-                if span.dropLast().contains(where: { !$0.trail.isEmpty || !$0.lead.isEmpty && $0.core.isEmpty }) { continue }
-                if span.dropFirst().contains(where: { !$0.lead.isEmpty }) { continue }
-                guard let term = match(span.map(\.core)) else { continue }
-                var first = span.first!
-                let last = span.last!
-                var replacement = term.text
-                let isFile = term.source == .file || term.text.contains("/")
-                if let mention, isFile {
-                    if first.lead.hasSuffix(mention) {
-                        replacement = term.path ?? term.text
-                    } else if let previous = out.last, previous.core.lowercased() == "at",
-                              previous.trail.isEmpty, previous.lead.isEmpty {
-                        out.removeLast()
-                        first.lead = mention
-                        replacement = term.path ?? term.text
-                    }
-                }
-                out.append(Token(lead: first.lead, core: replacement, trail: last.trail, space: last.space))
-                i += n
-                matched = true
-                break
-            }
-            if !matched {
+            guard let (n, term) = span(at: i, in: tokens) else {
                 out.append(tokens[i])
                 i += 1
+                continue
             }
+            var first = tokens[i]
+            let last = tokens[i + n - 1]
+            var replacement = term.text
+            let isFile = term.source == .file || term.text.contains("/")
+            if let mention, isFile {
+                if first.lead.hasSuffix(mention) {
+                    replacement = term.path ?? term.text
+                } else if let previous = out.last, previous.core.lowercased() == "at",
+                          previous.trail.isEmpty, previous.lead.isEmpty {
+                    out.removeLast()
+                    first.lead = mention
+                    replacement = term.path ?? term.text
+                }
+            }
+            out.append(Token(lead: first.lead, core: replacement, trail: last.trail, space: last.space))
+            i += n
         }
         return out.map { $0.lead + $0.core + $0.trail + $0.space }.joined()
     }
 
-    private func match(_ cores: [String]) -> Term? {
+    /// The words at `i` to replace with a name: the longest span with the
+    /// exact spelling, else the longest that sounds alike. A span is refused
+    /// when a shorter part of it matches the same name (a sound-alike span:
+    /// in any way; an exact one: exactly): its other words are not part of
+    /// the name ("tmux a", "et-ios -", "at auth dot ts"). A sound-alike only
+    /// took them because phonetic() drops vowels.
+    private func span(at i: Int, in tokens: [Token]) -> (n: Int, term: Term)? {
+        var loose: (n: Int, term: Term)?
+        let longest = min(maxWords + 2, tokens.count - i)
+        for n in stride(from: longest, through: 1, by: -1) {
+            let span = tokens[i..<(i + n)]
+            // A span never runs across a comma or sentence end.
+            if span.dropLast().contains(where: { !$0.trail.isEmpty || !$0.lead.isEmpty && $0.core.isEmpty }) { continue }
+            if span.dropFirst().contains(where: { !$0.lead.isEmpty }) { continue }
+            let cores = span.map(\.core)
+            guard let found = match(cores), !partMatches(cores, found.term, exactly: found.exact) else { continue }
+            if found.exact { return (n, found.term) }
+            if loose == nil { loose = (n, found.term) }
+        }
+        return loose
+    }
+
+    /// A shorter run of the words matches `term` too.
+    private func partMatches(_ cores: [String], _ term: Term, exactly: Bool) -> Bool {
+        guard cores.count > 1 else { return false }
+        for length in 1..<cores.count {
+            for start in 0...(cores.count - length) {
+                guard let part = match(Array(cores[start..<(start + length)])) else { continue }
+                if part.term.text == term.text, part.exact || !exactly { return true }
+            }
+        }
+        return false
+    }
+
+    /// `exact`: the spelling, not a sound-alike or a near spelling.
+    private func match(_ cores: [String]) -> (term: Term, exact: Bool)? {
         let words = cores.flatMap { Self.words($0) }
         let key = words.joined()
         guard key.count >= 3 else { return nil }
@@ -129,13 +161,13 @@ struct VocabMatcher {
         if let entry = exact[key] {
             if commonSingle, entry.term.text.lowercased() == single!.lowercased() { return nil }
             if commonSingle, entry.term.source > .repo { return nil }
-            return entry.term
+            return (entry.term, true)
         }
         if commonSingle { return nil }
         let sound = Self.phonetic(key)
         if let found = phonetic[sound], let entry = found {
             let ratio = Double(key.count) / Double(entry.keyLength)
-            if ratio >= 0.6, ratio <= 1.7 { return entry.term }
+            if ratio >= 0.6, ratio <= 1.7 { return (entry.term, false) }
         }
         if key.count >= 5 {
             var best: (distance: Int, term: Term)?
@@ -144,7 +176,7 @@ struct VocabMatcher {
                 let d = Self.distance(k, key, limit: allowed)
                 if d <= allowed, d < (best?.distance ?? .max) { best = (d, entry.term) }
             }
-            if let best { return best.term }
+            if let best { return (best.term, false) }
         }
         return nil
     }
@@ -177,7 +209,7 @@ struct VocabMatcher {
     /// Words the user replaced while editing dictated text: each
     /// (heard, spelling) pair is a candidate name, e.g. ("nom shub",
     /// "nam-shub"). Word-level diff; only short replacements count.
-    static func replacements(from original: String, to edited: String) -> [(heard: String, spelling: String)] {
+    public static func replacements(from original: String, to edited: String) -> [(heard: String, spelling: String)] {
         func split(_ text: String) -> [String] {
             text.split(whereSeparator: \.isWhitespace).map { word in
                 var w = Substring(word)
@@ -226,7 +258,7 @@ struct VocabMatcher {
 
     // MARK: - Spoken forms
 
-    static let separatorWords: Set<String> = ["dot", "slash", "at", "dash", "underscore"]
+    public static let separatorWords: Set<String> = ["dot", "slash", "at", "dash", "underscore"]
 
     private static let numbers = ["zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
                                   "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10"]
@@ -234,7 +266,7 @@ struct VocabMatcher {
     /// The words someone says for `text`: "." is "dot", "/" is "slash",
     /// camelCase and letter/digit runs split ("KeyRow2.swift" →
     /// key row 2 dot swift). Lowercased; number words become digits.
-    static func words(_ text: String, sayDashes: Bool = false) -> [String] {
+    public static func words(_ text: String, sayDashes: Bool = false) -> [String] {
         var result: [String] = []
         var current = ""
         func flush() {

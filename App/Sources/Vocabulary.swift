@@ -1,4 +1,5 @@
 import CryptoKit
+import ETCore
 import Foundation
 import Observation
 import Speech
