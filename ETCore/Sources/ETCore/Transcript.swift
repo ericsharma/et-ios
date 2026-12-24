@@ -54,21 +54,21 @@ public enum Transcript {
         }
     }
 
-    /// Shell script (POSIX sh, run on the transcript's machine) that picks
-    /// the window's transcript and prints its path, a line with
-    /// `ET_TRANSCRIPT`, then the useful lines gzipped and base64'd.
+    /// Shell script (POSIX sh, run on the transcript's machine) that prints
+    /// the path of the session's transcript, a line with `ET_TRANSCRIPT`,
+    /// then the useful lines gzipped and base64'd; `ET_NO_TRANSCRIPT` and
+    /// exit 3 if the machine has no such file.
     ///
-    /// The transcript is the newest of the last 20 that contains `needle`
-    /// (a piece of the user's last prompt on screen); without a match, the
-    /// newest. grep keeps only prompts and Claude's text, which cuts a 5 MB
-    /// file to ~85 KB; `parse` does the exact filtering.
-    public static func fetchScript(needle: String?, maxLines: Int = 3000) -> String {
-        let quotedNeedle = needle.map(shellQuote) ?? "''"
+    /// `sessionId`: Claude's id for the session (the file's name), as the
+    /// Logbook knows it; nil if it isn't one (a path or a glob would read
+    /// another file). grep keeps only prompts and Claude's text, which cuts
+    /// a 5 MB file to ~85 KB; `parse` does the exact filtering.
+    public static func fetchScript(sessionId: String, maxLines: Int = 3000) -> String? {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        guard !sessionId.isEmpty, sessionId.unicodeScalars.allSatisfy({ $0.isASCII && allowed.contains($0) }) else { return nil }
         return """
-        n=\(quotedNeedle); best=; files=$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -n 20)
-        [ -n "$files" ] || { echo ET_NO_TRANSCRIPT; exit 3; }
-        if [ -n "$n" ]; then for f in $files; do if grep -qF -- "$n" "$f"; then best=$f; break; fi; done; fi
-        [ -n "$best" ] || best=$(printf '%s\\n' "$files" | head -n 1)
+        best=; for f in "$HOME"/.claude/projects/*/\(sessionId).jsonl; do [ -f "$f" ] && { best=$f; break; }; done
+        [ -n "$best" ] || { echo ET_NO_TRANSCRIPT; exit 3; }
         printf '%s\\nET_TRANSCRIPT\\n' "$best"
         grep -E '"role":"user","content":("|\\[\\{"type":"(text|image)")|"role":"assistant","content":\\[\\{"type":"text"' "$best" \\
           | grep -v '^{"type":"api-request' | grep -v '"isSidechain":true' | tail -n \(maxLines) | gzip -c | base64
@@ -167,16 +167,6 @@ public enum Transcript {
         return turns
     }
 
-    /// A piece of the user's last prompt that appears verbatim in the
-    /// transcript: the longest start without characters JSON escapes, if
-    /// it is long enough to be distinctive.
-    public static func needle(fromPrompt prompt: String) -> String? {
-        let flat = prompt.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let safe = flat.prefix { $0 != "\"" && $0 != "\\" && $0 != "\t" }
-        let piece = String(safe.prefix(40))
-        return piece.count >= 12 ? piece : nil
-    }
-
     /// The selected turns as text for a model, newest kept whole: older
     /// replies are shortened in the middle to fit `budget` characters.
     public static func render(_ turns: [Turn], budget: Int) -> String {
@@ -225,10 +215,6 @@ public enum Transcript {
         return blocks.map { block in
             block["type"] as? String == "text" ? block["text"] as? String ?? "" : "[\(block["type"] as? String ?? "item")]"
         }.joined(separator: "\n")
-    }
-
-    private static func shellQuote(_ s: String) -> String {
-        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     /// gzip (RFC 1952) → bytes, via Foundation's raw-deflate decoder.

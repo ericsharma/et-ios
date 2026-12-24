@@ -58,12 +58,6 @@ struct TranscriptTests {
         #expect(Transcript.parse(lines: lines, leading: true).map(\.id) == ["p1", "p2"])
     }
 
-    @Test func needleStopsBeforeEscapedCharacters() {
-        #expect(Transcript.needle(fromPrompt: "Read the E.T. app and say \"hi\"") == "Read the E.T. app and say ")
-        #expect(Transcript.needle(fromPrompt: "ok") == nil)
-        #expect(Transcript.needle(fromPrompt: "Let's go with   option\n one mac-mini can handle it, really") == "Let's go with option one mac-mini can ha")
-    }
-
     @Test func renderShortensOldRepliesToFit() {
         let long = String(repeating: "a", count: 5000)
         let turns = [Transcript.Turn(id: "1", prompt: "p1", reply: long), Transcript.Turn(id: "2", prompt: "p2", reply: "short")]
@@ -73,38 +67,50 @@ struct TranscriptTests {
         #expect(text.hasSuffix("Claude:\nshort"))
     }
 
-    /// The real script, against a fake HOME with two transcripts.
-    @Test func fetchScriptPicksTheTranscriptWithThePrompt() throws {
+    /// The real script, against a fake HOME with two sessions' transcripts.
+    @Test func fetchScriptReadsOnlyTheSessionsOwnTranscript() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("et-transcript-\(UUID().uuidString)")
         let project = home.appendingPathComponent(".claude/projects/-Users-x")
+        let elsewhere = home.appendingPathComponent(".claude/projects/-Users-x-other")
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        let wanted = project.appendingPathComponent("wanted.jsonl")
+        let wanted = project.appendingPathComponent("1b2c3d4e-0000-4000-8000-000000000001.jsonl")
         try (Self.lines.joined(separator: "\n") + "\n").write(to: wanted, atomically: true, encoding: .utf8)
-        // Newer, but without the prompt.
-        let other = project.appendingPathComponent("other.jsonl")
+        // Another project's session: newer, and the last prompt is too
+        // short to tell them apart.
+        let other = elsewhere.appendingPathComponent("9f8e7d6c-0000-4000-8000-000000000002.jsonl")
         try (Self.lines[1] + "\n").write(to: other, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: other.path)
 
-        func run(_ needle: String?) throws -> String {
+        func run(_ sessionId: String) throws -> (output: String, status: Int32) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", Transcript.fetchScript(needle: needle)]
+            process.arguments = ["-c", try #require(Transcript.fetchScript(sessionId: sessionId))]
             process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
             let pipe = Pipe()
             process.standardOutput = pipe
             try process.run()
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            return String(decoding: data, as: UTF8.self)
+            return (String(decoding: data, as: UTF8.self), process.terminationStatus)
         }
 
-        let found = try #require(Transcript.decodeFetchOutput(try run("Read the E.T. app and say ")))
-        #expect(found.path.hasSuffix("wanted.jsonl"))
+        let found = try #require(Transcript.decodeFetchOutput(try run("1b2c3d4e-0000-4000-8000-000000000001").output))
+        #expect(found.path == wanted.path)
         #expect(Transcript.parse(lines: found.lines).map(\.id) == ["u1", "u2"])
-        // Without a needle: the newest.
-        let newest = try #require(Transcript.decodeFetchOutput(try run(nil)))
-        #expect(newest.path.hasSuffix("other.jsonl"))
+        // A session with no file there: an error, not the newest file.
+        let missing = try run("5a5a5a5a-0000-4000-8000-000000000003")
+        #expect(missing.status == 3)
+        #expect(missing.output.contains("ET_NO_TRANSCRIPT"))
+        #expect(Transcript.decodeFetchOutput(missing.output) == nil)
+    }
+
+    @Test func fetchScriptTakesOnlyASessionId() {
+        #expect(Transcript.fetchScript(sessionId: "1b2c3d4e-0000-4000-8000-000000000001") != nil)
+        for bad in ["", "*", "../x", "a b", "x;rm", "$(id)", "a/b"] {
+            #expect(Transcript.fetchScript(sessionId: bad) == nil, "\(bad)")
+        }
     }
 }
 
