@@ -7,10 +7,16 @@ import SwiftUI
 struct MainWindow: View {
     @Environment(Fleet.self) private var fleet
     @Environment(Setup.self) private var setup
+    @Environment(Agents.self) private var agents
     /// It is the front window.
     @Environment(\.appearsActive) private var inFront
     @State private var selection: SessionRef?
-    @State private var showingNewSession = false
+    @State private var showsStart = false
+    /// The + sheet shows its other form: a machine, a folder and a command.
+    @State private var startsOther = false
+    /// What the next agent must do. It stays when the sheet closes, until
+    /// that agent starts.
+    @State private var firstPrompt = Dictation()
     @State private var messaging: SessionRef?
     @State private var renaming: SessionRef?
     @State private var newName = ""
@@ -37,8 +43,10 @@ struct MainWindow: View {
         }
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
-        .sheet(isPresented: $showingNewSession) {
-            NewSessionSheet(defaultMachine: selection?.machine) { ref in selection = ref }
+        .sheet(isPresented: $showsStart) {
+            StartSheet(desk: fleet, agents: agents, prompt: firstPrompt, machine: selection?.machine ?? fleet.hubName, other: $startsOther) {
+                selection = SessionRef(machine: $0, name: $1)
+            }
         }
         .sheet(item: $messaging) { ref in
             BoardComposeSheet(title: "To \(fleet.feed.row(machine: ref.machine, name: ref.name)?.displayTitle ?? ref.name)") {
@@ -78,7 +86,7 @@ struct MainWindow: View {
         .onChange(of: inFront) { takeRequest() }
         .focusedSceneValue(\.windowActions, WindowActions(
             selection: selection,
-            newSession: { showingNewSession = true },
+            start: start(other:),
             act: { if let ref = selection { act($0, ref) } },
             renameMachine: { if let ref = selection { nicknaming = .machine(ref.machine) } },
             step: step,
@@ -107,20 +115,26 @@ struct MainWindow: View {
                     NextBar(row: next) { selection = SessionRef(next) }
                 }
                 if selection != nil {
-                    TerminalScreen(selection: $selection, voice: voice, step: step) { newSession }
+                    TerminalScreen(selection: $selection, voice: voice, step: step) { newAgent }
                         .id(selection)
                 } else {
-                    Placeholder().toolbar { ToolbarItem(placement: .primaryAction) { newSession } }
+                    Placeholder().toolbar { ToolbarItem(placement: .primaryAction) { newAgent } }
                 }
             }
             .animation(.snappy, value: nextAsking?.id)
         }
     }
 
-    private var newSession: some View {
-        Button { showingNewSession = true } label: { Label("New Session", systemImage: "plus") }
-            .help("New Session (⌘T)")
+    private var newAgent: some View {
+        Button { start(other: false) } label: { Label("New Agent", systemImage: "plus") }
+            .help("New Agent (⌘T)")
             .disabled(fleet.phase != .ready)
+    }
+
+    private func start(other: Bool) {
+        firstPrompt.names = fleet.spokenNames
+        startsOther = other
+        showsStart = true
     }
 
     /// The agent that waits, where the sidebar does not have its question.
@@ -168,7 +182,8 @@ enum SessionAction { case page, message, rename, renameOnMachine, move, end }
 /// What the menus act on: the front window's selection and sheets.
 struct WindowActions {
     var selection: SessionRef?
-    var newSession: () -> Void
+    /// Opens the + sheet; true: its other form.
+    var start: (Bool) -> Void
     /// On the selection.
     var act: (SessionAction) -> Void
     var renameMachine: () -> Void
@@ -220,7 +235,7 @@ struct Placeholder: View {
             Image(systemName: "terminal").font(.system(size: 40)).foregroundStyle(.tertiary)
             switch fleet.phase {
             case .ready:
-                Text("Pick a session, or start one with ⌘T").foregroundStyle(.secondary)
+                Text("Pick a session, or start an agent with ⌘T").foregroundStyle(.secondary)
             case .connecting(let text):
                 Text(text).foregroundStyle(.secondary)
             case .failed(let error):
@@ -239,7 +254,7 @@ struct Placeholder: View {
 
 /// The selected session: attached while shown. An agent's page lies over its
 /// terminal (docs/PLAN-focus.md §3.3).
-struct TerminalScreen<NewSession: View>: View {
+struct TerminalScreen<NewAgent: View>: View {
     @Environment(Fleet.self) private var fleet
     @Binding var selection: SessionRef?
     let voice: VoiceInput
@@ -247,7 +262,7 @@ struct TerminalScreen<NewSession: View>: View {
     let step: (Int) -> Void
     /// The window's + button. It is here so that it stays the last one: the
     /// page's button comes and goes.
-    @ViewBuilder let newSession: NewSession
+    @ViewBuilder let newAgent: NewAgent
     @State private var visit: SessionVisit?
 
     var body: some View {
@@ -294,7 +309,7 @@ struct TerminalScreen<NewSession: View>: View {
                     .help(reading ? "Show the terminal (⌘R)" : "Show as a page (⌘R)")
                 }
             }
-            ToolbarItem(placement: .primaryAction) { newSession }
+            ToolbarItem(placement: .primaryAction) { newAgent }
         }
         .onAppear { show() }
         .onDisappear { visit?.end() }
@@ -382,65 +397,6 @@ struct Banner: View {
     }
 }
 
-// MARK: - New session
-
-/// Machine, then Shell / an installed agent / a command (PLAN-multi-agent §4.2).
-struct NewSessionSheet: View {
-    @Environment(Fleet.self) private var fleet
-    @Environment(Agents.self) private var agents
-    @Environment(\.dismiss) private var dismiss
-    let defaultMachine: String?
-    let opened: (SessionRef) -> Void
-    @State private var machine = ""
-    @State private var choice: SpawnChoice = .shell
-    @State private var command = ""
-    @State private var name = ""
-    @State private var starting = false
-
-    private var arguments: [String] {
-        choice.launch ?? Manymux.splitCommand(command)
-    }
-
-    var body: some View {
-        Form {
-            Picker("Machine", selection: $machine) {
-                ForEach(fleet.machines) { Text(Nicknames.shared.machine($0.name)).tag($0.name) }
-            }
-            SpawnChoices(agents: agents, machine: machine, choice: $choice)
-            if choice == .command {
-                TextField("Command", text: $command, prompt: Text("e.g. htop"))
-                    .font(.body.monospaced())
-            }
-            TextField("Name", text: $name, prompt: Text("Optional: named after the command"))
-                .font(.body.monospaced())
-        }
-        .formStyle(.grouped)
-        .frame(width: 420)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Start") { start() }
-                    .disabled(machine.isEmpty || (choice == .command && arguments.isEmpty) || starting)
-            }
-        }
-        .onAppear {
-            machine = defaultMachine ?? fleet.hubName ?? fleet.machines.first?.name ?? ""
-        }
-    }
-
-    private func start() {
-        starting = true
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        Task {
-            if let ref = await fleet.spawn(machine: machine, name: trimmed.isEmpty ? nil : trimmed, command: arguments,
-                                           cols: 120, rows: 40) {
-                opened(ref)
-            }
-            dismiss()
-        }
-    }
-}
-
 // MARK: - Menus
 
 struct ETCommands: Commands {
@@ -451,8 +407,12 @@ struct ETCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            Button("New Session…") { actions?.newSession() }
+            Button("New Agent…") { actions?.start(false) }
                 .keyboardShortcut("t")
+                .disabled(actions == nil)
+            // A shell, a command or another folder.
+            Button("New Session…") { actions?.start(true) }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(actions == nil)
             Button("Send File…") {
                 guard let urls = SendFilesWindow.pick() else { return }

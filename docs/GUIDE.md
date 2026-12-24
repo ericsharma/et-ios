@@ -131,6 +131,8 @@ The sidebar is Home: what waits for you, with **Yes** and **Reply**, then who wo
 
 An agent opens as a page. The button beside **+** changes to its terminal and back, and E.T. remembers that for this session. On a page, **Return** sends, **⇧Return** makes a new line, and **Esc** stops the agent.
 
+**+** (⌘T) starts an agent: type what it must do, or say it (⇧⌘D), click the project, press **Return**. If you close the sheet, that window keeps the words until an agent starts with them. ⇧⌘T is for the rest: a shell, a command, or another folder.
+
 A session has one terminal. If a second window shows it, the first one says so: **Show Here** moves it back.
 
 | Keys | Action |
@@ -138,7 +140,8 @@ A session has one terminal. If a second window shows it, the first one says so: 
 | ⇧⌘[ / ⇧⌘] | Previous / next session; two fingers sideways do the same |
 | ⌘1 … ⌘9 | The first … ninth session of the list |
 | ⌘R | Page or terminal |
-| ⌘T | New session |
+| ⌘T | New agent |
+| ⇧⌘T | New session: a shell, a command or another folder |
 | ⇧⌘D | Dictate |
 | ⇧⌘B / ⇧⌘L | Board / Logbook |
 | ⌥⌘R | Refresh the lists |

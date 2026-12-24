@@ -9,14 +9,14 @@ final class Dictation {
     /// The agent's prefix for files: a spoken "at <file>" becomes `@path`.
     @ObservationIgnored var mention: String?
     /// Its sheet is open: the mic listens only then.
-    @ObservationIgnored fileprivate var open = false
+    @ObservationIgnored fileprivate(set) var isOpen = false
     private let voice = VoiceInput()
 
     #if os(macOS)
     /// Names the recognizer should prefer (the iPhone has its Vocabulary).
-    @ObservationIgnored private let names: [String]
+    @ObservationIgnored var names: [String]
 
-    init(names: [String]) { self.names = names }
+    init(names: [String] = []) { self.names = names }
     #endif
 
     var listening: Bool { voice.state == .listening }
@@ -39,7 +39,7 @@ final class Dictation {
         await voice.start(contextualStrings: names) { [weak self] heard in self?.add(heard) }
         #endif
         // It asked for the mic, and the sheet closed meanwhile.
-        if !open { await finish() }
+        if !isOpen { await finish() }
     }
 
     /// Ends the dictation, if it runs; its words are in `text` then.
@@ -78,13 +78,17 @@ struct DictationField: View {
 
     var body: some View {
         let listening = dictation.listening
+        let hint = listening ? "Listening…" : placeholder
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 10) {
-                TextField(listening ? "Listening…" : placeholder,
-                          text: listening ? .constant(dictation.live) : $dictation.text, axis: .vertical)
+                TextField(hint, text: listening ? .constant(dictation.live) : $dictation.text, prompt: Text(hint), axis: .vertical)
                     .lineLimit(2...8)
                     #if os(macOS)
                     .textFieldStyle(.plain)
+                    // In a form the Mac puts the title beside the field, and
+                    // writes from the right.
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
                     .returnSends(send)
                     #endif
                     .focused(typing)
@@ -103,6 +107,10 @@ struct DictationField: View {
                 .buttonStyle(.plain)
                 .disabled(dictation.stopping)
                 .accessibilityLabel(listening ? "Stop" : "Dictate")
+                #if os(macOS)
+                .help(listening ? "Stop (⇧⌘D)" : "Dictate (⇧⌘D)")
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                #endif
             }
             if let error = dictation.error { Text(error).font(.caption).foregroundStyle(.red) }
         }
@@ -110,7 +118,56 @@ struct DictationField: View {
 }
 
 #if os(macOS)
+/// Gives a field the keys when it comes and its window has them. Not before:
+/// SwiftUI takes them from an open sheet and from another window too, in the
+/// middle of the words that the owner types there.
+private struct TakesKeys: ViewModifier {
+    let typing: FocusState<Bool>.Binding
+    @State private var place = Place()
+
+    /// Knows the field's window.
+    @MainActor private final class Place { weak var view: NSView? }
+
+    private struct Marker: NSViewRepresentable {
+        let place: Place
+
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            place.view = view
+            return view
+        }
+
+        func updateNSView(_ view: NSView, context: Context) {}
+    }
+
+    func body(content: Content) -> some View {
+        content.background(Marker(place: place)).task {
+            // Before the layout it has no effect.
+            try? await Task.sleep(for: .milliseconds(100))
+            while !inFront, !Task.isCancelled {
+                for await _ in NotificationCenter.default.notifications(named: NSWindow.didBecomeKeyNotification).map({ _ in () }) where inFront { break }
+                // After the click that brought the window to the front.
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled else { return }
+            typing.wrappedValue = true
+            // The Mac selects words that are there: the next letter would
+            // replace them.
+            try? await Task.sleep(for: .milliseconds(50))
+            if typing.wrappedValue { NSApp.sendAction(#selector(NSResponder.moveToEndOfDocument(_:)), to: nil, from: nil) }
+        }
+    }
+
+    private var inFront: Bool { place.view?.window?.isKeyWindow == true }
+}
+
 extension View {
+    /// A field that is ready to type in, with the cursor behind the words that
+    /// are there.
+    func takesKeys(_ typing: FocusState<Bool>.Binding) -> some View {
+        modifier(TakesKeys(typing: typing))
+    }
+
     /// For a field with several lines, as in an agent's terminal: Return
     /// sends, ⇧Return and ⌥Return make a new line.
     func returnSends(_ send: @escaping () -> Void) -> some View {
@@ -132,9 +189,9 @@ extension View {
     /// For the sheet with the field (not the field: it leaves the screen in a
     /// scroll too). When the sheet closes, the mic stops.
     func dictation(_ dictation: Dictation) -> some View {
-        onAppear { dictation.open = true }
+        onAppear { dictation.isOpen = true }
             .onDisappear {
-                dictation.open = false
+                dictation.isOpen = false
                 Task { await dictation.finish() }
             }
     }

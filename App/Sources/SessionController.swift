@@ -988,7 +988,7 @@ final class SessionController {
         let host = link.machine
         let started = Date()
         // On the session's own machine (ExecOn for machines other than the hub).
-        let (output, code) = try await mmRun(script, on: link.machine)
+        let (output, code) = try await run(script, on: link.machine)
         if code == 3, output.contains("ET_NO_TRANSCRIPT") { throw SummaryError.failed("This session's transcript isn't on \(host)") }
         guard code == 0, let fetched = Transcript.decodeFetchOutput(output) else {
             log.add("Transcript fetch failed on \(host) (exit \(code)): \(output.prefix(300))")
@@ -1275,7 +1275,7 @@ extension SessionController {
 
     /// A script on a machine: `exec` on the machine itself, or `execOn`
     /// through the hub for a machine reached by ssh.
-    func mmRun(_ script: String, on machine: String) async throws -> (output: String, exitCode: Int) {
+    func run(_ script: String, on machine: String) async throws -> (output: String, exitCode: Int) {
         let route = try route(machine)
         if let name = route.machine { return try await route.host.run(script, on: name) }
         return try await route.host.run(script)
@@ -1385,7 +1385,7 @@ extension SessionController {
         var searched: [String] = []
         for name in names {
             do {
-                let output = try await mmRun(script, on: name).output
+                let output = try await run(script, on: name).output
                 repos += VocabDiscovery.parse(output, localLabel: name)
                 searched.append(name)
             } catch {
@@ -1962,9 +1962,7 @@ extension SessionController {
 
     // MARK: Spawn, rename, end, paste
 
-    /// Starts a session and opens it. `command` empty = the login shell;
-    /// `folder` nil = the home folder, else a full path.
-    func startMm(machine: String, folder: String?, command: [String], name: String? = nil) async throws {
+    func start(on machine: String, folder: String?, command: [String], name: String?) async throws -> String {
         let size = terminalSize ?? (cols: 80, rows: 24)
         do {
             let (host, api) = try route(machine)
@@ -1973,39 +1971,11 @@ extension SessionController {
             // Without the words for an agent: the log can be shared.
             log.add("Spawned \(machine)/\(got): \(command.first ?? "shell")\(folder.map { " in \($0)" } ?? "")")
             await refreshMachines()
-            openMm(machine: machine, name: got)
+            return got
         } catch {
             log.add("Spawn on \(machine) failed: \(error)")
             throw error
         }
-    }
-
-    /// Why nothing started, for the + sheet. If the owner closed it
-    /// meanwhile, a notice says it; the words for the agent are still there.
-    func startFailed(_ error: Error) -> String? {
-        let why = Self.describeMm(error)
-        if showNewWindow { return why }
-        flash("Couldn't start: \(why)")
-        return nil
-    }
-
-    /// The projects again, for +.
-    func refreshProjects() async {
-        guard !machines.isEmpty else { return }
-        await projects.refresh(directHosts(), known: Set(machines.map(\.name)), uses: feed.folders)
-    }
-
-    /// The full path of a folder the owner typed: manymux takes no other.
-    /// Nil: the home folder.
-    func folder(_ typed: String, on machine: String) async throws -> String? {
-        guard let script = Projects.folderScript(typed) else { return nil }
-        let (host, api) = try route(machine)
-        let answer = if let api { try await host.run(script, on: api) } else { try await host.run(script) }
-        let path = answer.output.trimmingCharacters(in: .newlines)
-        guard answer.exitCode == 0, path.hasPrefix("/") else {
-            throw HostError.other("There is no folder \(typed) on \(Nicknames.shared.machine(machine)).")
-        }
-        return path
     }
 
     /// The attached page renames through its attachment (the answer updates
