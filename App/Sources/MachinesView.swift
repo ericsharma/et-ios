@@ -24,10 +24,11 @@ struct MachinesView: View {
                     }
                     ForEach(session.feed.rows.filter { $0.machine == machine.name }) { row in
                         Button { session.openMm(machine: row.machine, name: row.name) } label: {
-                            HomeRow(row: row, machine: false)
+                            HomeRow(row: row, here: session.isOpen(row), machine: false)
                         }
                         .tint(.primary)
                         .contextMenu { actions.menu($actions, session: session, machine: row.machine, name: row.name) }
+                        .openRow(session.isOpen(row))
                     }
                 } header: {
                     Text(Nicknames.shared.machine(machine.name))
@@ -45,22 +46,19 @@ struct MachinesView: View {
                 }
             }
         }
+        .listStyle(.insetGrouped)
         .onScrollPhaseChange { _, phase in
             session.feed.hold = phase != .idle
             if phase == .idle { session.rerank() }
         }
         .refreshable {
             await session.refreshMachines()
-            await session.feed.refresh()
-            session.rerank()
+            await session.newsInSession()
         }
         .sessionActions($actions, session: session)
         .task {
             while !Task.isCancelled {
-                if session.state == .connected {
-                    await session.feed.refresh()
-                    session.rerank()
-                }
+                if session.state == .connected { await session.newsInSession() }
                 try? await Task.sleep(for: .seconds(5))
             }
         }

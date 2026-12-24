@@ -114,16 +114,56 @@ struct KeyRow: View {
 
     enum CtrlState { case off, once, locked }
 
-    /// iPhone: three 44-pt buttons and two 8-pt gaps a side. iPad: four on
-    /// the right (photo and ✨ both fit), and the left matches so the mic
-    /// stays centered.
-    private var sideWidth: CGFloat { roomy ? 200 : 148 }
-    private var roomy: Bool { sizeClass == .regular }
-
     var body: some View {
+        // iPhone: three 44-pt buttons and two 8-pt gaps a side. iPad: four on
+        // the right (photo and ✨ both fit), and the left matches so the mic
+        // stays centered. Beside a sidebar there can be no room for that.
+        ViewThatFits(in: .horizontal) {
+            if sizeClass == .regular {
+                bar(roomy: true, sideWidth: 200)
+                bar(roomy: true, sideWidth: nil)
+            }
+            bar(roomy: false, sideWidth: 148)
+        }
+        // As wide as its place, never wider: that moves the terminal above
+        // it under the sidebar.
+        .frame(minWidth: 0, maxWidth: .infinity)
+        .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images)
+        // Any file, any size: sent to the window's machine (PLAN-files F6).
+        .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): session.sendFiles(urls, to: page, staged: false)
+            case .failure(let error): session.log.add("Files picker: \(error)")
+            }
+        }
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            photo = nil
+            Task { await upload(item) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .terminalViewControlModifierReset)) { note in
+            // SwiftTerm clears its sticky Ctrl after one key; mirror that,
+            // unless Ctrl is locked.
+            guard (note.object as AnyObject?) === page.terminal.view else { return }
+            if ctrlState == .locked {
+                page.terminal.view.controlModifier = true
+            } else {
+                ctrlState = .off
+            }
+        }
+        .sensoryFeedback(.selection, trigger: ctrlState)
+        .animation(.snappy, value: session.keyWheelOpen)
+        // Bringing up the keyboard or using the mic closes the key wheel.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            session.keyWheelOpen = false
+        }
+        .onChange(of: voice.state) { session.keyWheelOpen = false }
+    }
+
+    private func bar(roomy: Bool, sideWidth: CGFloat?) -> some View {
         let preset = session.preset(for: page)
         let wheelKeys = roomy ? preset.keys : [.photo, .file] + preset.keys
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             // Both sides have the same width, so the mic stays centered.
             HStack(spacing: 8) {
             barButton(systemName: "square.and.pencil", active: false) {
@@ -214,36 +254,6 @@ struct KeyRow: View {
             .frame(width: sideWidth, alignment: .trailing)
         }
         .padding(.horizontal, 14)
-        .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images)
-        // Any file, any size: sent to the window's machine (PLAN-files F6).
-        .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls): session.sendFiles(urls, to: page, staged: false)
-            case .failure(let error): session.log.add("Files picker: \(error)")
-            }
-        }
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            photo = nil
-            Task { await upload(item) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .terminalViewControlModifierReset)) { note in
-            // SwiftTerm clears its sticky Ctrl after one key; mirror that,
-            // unless Ctrl is locked.
-            guard (note.object as AnyObject?) === page.terminal.view else { return }
-            if ctrlState == .locked {
-                page.terminal.view.controlModifier = true
-            } else {
-                ctrlState = .off
-            }
-        }
-        .sensoryFeedback(.selection, trigger: ctrlState)
-        .animation(.snappy, value: session.keyWheelOpen)
-        // Bringing up the keyboard or using the mic closes the key wheel.
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            session.keyWheelOpen = false
-        }
-        .onChange(of: voice.state) { session.keyWheelOpen = false }
     }
 
     /// Screenshots stay PNG; other photos (HEIC etc.) become JPEG, which
@@ -359,6 +369,8 @@ struct KeyWheel: View {
 final class HardwareKeyboard {
     static let shared = HardwareKeyboard()
     private(set) var isConnected = GCKeyboard.coalesced != nil
+    /// An iPad with a keyboard: what opens is ready to type in.
+    var isAtHand: Bool { isConnected && UIDevice.current.userInterfaceIdiom == .pad }
 
     private init() {
         NotificationCenter.default.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { _ in
@@ -368,6 +380,15 @@ final class HardwareKeyboard {
             MainActor.assumeIsolated { HardwareKeyboard.shared.isConnected = GCKeyboard.coalesced != nil }
         }
     }
+}
+
+extension UIResponder {
+    /// A new line at the cursor of the field that has the keys.
+    static func typeNewLine() {
+        UIApplication.shared.sendAction(#selector(insertNewLine), to: nil, from: nil, for: nil)
+    }
+
+    @objc private func insertNewLine() { (self as? UIKeyInput)?.insertText("\n") }
 }
 
 /// A roomy editor for writing or dictating a whole message, then sending

@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The first screen (docs/PLAN-focus.md §3.1): who needs you, then who
 /// works, then the rest; shells and old agents in one closed row. The button
-/// in the header shows the same sessions by machine.
+/// in the header shows the same sessions by machine. On a wide iPad this is
+/// the sidebar, beside the session (D7).
 struct HomeView: View {
     let session: SessionController
     let openBoard: () -> Void
@@ -24,11 +25,6 @@ struct HomeView: View {
         }
         .overlay {
             if session.machines.isEmpty, session.state == .connected { ProgressView() }
-        }
-        .alert("Restore", isPresented: Binding(get: { session.mmRestoreOutput != nil }, set: { if !$0 { session.mmRestoreOutput = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(session.mmRestoreOutput ?? "")
         }
     }
 }
@@ -51,7 +47,9 @@ struct AgentSwitcher: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
+        // Half of an iPad's sheet holds two questions and no session.
+        .presentationDetents(UIDevice.current.userInterfaceIdiom == .pad ? [.large] : [.medium, .large])
+        .presentationSizing(.page)
     }
 }
 
@@ -74,6 +72,7 @@ struct AgentList: View {
                     ForEach(feed.rows(in: .asks)) { row in
                         AskCard(row: row, session: session, open: { open(row) }, reply: { replyTo = $0 })
                             .contextMenu { menu(row) }
+                            .openRow(session.isOpen(row))
                     }
                     ForEach(feed.review) { ReviewCard(task: $0, session: session, openBoard: openBoard) }
                 }
@@ -99,6 +98,7 @@ struct AgentList: View {
             }
             quiet
         }
+        .listStyle(.insetGrouped)
         .animation(.snappy, value: feed.rows.map(\.id))
         // Rows do not move under a finger.
         .onScrollPhaseChange { _, phase in
@@ -107,17 +107,13 @@ struct AgentList: View {
         }
         .refreshable {
             await session.refreshMachines()
-            await feed.refresh()
-            session.rerank()
+            await session.newsInSession()
         }
         .sessionActions($actions, session: session)
         .sheet(item: $replyTo) { ReplySheet(session: session, request: $0) }
         .task {
             while !Task.isCancelled {
-                if session.state == .connected {
-                    await feed.refresh()
-                    session.rerank()
-                }
+                if session.state == .connected { await session.newsInSession() }
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -154,13 +150,10 @@ struct AgentList: View {
     }
 
     private func button(_ row: AgentFeed.Row) -> some View {
-        Button { open(row) } label: { HomeRow(row: row, here: isHere(row)) }
+        Button { open(row) } label: { HomeRow(row: row, here: session.isOpen(row)) }
             .tint(.primary) // not blue text
             .contextMenu { menu(row) }
-    }
-
-    private func isHere(_ row: AgentFeed.Row) -> Bool {
-        session.currentWindow?.mm.map { $0.machine == row.machine && $0.name == row.name } ?? false
+            .openRow(session.isOpen(row))
     }
 
     private func menu(_ row: AgentFeed.Row) -> some View {
@@ -168,10 +161,15 @@ struct AgentList: View {
     }
 }
 
+extension View {
+    /// The session on the screen stands out in the list beside or over it.
+    func openRow(_ open: Bool) -> some View { listRowBackground(open ? Theme.accent.opacity(0.22) : nil) }
+}
+
 /// One session: its title, the agent's last words, the project and machine.
 struct HomeRow: View {
     let row: AgentFeed.Row
-    /// It is the session on the screen (in the switcher).
+    /// It is the session on the screen.
     var here = false
     /// By machine: the section says the machine already.
     var machine = true
@@ -388,7 +386,8 @@ struct NextBar: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .background(Color.orange.opacity(0.14))
+            // Not under the iPad's sidebar.
+            .background(Color.orange.opacity(0.14), ignoresSafeAreaEdges: .vertical)
             .accessibilityHint("Opens the agent that waits for you")
             // Answered at its machine or on another device: it goes away.
             .task {

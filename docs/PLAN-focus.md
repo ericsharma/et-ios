@@ -4,8 +4,8 @@ Dec 22, 2026 · design audit and plan for iPhone, then iPad and Mac.
 Status: P1 to P4 work (the owner tried them, Dec 22 and 23; P2 from the card on
 Home, the lock screen is not tried yet). P5 is on the iPhone (Dec 23): pushes
 wake its widget, as etd's log shows. D3 and D6 are built after it: an agent
-opens as a page, and there are no tabs. The sidebars for the iPad and the Mac
-wait for D7. The owner said yes to D1 to D6. Open (§6): D7.
+opens as a page, and there are no tabs. D7 is built for the iPad (Dec 23): the
+same, with Home as its sidebar. Open (§6): D7 for the Mac.
 
 The owner's words: the main view should be the agents, from most to least
 active. By machine can be a toggle. "I often find myself uselessly swiping to
@@ -146,7 +146,7 @@ Each step is one app build. The owner tries it before the next one starts.
 | P2 | **Question and answer.** etd: `ask` fields, the answer request, the question in the push. App: Yes / Reply / mic on the cards, buttons on the push, the "Next" bar | F5 F6 | etd release, deploys, app | L | DONE |
 | P3 | **Read view.** Transcript as a page, Terminal one tap away, live while the agent writes | F9 | app only | L | DONE |
 | P4 | **Start and send by project.** + with a project and a first prompt, `cwd` in `mmSpawn`; the share sheet and "Type into…" show the ranked agents first | F8 F10 | app only | M | DONE |
-| P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | iPhone DONE, the tabs are gone; the sidebars wait for D7 |
+| P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | iPhone and iPad DONE, the tabs are gone; the Mac's sidebar waits for the owner |
 
 P1 comes first because it needs no etd release and it fixes the swiping. Until
 P2, Home cannot tell "asks" from "done": group 1 has only permission prompts
@@ -209,9 +209,21 @@ after `/clear` in the terminal; `/clear` on the page says "New conversation"
 and stays there. A session that is not recorded has no page. A page that is
 opened again goes to the answer that came in between. What only a tab could do
 is on a long press on the title: rename, move, end. **⋯ → New session…** is the
-old + of the tabs. The iPad keeps its tabs (with the sidebar hidden) and opens
-the terminal first, until D7. Not shown on a page: text or a photo that already
-stands at the terminal's prompt; it goes with the next message.
+old + of the tabs. Not shown on a page: text or a photo that already stands at
+the terminal's prompt; it goes with the next message.
+
+**D7 as built, iPad.** Home is the sidebar, the whole of it: the groups, the
+cards with **Yes** and **Reply**, the quiet row, or the list by machine. So the
+owner can answer one agent while another one is on the screen, and no list shows
+twice: with the sidebar hidden, Home has the window, as on the iPhone. The
+session on the screen stands out in the list. It keeps its place there until the
+owner leaves it, so a row does not go away under the finger; then it goes from
+"Finished" to "Seen". The "Next" bar shows only when the sidebar does not have
+the question (hidden, or by machine). An agent opens as a page and there are no
+tabs, as on the iPhone; a narrow window is the iPhone's app. ⌘1 to ⌘9 are the
+places in the list. With a real keyboard, a page is as quick as the terminal
+was: the message field is ready when it opens, Return sends, ⇧Return makes a
+new line, Esc stops the agent.
 
 ### How the owner tests each step
 
@@ -227,6 +239,9 @@ stands at the terminal's prompt; it goes with the next message.
   button, leave, and open it again: it is the terminal. Tap the push of a
   permission prompt: the terminal with the menu. Go to the other agents with two
   fingers, the "Next" bar and a tap on the title, for a day.
+- **D7, iPad:** open an agent from the sidebar, then answer another one with
+  **Yes** in the sidebar: the page stays. Hide the sidebar: no tabs. With a
+  keyboard: open an agent, type, press Return.
 
 ## 6. Decisions for the owner
 
@@ -234,11 +249,11 @@ stands at the terminal's prompt; it goes with the next message.
 |---|---|---|
 | D1 | Which is on top: the agent that works, or the one that asks? | **The one that asks**, then the ones that work. The rest is from most to least active, as the owner said |
 | D2 | What is Quiet? | Shells, and agents with no activity for 24 h |
-| D3 | What opens in a session, Read or Terminal? | **Read** on the iPhone for agents, remembered per session (Dec 23). The iPad with D7 |
+| D3 | What opens in a session, Read or Terminal? | **Read** for agents, remembered per session (Dec 23) |
 | D4 | Can the question be on the lock screen? It goes through Apple's push service, as the title does today | Yes, at most 160 characters |
 | D5 | Yes from the lock screen for every question? | Yes, with Face ID; never for permission prompts |
 | D6 | Do the tabs on the iPhone stay? | **No** (Dec 23). They were there in P1 to P5. Swipe, the "Next" bar and a tap on the title do the same work |
-| D7 | iPad and Mac in the same way? | Yes, but after the iPhone. By machine stays there too: files are dropped on a machine's name |
+| D7 | iPad and Mac in the same way? | iPad: **yes** (Dec 23). Mac: open. By machine stays there too: files are dropped on a machine's name |
 
 ## 7. What this changes in older plans
 
@@ -259,4 +274,5 @@ stands at the terminal's prompt; it goes with the next message.
   last words, so it is not lost. A false one is a card too many.
 - **The archive is off.** Home then uses the manymux list: newest first, no
   last words.
-- **Battery.** The overview is asked every 5 s only while Home is on the screen.
+- **Battery.** The overview is asked every 5 s only while Home is on the screen
+  (on the iPad also beside a session, while the sidebar shows).

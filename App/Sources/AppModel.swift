@@ -342,7 +342,7 @@ final class AppModel {
         case .inactive:
             // The app is still in front: this reload of the widget does not
             // count for iOS's daily limit.
-            session?.feed.publish(leaving: true)
+            session?.leavesScreen()
         case .background:
             // SPEC §7: close the connection; the sessions keep running.
             session?.disconnect()

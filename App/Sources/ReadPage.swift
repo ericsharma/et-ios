@@ -6,8 +6,7 @@ import SwiftUI
 /// (docs/PLAN-focus.md §3.3), and the message being written under each.
 @MainActor @Observable
 final class Reader {
-    /// Remembered. The iPhone opens an agent as a page (D3), the iPad its
-    /// terminal, until D7 is decided.
+    /// Remembered (D3).
     private var choices: ReadChoices {
         didSet { UserDefaults.standard.set(choices.chosen, forKey: Self.choicesKey) }
     }
@@ -20,11 +19,7 @@ final class Reader {
     private static let choicesKey = "read.choices"
 
     init() {
-        let saved = UserDefaults.standard.dictionary(forKey: Self.choicesKey) as? [String: Bool]
-        // Before 2026-12-23: only the sessions shown as a page.
-        let old = UserDefaults.standard.stringArray(forKey: "read.sessions") ?? []
-        choices = ReadChoices(saved ?? Dictionary(old.map { ($0, true) }, uniquingKeysWith: { a, _ in a }),
-                              first: UIDevice.current.userInterfaceIdiom == .phone)
+        choices = ReadChoices(UserDefaults.standard.dictionary(forKey: Self.choicesKey) as? [String: Bool] ?? [:])
     }
 
     private func id(_ page: WindowPage) -> String { page.mm.map { $0.machine + "/" + $0.name } ?? page.name }
@@ -121,6 +116,10 @@ extension SessionController {
         return row.group == .asks && row.ask == nil
     }
 
+    /// A new agent, or one after /clear: the page comes with its first
+    /// prompt.
+    func awaitsPage(_ page: WindowPage) -> Bool { page.transcript == nil && agent(for: page)?.id == "claude" }
+
     /// The feed's word on the page's transcript. When the first one comes
     /// during a visit, the page takes the terminal's place, but not over a
     /// menu, and not while the owner writes in the terminal.
@@ -142,10 +141,9 @@ extension SessionController {
     func followVisit() async {
         guard state == .connected, let page = currentWindow else { return }
         guard page.transcript != nil else {
-            // A new agent, or one after /clear: the page comes with its first
-            // prompt. Over a terminal nothing else asks for the news.
+            // Over a terminal nothing else asks for the news.
             var asked = 0
-            while !Task.isCancelled, agent(for: page)?.id == "claude" {
+            while !Task.isCancelled, awaitsPage(page) {
                 await newsInSession()
                 asked += 1
                 try? await Task.sleep(for: .seconds(asked < 20 ? 3 : 10))

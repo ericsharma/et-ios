@@ -2,21 +2,20 @@ import Testing
 @testable import ETCore
 
 @Suite struct ReadChoicesTests {
-    @Test func theDeviceDecidesUntilTheOwnerDoes() {
-        var phone = ReadChoices(first: true), pad = ReadChoices(first: false)
-        #expect(phone.reads("trigkey/etd"))
-        #expect(!pad.reads("trigkey/etd"))
-        phone.choose("trigkey/etd", reads: false)
-        pad.choose("trigkey/etd", reads: true)
-        #expect(!phone.reads("trigkey/etd"))
-        #expect(pad.reads("trigkey/etd"))
-        #expect(phone.reads("gmktec/etd"))
+    @Test func aPageUntilTheOwnerChooses() {
+        var choices = ReadChoices()
+        #expect(choices.reads("trigkey/etd"))
+        choices.choose("trigkey/etd", reads: false)
+        #expect(!choices.reads("trigkey/etd"))
+        #expect(choices.reads("gmktec/etd"))
         // As it is stored.
-        #expect(!ReadChoices(phone.chosen, first: true).reads("trigkey/etd"))
+        #expect(!ReadChoices(choices.chosen).reads("trigkey/etd"))
+        choices.choose("trigkey/etd", reads: true)
+        #expect(choices.reads("trigkey/etd"))
     }
 
     @Test func aChoiceEndsWithItsSession() {
-        var choices = ReadChoices(["trigkey/etd": false, "trigkey/claude": false, "trigkey-2/etd": false], first: true)
+        var choices = ReadChoices(["trigkey/etd": false, "trigkey/claude": false, "trigkey-2/etd": false])
         choices.keep(["claude", "bash"], on: "trigkey")
         #expect(choices.chosen == ["trigkey/claude": false, "trigkey-2/etd": false])
         choices.keep([], on: "trigkey-2")
@@ -24,7 +23,7 @@ import Testing
     }
 
     @Test func aChoiceFollowsANewName() {
-        var choices = ReadChoices(["trigkey/claude": false], first: true)
+        var choices = ReadChoices(["trigkey/claude": false])
         choices.rename("trigkey/claude", to: "trigkey/site")
         #expect(choices.chosen == ["trigkey/site": false])
         // The new name had one from an ended session: that is not this one's.

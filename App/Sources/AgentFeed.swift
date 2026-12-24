@@ -245,8 +245,8 @@ final class AgentFeed {
 
     // MARK: - Opened
 
-    /// The session is on the screen now, or was until now: what it said so
-    /// far is read.
+    /// The session was on the screen until now: what it said so far is read.
+    /// Not when it opens: its row stays in its place under the finger.
     func markOpened(machine: String, name: String) {
         let id = machine + "/" + name
         opened[id] = .now

@@ -9,7 +9,7 @@ E.T. puts the sessions of every machine you own on iPhone and iPad: each session
 - **Home:** every agent on every machine, the one that needs you first; then who works, who finished, and what you have seen. Shells and old agents are in one closed row. The ▤ button shows the same by machine.
 - **An agent asks you something:** its question is at the top of Home. Tap **Yes**, **Reply** or the mic to answer without opening it; swipe the card left for **Not now**. In another session, a bar under the header shows who is next.
 - **Header:** ‹ back to Home, the session's title (tap it to go to any other), page or terminal, the speaker, and ⋯.
-- **An agent opens as a page:** its last answer, with headings, tables, and code with a **Copy** button; it goes on while the agent writes. Write or dictate in the **Message** field. For the terminal, tap the button next to the speaker; E.T. remembers that for this session. (On the iPad the terminal opens first.)
+- **An agent opens as a page:** its last answer, with headings, tables, and code with a **Copy** button; it goes on while the agent writes. Write or dictate in the **Message** field. For the terminal, tap the button next to the speaker; E.T. remembers that for this session.
 - **When the terminal opens instead:** the agent waits at a menu or a permission prompt, it is a shell, or you set it to **Do not record** in the Logbook (without a transcript there is no page). A new agent starts in the terminal too; its page comes with the first prompt.
 - **⋯ menu:** New session · Board, Logbook, Files, Browser · Settings · the build.
 - **Board:** what waits on you, every agent (model and context), the repositories, each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
@@ -110,17 +110,20 @@ See who waits for you without opening E.T.
 
 ## iPad and keyboard shortcuts
 
-On a full-width iPad, your windows live in a sidebar; the ▤ button hides it and shows tabs (a blue dot: new output; a red one: a bell), and E.T. remembers your choice. With a hardware keyboard:
+On a full-width iPad, Home is the sidebar: the same groups, with the open session marked. **Yes** and **Reply** work there while another agent is on the screen. The button at the top of the sidebar hides it, and E.T. remembers that; then Home has the whole window, as on the iPhone.
+
+With a hardware keyboard an agent's page is ready to type in: **Return** sends, **⇧Return** makes a new line, **Esc** stops the agent. And:
 
 | Keys | Action |
 | --- | --- |
-| ⌘[ / ⌘] | Previous / next window |
-| ⌘1 … ⌘9 | Window by position |
+| ⌘[ / ⌘] | Previous / next session |
+| ⌘1 … ⌘9 | The first … ninth session of the list |
+| ⌘R | Page or terminal |
 | ⌘T | New agent or session |
 | ⌘K | Open the editor |
 | ⌘\\ | Show or hide the sidebar |
 
-Hold ⌘ anywhere to see the list. Every other key, including Ctrl and Esc, goes straight to the terminal.
+Hold ⌘ anywhere to see the list. In a terminal, every other key, including Ctrl and Esc, goes straight to it.
 
 ## Behind the scenes
 

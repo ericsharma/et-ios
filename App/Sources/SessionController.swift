@@ -22,7 +22,6 @@ final class WindowPage: Identifiable {
     var name: String
     /// The session's program, e.g. "bash", "claude".
     var currentCommand: String
-    var hasActivity = false
     var hasBell = false
     /// Keyboard dictation started here; showing "Edit first / Into terminal".
     var dictationPrompt = false
@@ -121,7 +120,8 @@ final class SessionController {
         didSet {
             guard currentWindowID != oldValue else { return }
             markOpened(oldValue)
-            markOpened(currentWindowID)
+            // Beside the session the list shows it at once.
+            feed.update(machines)
             keyWheelOpen = false
             // Switching windows closes select mode (its selection is
             // already on the clipboard, ready to paste in the new window).
@@ -589,6 +589,8 @@ final class SessionController {
         switch await answer(machine: row.machine, name: row.name, askID: ask.id, text: text) {
         case .sent:
             feed.settled(ask.id)
+            // On its page as sent, also when that is open beside the card.
+            if let transcript = row.transcript { reader.answered(transcript, text) }
             rerank()
             return true
         case .movedOn:
@@ -671,19 +673,25 @@ final class SessionController {
 
     private func clearBadges() {
         guard let page = currentWindow else { return }
-        page.hasActivity = false
         page.hasBell = false
     }
 
-    /// ⌘1…⌘9: the window at that position in the list.
-    func selectWindow(at position: Int) {
-        let ring = ring
-        guard ring.indices.contains(position) else { return }
-        currentWindowID = ring[position].id
+    /// ⌘1…⌘9: the session at that place in Home's list, as the list is now.
+    func openListed(_ place: Int) {
+        let rows = UserDefaults.standard.bool(forKey: HomeView.byMachineKey)
+            ? machines.flatMap { machine in feed.rows.filter { $0.machine == machine.name } }
+            : feed.rows.filter { $0.group != .quiet }
+        guard rows.indices.contains(place) else { return }
+        openMm(machine: rows[place].machine, name: rows[place].name)
     }
 
-    /// The pages the swipe, the iPad's tabs and ⌘1…⌘9 go through: the visible one
-    /// and all that are not quiet.
+    /// It is the session on the screen.
+    func isOpen(_ row: AgentFeed.Row) -> Bool {
+        currentWindow?.mm.map { $0.machine == row.machine && $0.name == row.name } ?? false
+    }
+
+    /// The pages the swipe goes through: the visible one and all that are not
+    /// quiet.
     var ring: [WindowPage] {
         windows.filter { $0.id == currentWindowID || !quietPages.contains($0.id) }
     }
@@ -903,18 +911,6 @@ final class SessionController {
     func setPreset(_ preset: KeyPreset, for page: WindowPage) {
         presetChoices[page.name] = preset
         UserDefaults.standard.set(presetChoices.mapValues(\.rawValue), forKey: presetKey)
-    }
-
-    // MARK: - Windows (new, rename, close)
-
-    func renameWindow(_ page: WindowPage, to name: String) {
-        guard let link = page.mm else { return }
-        renameMm(machine: link.machine, name: link.name, to: name)
-    }
-
-    func closeWindow(_ page: WindowPage) {
-        guard let link = page.mm else { return }
-        endMm(machine: link.machine, name: link.name)
     }
 
     // MARK: - Input and size
@@ -1321,6 +1317,14 @@ extension SessionController {
                 try? await Task.sleep(for: .seconds(20))
             }
         }
+    }
+
+    /// The owner goes to another app (or looks at the notifications): what
+    /// was on the screen is seen, and the widget gets the list.
+    func leavesScreen() {
+        markOpened(currentWindowID)
+        feed.update(machines)
+        feed.publish(leaving: true)
     }
 
     /// The app is in front again and still connected, maybe only for a push's
@@ -1737,7 +1741,6 @@ extension SessionController {
         if isAttached(page) {
             mmAttachedPages.removeAll { $0 === page }
             mmAttachedPages.append(page)
-            page.hasActivity = false
             mmResized()
         } else {
             attachMm(page)
@@ -1878,7 +1881,6 @@ extension SessionController {
                 page.terminal.reset(with: [])
             }
             page.terminal.feed(bytes)
-            if page.id != currentWindowID { page.hasActivity = true }
         case .resync(let bytes):
             link.awaitingOutput = false
             page.terminal.reset(with: bytes)

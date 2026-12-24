@@ -16,6 +16,8 @@ struct ReadView: View {
     /// new text came.
     @State private var follows = true
     @FocusState private var writing: Bool
+    /// The Return that submits now is one with Shift or Option.
+    @State private var newLine = false
 
     init(session: SessionController, page: WindowPage, key: LogbookKey) {
         self.session = session
@@ -199,6 +201,34 @@ struct ReadView: View {
             TextField("Message", text: draft, axis: .vertical)
                 .lineLimit(1...6)
                 .focused($writing)
+                // A real keyboard works as in the terminal: Return sends,
+                // ⇧Return makes a new line, Esc stops the agent. Each Return
+                // of it submits, after its press; the one on the screen makes
+                // a new line and comes to neither.
+                .onSubmit {
+                    if !newLine { session.enter(on: page) }
+                    writing = true
+                    guard newLine else { return }
+                    Task {
+                        // The field takes no text during its submit.
+                        try? await Task.sleep(for: .milliseconds(30))
+                        UIResponder.typeNewLine()
+                    }
+                }
+                .onKeyPress(keys: [.return, .escape], phases: .down) { press in
+                    newLine = !press.modifiers.isDisjoint(with: [.shift, .option])
+                    guard press.key == .escape else { return .ignored }
+                    session.send([0x1b], to: page)
+                    return .handled
+                }
+                // Also when the keyboard comes later: iOS reports one a moment
+                // after the app first asks.
+                .task(id: HardwareKeyboard.shared.isAtHand) {
+                    guard HardwareKeyboard.shared.isAtHand else { return }
+                    // Before the layout it has no effect.
+                    try? await Task.sleep(for: .milliseconds(100))
+                    writing = true
+                }
                 .padding(.horizontal, 12).padding(.vertical, 9)
             if !draft.wrappedValue.isEmpty {
                 Button { session.sendDraft(of: page) } label: {
@@ -228,7 +258,7 @@ private struct YesButton: View {
         Button {
             sending = true
             Task {
-                if await session.answer(row, ask, with: "Yes"), let key = row.transcript { session.reader.answered(key, "Yes") }
+                _ = await session.answer(row, ask, with: "Yes")
                 sending = false
             }
         } label: {
