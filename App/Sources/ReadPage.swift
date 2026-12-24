@@ -49,10 +49,9 @@ final class Reader {
 
     func setDraft(_ text: String, of page: WindowPage) { drafts[id(page)] = text }
 
-    /// Dictated or pasted text goes after what is there.
+    /// Dictated, pasted or kept text goes after what is there.
     func write(_ text: String, to page: WindowPage) {
-        let old = draft(of: page)
-        setDraft(old.isEmpty || old.last?.isWhitespace == true ? old + text : old + " " + text, of: page)
+        setDraft(MessageDraft.adding(text, to: draft(of: page)), of: page)
     }
 
     /// `transcript`: shows it as sent until the transcript has it.
