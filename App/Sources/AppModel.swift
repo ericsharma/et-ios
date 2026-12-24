@@ -39,6 +39,8 @@ final class AppModel {
     private var activeServerID: UUID?
     private let pathMonitor = NWPathMonitor()
     private var lastPath: String?
+    /// Answers from the Lock Screen that run now (Board #182).
+    private var pushAnswers = PushAnswers()
 
     private static let supportDir: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -288,9 +290,7 @@ final class AppModel {
     /// is still in the background. A failure (e.g. a confirm that expired
     /// or was answered on the Board) comes back as a notification.
     private func boardAction(_ action: Push.BoardAction) {
-        let work = UIApplication.shared.beginBackgroundTask(withName: "board action")
-        Task {
-            defer { UIApplication.shared.endBackgroundTask(work) }
+        answerPush("board action") { [self] in
             do {
                 guard let host = await boardHost() else { throw HostError.other("Not connected to the Board's machine") }
                 let reply = try await host.board(action.op)
@@ -299,7 +299,6 @@ final class AppModel {
                 log.add("Board action \(action.what) failed: \(error)")
                 Push.shared.actionFailed(action, (error as? LocalizedError)?.errorDescription ?? String(describing: error))
             }
-            await pushAnswered()
         }
     }
 
@@ -307,9 +306,7 @@ final class AppModel {
     /// its machine if needed and types the answer, if the agent still waits
     /// at that question. Anything else comes back as a notification.
     private func answer(_ answer: Push.Answer) {
-        let work = UIApplication.shared.beginBackgroundTask(withName: "answer")
-        Task {
-            defer { UIApplication.shared.endBackgroundTask(work) }
+        answerPush("answer") { [self] in
             guard let session else {
                 Push.shared.answerFailed(answer, "Not paired with a machine")
                 return
@@ -324,15 +321,28 @@ final class AppModel {
                 Push.shared.answerFailed(answer, "It has moved on from that question. Nothing was typed.")
             case .failed(let why): Push.shared.answerFailed(answer, why)
             }
-            await pushAnswered()
+        }
+    }
+
+    /// Runs an answer from the Lock Screen in iOS's background time. Two can
+    /// run at once on the one connection: only the last to end lets it go
+    /// (Board #182).
+    private func answerPush(_ name: String, _ work: @escaping @MainActor () async -> Void) {
+        let background = UIApplication.shared.beginBackgroundTask(withName: name)
+        pushAnswers.begin()
+        Task {
+            defer { UIApplication.shared.endBackgroundTask(background) }
+            await work()
+            await pushAnswered(last: pushAnswers.end())
         }
     }
 
     /// Home shows what has changed; with the app closed, the widget, and the
-    /// connection goes again, as `.background` leaves it.
-    private func pushAnswered() async {
+    /// connection goes again after the last answer, as `.background` leaves it.
+    private func pushAnswered(last: Bool) async {
         guard let session else { return }
         guard UIApplication.shared.applicationState == .background else { return await session.news() }
+        guard last else { return }
         session.disconnect(seen: false)
         WidgetRefresh.shared.left()
     }
