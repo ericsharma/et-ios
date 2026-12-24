@@ -1316,7 +1316,8 @@ extension SessionController {
             mmConnecting.insert(name)
             mmLastTry[name] = Date()
             Task {
-                defer { self.mmConnecting.remove(name) }
+                // A try that outlives its hub connection must not touch the next one's.
+                defer { if self.connection === hub { self.mmConnecting.remove(name) } }
                 do {
                     let host = try await self.connectMember(member, hub: hub)
                     let hostName = try await host.hostName()
@@ -1340,6 +1341,7 @@ extension SessionController {
                     })
                     self.scheduleMmRefresh(name)
                 } catch {
+                    guard self.connection === hub else { return }
                     self.log.add("\(name): \(error)")
                     self.mmHostErrors[name] = Self.describeMm(error)
                     // Its row says "Connecting…" until it is listed again.
