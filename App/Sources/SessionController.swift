@@ -1048,26 +1048,30 @@ final class SessionController {
         return summary
     }
 
-    /// Claude's transcript for the page, from the machine Claude runs on.
-    /// Picks the transcript holding the last prompt on screen.
+    /// Claude's transcript for the page, from the machine Claude runs on:
+    /// the one the Logbook names for the session. Without one, an error,
+    /// never another session's.
     func transcript(for page: WindowPage) async throws -> (host: String, turns: [Transcript.Turn]) {
         guard let link = page.mm else { throw SummaryError.notConnected }
-        // The terminal's copy: attach asked for 1000 lines of history.
-        let screen = page.terminal.frozenText().text
-        let needle = ClaudeReply.lastPrompt(from: screen).flatMap(Transcript.needle(fromPrompt:))
-        let script = Transcript.fetchScript(needle: needle)
+        // Opened before the Logbook answered: ask it once.
+        if page.transcript == nil { await news() }
+        guard let key = page.transcript else {
+            throw SummaryError.failed("The Logbook has no transcript for this session (or it is set to Do not record)")
+        }
+        guard let script = Transcript.fetchScript(sessionId: key.sessionId) else {
+            throw SummaryError.failed("Unexpected session id from the Logbook: \(key.sessionId.prefix(40))")
+        }
         let host = link.machine
         let started = Date()
         // On the session's own machine (ExecOn for machines other than the hub).
         let (output, code) = try await mmRun(script, on: link.machine)
-        if code == 3, output.contains("ET_NO_TRANSCRIPT") { throw SummaryError.failed("No Claude transcripts on \(host)") }
+        if code == 3, output.contains("ET_NO_TRANSCRIPT") { throw SummaryError.failed("This session's transcript isn't on \(host)") }
         guard code == 0, let fetched = Transcript.decodeFetchOutput(output) else {
             log.add("Transcript fetch failed on \(host) (exit \(code)): \(output.prefix(300))")
             throw SummaryError.failed("Couldn't read Claude's transcript on \(host)")
         }
         let turns = Transcript.parse(lines: fetched.lines)
-        log.add("Transcript \(fetched.path) on \(host): \(turns.count) turns in \(String(format: "%.1f", Date().timeIntervalSince(started))) s" +
-            (needle == nil ? " (no prompt on screen; newest)" : ""))
+        log.add("Transcript \(fetched.path) on \(host): \(turns.count) turns in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         return (host, turns)
     }
 
