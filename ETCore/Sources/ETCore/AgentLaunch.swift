@@ -7,8 +7,18 @@ public enum AgentLaunch {
     /// a word (`claude "…"`, `codex "…"`, `grok "…"`).
     private static let option = ["gemini": "-i", "antigravity": "-i"]
 
+    /// Agents that can run every tool without asking, and the option for it.
+    private static let skipOption = ["antigravity": "--dangerously-skip-permissions"]
+
+    /// The agent can start with no permission prompts.
+    public static func canSkipPermissions(agent: String) -> Bool {
+        skipOption[agent] != nil
+    }
+
     /// `agent`: the profile's id. With no prompt the agent waits for one.
-    public static func command(agent: String, launch: [String], prompt: String) -> [String] {
+    /// `skipPermissions`: it runs every tool without asking, if it can.
+    public static func command(agent: String, launch: [String], prompt: String, skipPermissions: Bool = false) -> [String] {
+        let launch = launch + (skipPermissions ? skipOption[agent].map { [$0] } ?? [] : [])
         var prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if prompt.isEmpty { return launch }
         // One word can be a subcommand (`claude update`), and a dash starts an
@@ -24,6 +34,7 @@ public enum AgentLaunch {
         // manymux shows the words with one space between them, and no quotes.
         let parts = command.split(separator: " ", maxSplits: launch.count, omittingEmptySubsequences: false)
         guard parts.count > launch.count, var rest = parts.last else { return nil }
+        for skip in Set(skipOption.values) where rest.hasPrefix(skip + " ") { rest = rest.dropFirst(skip.count + 1) }
         if rest.hasPrefix("-i ") { rest = rest.dropFirst(3) } else if rest.hasPrefix("-") { return nil }
         let words = rest.split(whereSeparator: \.isWhitespace)
         return words.isEmpty ? nil : words.joined(separator: " ")
