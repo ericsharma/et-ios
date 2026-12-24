@@ -54,6 +54,13 @@ public enum Manymux {
         return first.split(separator: "/").last.map(String.init) ?? first
     }
 
+    /// A new session name as the machine keeps it (manymux's `sanitize`):
+    /// "my shell" → "my-shell".
+    public static func sessionName(_ typed: String) -> String {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines).map { $0.isWhitespace ? "-" : $0 }
+        return String(name.filter { $0.isLetter || $0.isNumber || "-_.".contains($0) }.prefix(64))
+    }
+
     /// A terminal title without the status glyph an agent puts first:
     /// "✳ Fleet health check" → "Fleet health check" (Claude Code's ✳, ◐,
     /// ⠂ and friends). The title itself if nothing is left.

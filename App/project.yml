@@ -25,7 +25,7 @@ targets:
     platform: iOS
     # xcodegen picks the build phase by file type, so the asset catalog
     # (app icon) is listed under sources too.
-    sources: [Sources, Shared, ShareKit, BoardKit, BoardUI, FilesUI, LogbookUI, AgentsUI, Resources]
+    sources: [Sources, Shared, HomeUI, ShareKit, BoardKit, BoardUI, FilesUI, LogbookUI, AgentsUI, Resources]
     dependencies:
       - target: ETShare
       - target: ETWidget

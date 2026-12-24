@@ -4,9 +4,8 @@ import SwiftUI
 /// An agent's conversation as a page (docs/PLAN-focus.md §3.3): the owner's
 /// prompts, the agent's text with headings, lists, tables and code, and the
 /// tool calls folded. It lies over the terminal, which stays attached.
-struct ReadView: View {
-    let session: SessionController
-    let page: WindowPage
+struct ReadView<Host: PageHost>: View {
+    let host: Host
     let key: LogbookKey
     private let read: ReadPage
     /// The terminal under it shows a menu.
@@ -16,17 +15,20 @@ struct ReadView: View {
     /// new text came.
     @State private var follows = true
     @FocusState private var writing: Bool
+    #if os(iOS)
     /// The Return that submits now is one with Shift or Option.
     @State private var newLine = false
+    #else
+    @AppStorage("fontSize") private var fontSize = 13.0
+    #endif
 
-    init(session: SessionController, page: WindowPage, key: LogbookKey) {
-        self.session = session
-        self.page = page
+    init(host: Host, key: LogbookKey) {
+        self.host = host
         self.key = key
-        read = session.reader.page(key, archive: { [weak session] in session?.archiveHost() }, log: { [weak session] in session?.log.add($0) })
+        read = host.desk.page(key)
     }
 
-    private var row: AgentFeed.Row? { session.row(for: page) }
+    private var row: AgentFeed.Row? { host.row }
 
     /// What the screen shows of the page.
     private struct Place: Equatable {
@@ -62,7 +64,9 @@ struct ReadView: View {
                 // keyboard moves the lower side.
                 if new.isEnd { follows = true } else if new.top < old.top { follows = false }
             }
-            .gesture(TwoFingerSwipe { session.switchWindow(next: $0) })
+            #if os(iOS)
+            .gesture(TwoFingerSwipe { host.swipe(next: $0) })
+            #endif
             .overlay(alignment: .bottom) {
                 if !atEnd {
                     Button {
@@ -92,21 +96,25 @@ struct ReadView: View {
             .onChange(of: read.pending) { _, text in if text != nil { show(proxy, animated: true) } }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if session.state == .connected, !page.readOnly { message }
+            if host.connected, host.takesText { message }
         }
         .overlay { if read.turns.isEmpty || read.cleared { empty } }
         .background(Color(Theme.background))
+        #if os(macOS)
+        // View → Bigger and Smaller are for the page too.
+        .environment(\.pageFonts, PageFonts(size: fontSize + 1))
+        #endif
         .task(id: read.version) { await read.build() }
-        .task(id: session.state == .connected) {
-            guard session.state == .connected else { return read.transcript.stop() }
+        .task(id: host.connected) {
+            guard host.connected else { return read.transcript.stop() }
             var seconds = 0
             while !Task.isCancelled {
-                let shows = page.terminal.showsMenu
+                let shows = host.showsMenu
                 if shows != menu { withAnimation { menu = shows } }
                 // Starts it, and again if the archive closed the stream.
-                if seconds % 5 == 0 { read.transcript.resume(size: session.feed.transcriptBytes(key)) }
+                if seconds % 5 == 0 { read.transcript.resume(size: host.desk.feed.transcriptBytes(key)) }
                 seconds += 1
-                if seconds % (read.cleared ? 3 : 10) == 0 { await session.newsInSession() }
+                if seconds % (read.cleared ? 3 : 10) == 0 { await host.desk.newsInSession() }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -114,7 +122,7 @@ struct ReadView: View {
         .task(id: read.turns.last?.ended) {
             guard read.turns.last?.ended == true else { return }
             try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { await session.newsInSession() }
+            if !Task.isCancelled { await host.desk.newsInSession() }
         }
         .onDisappear {
             read.transcript.stop()
@@ -156,15 +164,15 @@ struct ReadView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Label("It waits for a choice in the terminal", systemImage: "hand.raised.fill")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
-                Button { withAnimation(.snappy) { session.reader.terminalVisit = page.id } } label: {
-                    Text("Open the terminal").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 30)
+                Button { withAnimation(.snappy) { host.openTerminal() } } label: {
+                    Text("Open the terminal").fontWeight(.semibold).frame(maxWidth: CardButton.widest, minHeight: CardButton.height)
                 }
                 .buttonStyle(.borderedProminent)
             }
             .padding(12)
             .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
         } else if !read.cleared, let row, let ask = row.ask, ask.yes {
-            YesButton(row: row, ask: ask, session: session)
+            YesButton { _ = await host.desk.answer(row, ask, with: "Yes") }
         } else if row?.group == .working, read.turns.last?.ended == false || read.pending != nil {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
@@ -188,7 +196,7 @@ struct ReadView: View {
             ContentUnavailableView {
                 Label("Can't load the page", systemImage: "exclamationmark.triangle")
             } description: { Text(error) } actions: {
-                Button("Show the terminal") { session.reader.terminalVisit = page.id }.buttonStyle(.borderedProminent)
+                Button("Show the terminal") { host.openTerminal() }.buttonStyle(.borderedProminent)
             }
         } else if read.transcript.loading {
             ProgressView()
@@ -196,42 +204,12 @@ struct ReadView: View {
     }
 
     private var message: some View {
-        let draft = Binding(get: { session.reader.draft(of: page) }, set: { session.reader.setDraft($0, of: page) })
+        let draft = Binding(get: { host.draft }, set: { host.desk.reader.setDraft($0, of: host.page) })
         return HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message", text: draft, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($writing)
-                // A real keyboard works as in the terminal: Return sends,
-                // ⇧Return makes a new line, Esc stops the agent. Each Return
-                // of it submits, after its press; the one on the screen makes
-                // a new line and comes to neither.
-                .onSubmit {
-                    if !newLine { session.enter(on: page) }
-                    writing = true
-                    guard newLine else { return }
-                    Task {
-                        // The field takes no text during its submit.
-                        try? await Task.sleep(for: .milliseconds(30))
-                        UIResponder.typeNewLine()
-                    }
-                }
-                .onKeyPress(keys: [.return, .escape], phases: .down) { press in
-                    newLine = !press.modifiers.isDisjoint(with: [.shift, .option])
-                    guard press.key == .escape else { return .ignored }
-                    session.send([0x1b], to: page)
-                    return .handled
-                }
-                // Also when the keyboard comes later: iOS reports one a moment
-                // after the app first asks.
-                .task(id: HardwareKeyboard.shared.isAtHand) {
-                    guard HardwareKeyboard.shared.isAtHand else { return }
-                    // Before the layout it has no effect.
-                    try? await Task.sleep(for: .milliseconds(100))
-                    writing = true
-                }
+            field(draft)
                 .padding(.horizontal, 12).padding(.vertical, 9)
             if !draft.wrappedValue.isEmpty {
-                Button { session.sendDraft(of: page) } label: {
+                Button { host.send(key) } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.title2).foregroundStyle(Theme.accent)
                         .frame(width: 40, height: 40)
                 }
@@ -245,24 +223,76 @@ struct ReadView: View {
         .frame(maxWidth: .infinity)
         .background(Color(Theme.background))
     }
+
+    /// A real keyboard works as in the terminal: Return sends, ⇧Return makes
+    /// a new line, Esc stops the agent.
+    private func field(_ draft: Binding<String>) -> some View {
+        let field = TextField("Message", text: draft, axis: .vertical)
+            .lineLimit(1...6)
+            .focused($writing)
+        #if os(iOS)
+        // Each Return of that keyboard submits, after its press; the one on
+        // the screen makes a new line and comes to neither.
+        return field
+            .onSubmit {
+                if !newLine { host.enter(key) }
+                writing = true
+                guard newLine else { return }
+                Task {
+                    // The field takes no text during its submit.
+                    try? await Task.sleep(for: .milliseconds(30))
+                    UIResponder.typeNewLine()
+                }
+            }
+            .onKeyPress(keys: [.return, .escape], phases: .down) { press in
+                newLine = !press.modifiers.isDisjoint(with: [.shift, .option])
+                guard press.key == .escape else { return .ignored }
+                host.stop()
+                return .handled
+            }
+            // Also when the keyboard comes later: iOS reports one a moment
+            // after the app first asks.
+            .task(id: HardwareKeyboard.shared.isAtHand) {
+                guard HardwareKeyboard.shared.isAtHand else { return }
+                // Before the layout it has no effect.
+                try? await Task.sleep(for: .milliseconds(100))
+                writing = true
+            }
+        #else
+        return field
+            .textFieldStyle(.plain)
+            .font(PageFonts(size: fontSize + 1).body)
+            .returnSends { host.enter(key) }
+            .onKeyPress(.escape) {
+                host.stop()
+                return .handled
+            }
+            .task {
+                // Before the layout it has no effect.
+                try? await Task.sleep(for: .milliseconds(100))
+                writing = true
+                // The Mac selects a kept draft: the next letter would replace it.
+                try? await Task.sleep(for: .milliseconds(50))
+                if writing { NSApp.sendAction(#selector(NSResponder.moveToEndOfDocument(_:)), to: nil, from: nil) }
+            }
+        #endif
+    }
 }
 
 /// "Yes" to the question the last answer ends with.
 private struct YesButton: View {
-    let row: AgentFeed.Row
-    let ask: AgentFeed.Ask
-    let session: SessionController
+    let send: @MainActor () async -> Void
     @State private var sending = false
 
     var body: some View {
         Button {
             sending = true
             Task {
-                _ = await session.answer(row, ask, with: "Yes")
+                await send()
                 sending = false
             }
         } label: {
-            Text("Yes").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 32)
+            Text("Yes").fontWeight(.semibold).frame(maxWidth: CardButton.widest, minHeight: CardButton.height + 2)
         }
         .buttonStyle(.borderedProminent)
         .disabled(sending)
@@ -295,10 +325,11 @@ private struct PromptBox: View {
     let text: String
     let time: Date?
     @State private var open = false
+    @Environment(\.pageFonts) private var fonts
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(text).lineLimit(open ? nil : 6).frame(maxWidth: .infinity, alignment: .leading)
+            Text(text).font(fonts.body).lineLimit(open ? nil : 6).frame(maxWidth: .infinity, alignment: .leading)
             if let time { Text(time, format: .dateTime.hour().minute()).font(.caption2).foregroundStyle(.secondary) }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
@@ -336,8 +367,32 @@ private struct CopyButton: View {
 
 // MARK: - Markdown
 
+/// The fonts of a page. On iOS the text styles, which follow the owner's text
+/// size. The Mac's are small and fixed, so there the page has a size.
+struct PageFonts {
+    #if os(iOS)
+    var body: Font { .body }
+    func heading(_ level: Int) -> Font { level <= 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline }
+    var cell: Font { .callout }
+    var word: Font { .callout.monospaced() }
+    var code: Font { .footnote.monospaced() }
+    #else
+    var size: CGFloat = 14
+    var body: Font { .system(size: size) }
+    func heading(_ level: Int) -> Font { .system(size: size + (level <= 1 ? 5 : level == 2 ? 2 : 0), weight: .bold) }
+    var cell: Font { .system(size: size - 1) }
+    var word: Font { .system(size: size - 1, design: .monospaced) }
+    var code: Font { .system(size: size - 2, design: .monospaced) }
+    #endif
+}
+
+extension EnvironmentValues {
+    @Entry var pageFonts = PageFonts()
+}
+
 struct MarkdownView: View {
     let blocks: [MarkdownBlock]
+    @Environment(\.pageFonts) private var fonts
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -363,6 +418,7 @@ struct MarkdownView: View {
                     if block.quoted { Capsule().fill(.secondary.opacity(0.6)).frame(width: 3) }
                 }
         }
+        .font(fonts.body)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.leading, CGFloat(max(0, block.depth - 1)) * 24)
     }
@@ -371,7 +427,7 @@ struct MarkdownView: View {
         switch block.kind {
         case .text(let words): text(words).foregroundStyle(block.quoted ? .secondary : .primary)
         case .heading(let level, let words):
-            text(words).font(level <= 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
+            text(words).font(fonts.heading(level))
         case .code(let code, let language): CodeBlock(code: code, language: language)
         case .table(let rows): TableBlock(rows: rows)
         case .rule: Divider()
@@ -379,15 +435,15 @@ struct MarkdownView: View {
     }
 
     private func text(_ words: AttributedString) -> some View {
-        Text(Self.styled(words)).lineSpacing(3).textSelection(.enabled)
+        Text(Self.styled(words, fonts)).lineSpacing(3).textSelection(.enabled)
     }
 
     /// `code` in a line gets a background, so it stands out from the text.
-    static func styled(_ words: AttributedString) -> AttributedString {
+    static func styled(_ words: AttributedString, _ fonts: PageFonts) -> AttributedString {
         var words = words
         for run in words.runs where run.inlinePresentationIntent?.contains(.code) == true {
             words[run.range].backgroundColor = .white.opacity(0.1)
-            words[run.range].font = .callout.monospaced()
+            words[run.range].font = fonts.word
         }
         return words
     }
@@ -397,6 +453,7 @@ struct MarkdownView: View {
 private struct CodeBlock: View {
     let code: String
     let language: String?
+    @Environment(\.pageFonts) private var fonts
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -407,7 +464,7 @@ private struct CodeBlock: View {
             }
             .padding(.horizontal, 10)
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(code).font(.footnote.monospaced()).textSelection(.enabled).fixedSize()
+                Text(code).font(fonts.code).textSelection(.enabled).fixedSize()
                     .padding(.horizontal, 10).padding(.bottom, 10)
             }
         }
@@ -417,6 +474,7 @@ private struct CodeBlock: View {
 
 private struct TableBlock: View {
     let rows: [[AttributedString]]
+    @Environment(\.pageFonts) private var fonts
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -425,7 +483,7 @@ private struct TableBlock: View {
                     if i > 0 { Divider().gridCellUnsizedAxes(.horizontal) }
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            AtMost(width: 220) { Text(MarkdownView.styled(cell)).font(.callout).textSelection(.enabled) }
+                            AtMost(width: 220) { Text(MarkdownView.styled(cell, fonts)).font(fonts.cell).textSelection(.enabled) }
                                 .fontWeight(i == 0 ? .semibold : nil)
                                 .padding(.horizontal, 10).padding(.vertical, 8)
                         }
@@ -448,36 +506,5 @@ private struct AtMost: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: bounds.origin, proposal: .init(width: bounds.width, height: bounds.height))
-    }
-}
-
-/// Two fingers left or right: the next or the previous session, as over a
-/// terminal.
-struct TwoFingerSwipe: UIGestureRecognizerRepresentable {
-    /// True: next.
-    let action: (Bool) -> Void
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        /// With the scroll view's, but not with a button's: a swipe that
-        /// crosses "Yes" must not press it.
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            other is UIPanGestureRecognizer
-        }
-    }
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
-        pan.minimumNumberOfTouches = 2
-        pan.maximumNumberOfTouches = 2
-        pan.delegate = context.coordinator
-        return pan
-    }
-
-    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
-        guard pan.state == .ended else { return }
-        let moved = pan.translation(in: pan.view)
-        if abs(moved.x) > 50, abs(moved.x) > abs(moved.y) * 1.5 { action(moved.x < 0) }
     }
 }

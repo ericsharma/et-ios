@@ -149,8 +149,7 @@ struct LogbookWindow: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
-            await logbook.reload()
-            await logbook.reloadOverview()
+            await logbook.reloadNews()
         }
         #endif
         .modifier(ArchiveSearch(on: logbook.place == .archive, text: $search))

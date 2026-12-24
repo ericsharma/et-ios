@@ -1,4 +1,3 @@
-import struct EtLink.AgentProfile
 import ETCore
 import SwiftUI
 
@@ -68,13 +67,15 @@ struct AgentList: View {
         List {
             if feed.waiting > 0 {
                 Section {
-                    ForEach(feed.confirms) { ConfirmCard(confirm: $0, session: session) }
+                    ForEach(feed.confirms) { ConfirmCard(confirm: $0, answer: board) }
                     ForEach(feed.rows(in: .asks)) { row in
-                        AskCard(row: row, session: session, open: { open(row) }, reply: { replyTo = $0 })
+                        AskCard(row: row, open: { open(row) }, yes: { _ = await session.answer(row, $0, with: "Yes") },
+                                reply: { replyTo = $0 },
+                                notNow: { feed.putAside(row); session.rerank() })
                             .contextMenu { menu(row) }
                             .openRow(session.isOpen(row))
                     }
-                    ForEach(feed.review) { ReviewCard(task: $0, session: session, openBoard: openBoard) }
+                    ForEach(feed.review) { ReviewCard(task: $0, answer: board, openBoard: openBoard) }
                 }
             }
             group(.working, "Working")
@@ -110,7 +111,12 @@ struct AgentList: View {
             await session.newsInSession()
         }
         .sessionActions($actions, session: session)
-        .sheet(item: $replyTo) { ReplySheet(session: session, request: $0) }
+        .sheet(item: $replyTo) { request in
+            ReplySheet(request: request, words: Dictation()) {
+                // Moved on: the text is under the agent's page now.
+                await session.answer(request.row, request.ask, with: $0, keep: true).settled
+            }
+        }
         .task {
             while !Task.isCancelled {
                 if session.state == .connected { await session.newsInSession() }
@@ -159,320 +165,14 @@ struct AgentList: View {
     private func menu(_ row: AgentFeed.Row) -> some View {
         actions.menu($actions, session: session, machine: row.machine, name: row.name)
     }
+
+    /// A card's answer to the Board.
+    private func board(_ op: BoardOp) async {
+        if let error = await feed.answer(op) { session.flash(error) }
+    }
 }
 
 extension View {
     /// The session on the screen stands out in the list beside or over it.
     func openRow(_ open: Bool) -> some View { listRowBackground(open ? Theme.accent.opacity(0.22) : nil) }
-}
-
-/// One session: its title, the agent's last words, the project and machine.
-struct HomeRow: View {
-    let row: AgentFeed.Row
-    /// It is the session on the screen.
-    var here = false
-    /// By machine: the section says the machine already.
-    var machine = true
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            GroupDot(group: row.group)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(row.displayTitle)
-                        .font(row.group == .quiet ? .body : .body.weight(.semibold))
-                        .foregroundStyle(row.group == .quiet ? .secondary : .primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Text(here ? "here" : row.age()).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                }
-                if let said, row.group != .quiet {
-                    Text(said).font(.subheadline).foregroundStyle(.secondary)
-                        .lineLimit(row.group == .done ? 2 : 1)
-                }
-                HStack(spacing: 6) {
-                    if let profile = row.profile { AgentMark(profile: profile, size: 13) }
-                    if let place { Text(place).lineLimit(1) }
-                    // Someone else has it open too.
-                    if row.attached > 0, !here { Label("\(row.attached)", systemImage: "person.fill") }
-                }
-                .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    private var place: String? {
-        // A shell's name is all it has: its title often repeats it.
-        machine ? row.place : row.project ?? row.name
-    }
-
-    private var said: String? { row.group == .asks ? row.wants : row.said }
-}
-
-/// Orange waits, green works, blue finished; a ring for what is read.
-struct GroupDot: View {
-    let group: AgentGroup
-
-    var body: some View {
-        Circle()
-            .fill(group == .read || group == .quiet ? Color.clear : color)
-            .strokeBorder(color, lineWidth: 1.5)
-            .frame(width: 9, height: 9)
-            .accessibilityLabel(label)
-    }
-
-    private var color: Color {
-        switch group {
-        case .asks: .orange
-        case .working: .green
-        case .done: Theme.accent
-        case .read, .quiet: .secondary.opacity(0.6)
-        }
-    }
-
-    private var label: String {
-        switch group {
-        case .asks: "waits for you"
-        case .working: "working"
-        case .done: "finished"
-        case .read: "seen"
-        case .quiet: "quiet"
-        }
-    }
-}
-
-// MARK: - Cards: what waits for an answer
-
-extension AgentFeed.Row {
-    /// What it waits for: its question, else a permission prompt.
-    var wants: String { ask?.text ?? "Needs your permission" }
-}
-
-/// An agent that waits: its question with Yes, Reply and the mic. At a
-/// permission prompt only Open: a typed line could pick the wrong item.
-private struct AskCard: View {
-    let row: AgentFeed.Row
-    let session: SessionController
-    let open: () -> Void
-    let reply: (ReplyRequest) -> Void
-    @State private var sending = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button(action: open) {
-                VStack(alignment: .leading, spacing: 6) {
-                    CardHead(title: row.displayTitle, age: row.age())
-                    Text(row.wants).font(.headline).lineLimit(7).multilineTextAlignment(.leading)
-                    HStack {
-                        Text(row.place).font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Text("Open").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if let ask = row.ask {
-                HStack(spacing: 10) {
-                    if ask.yes {
-                        Button { send(ask) } label: { Text("Yes").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 30) }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    Button { reply(ReplyRequest(row: row, ask: ask, dictate: false)) } label: {
-                        Text("Reply").frame(maxWidth: .infinity, minHeight: 30)
-                    }
-                    .buttonStyle(.bordered)
-                    Button { reply(ReplyRequest(row: row, ask: ask, dictate: true)) } label: {
-                        Image(systemName: "mic.fill").frame(minWidth: 30, minHeight: 30)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel("Dictate a reply")
-                }
-                .disabled(sending)
-            }
-        }
-        .swipeActions(edge: .trailing) {
-            if row.ask != nil {
-                Button("Not now", systemImage: "moon.zzz") { session.feed.putAside(row); session.rerank() }.tint(.indigo)
-            }
-        }
-    }
-
-    private func send(_ ask: AgentFeed.Ask) {
-        sending = true
-        Task {
-            _ = await session.answer(row, ask, with: "Yes")
-            sending = false
-        }
-    }
-}
-
-/// Which question the reply sheet answers.
-struct ReplyRequest: Identifiable {
-    let row: AgentFeed.Row
-    let ask: AgentFeed.Ask
-    /// Start with the mic.
-    let dictate: Bool
-
-    var id: String { ask.id }
-}
-
-/// A typed or dictated answer to one question.
-struct ReplySheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let session: SessionController
-    let request: ReplyRequest
-    @State private var answer = Dictation()
-    @State private var sending = false
-    @FocusState private var typing: Bool
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(request.ask.text).font(.headline).fixedSize(horizontal: false, vertical: true)
-                DictationField(dictation: answer, placeholder: "Your answer", typing: $typing)
-                Spacer(minLength: 0)
-            }
-            .padding()
-            .navigationTitle(request.row.displayTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") { Task { await send() } }
-                        .disabled(sending || answer.stopping || (answer.empty && !answer.listening))
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .dictation(answer)
-        .task {
-            answer.mention = request.row.profile?.mention
-            if request.dictate { await answer.toggle() } else { typing = true }
-        }
-    }
-
-    /// Send while listening ends the dictation first.
-    private func send() async {
-        await answer.finish()
-        guard !answer.empty else { return }
-        sending = true
-        // Moved on: the text is under the agent's page now.
-        if await session.answer(request.row, request.ask, with: answer.text, keep: true).settled { dismiss() }
-        sending = false
-    }
-}
-
-/// Under a session's header while another agent waits (docs/PLAN-focus.md
-/// §3.2): it stays until that is answered. One swipe left goes there too.
-struct NextBar: View {
-    let session: SessionController
-
-    var body: some View {
-        if session.state == .connected, let next = session.nextAsking {
-            Button { session.currentWindowID = next.page.id } label: {
-                HStack(spacing: 8) {
-                    GroupDot(group: .asks)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Next: \(next.row.displayTitle)").font(.footnote.weight(.semibold))
-                        Text(next.row.wants).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            // Not under the iPad's sidebar.
-            .background(Color.orange.opacity(0.14), ignoresSafeAreaEdges: .vertical)
-            .accessibilityHint("Opens the agent that waits for you")
-            // Answered at its machine or on another device: it goes away.
-            .task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(10))
-                    guard !Task.isCancelled else { return }
-                    await session.newsInSession()
-                }
-            }
-        }
-    }
-}
-
-private struct ConfirmCard: View {
-    let confirm: BoardConfirm
-    let session: SessionController
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            CardHead(title: "Confirm a change", age: boardAgo(confirm.asked))
-            Text(confirm.what).font(.headline)
-            CardButtons(session: session, main: "Confirm", other: "Deny",
-                        mainOp: .confirm(confirm.id, yes: true), otherOp: .confirm(confirm.id, yes: false))
-        }
-    }
-}
-
-private struct ReviewCard: View {
-    let task: BoardTask
-    let session: SessionController
-    let openBoard: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            CardHead(title: "Work to review" + (task.project.map { " · \($0)" } ?? ""), age: boardAgo(task.updated))
-            Text(task.title).font(.headline)
-            if let delivery = task.status.delivery, !delivery.isEmpty {
-                Text(delivery).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
-            }
-            CardButtons(session: session, main: "Accept", other: "Read more", mainOp: .change(task.id, .accept), otherAction: openBoard)
-        }
-    }
-}
-
-private struct CardHead: View {
-    let title: String
-    let age: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.orange).lineLimit(1)
-            Spacer()
-            Text(age).font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// Two buttons with an own tap area each; the answer goes to the Board.
-private struct CardButtons: View {
-    let session: SessionController
-    let main: String
-    let other: String
-    let mainOp: BoardOp
-    var otherOp: BoardOp?
-    var otherAction: () -> Void = {}
-    @State private var sending = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button { send(mainOp) } label: { Text(main).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 30) }
-                .buttonStyle(.borderedProminent)
-            Button {
-                if let otherOp { send(otherOp) } else { otherAction() }
-            } label: { Text(other).frame(maxWidth: .infinity, minHeight: 30) }
-                .buttonStyle(.bordered)
-        }
-        .disabled(sending)
-    }
-
-    private func send(_ op: BoardOp) {
-        sending = true
-        Task {
-            if let error = await session.feed.answer(op) { session.flash(error) }
-            sending = false
-        }
-    }
 }

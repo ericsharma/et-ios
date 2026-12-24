@@ -24,6 +24,14 @@ import Testing
         #expect(Manymux.programName("") == "")
     }
 
+    /// What manymux makes of it, in its own test's words.
+    @Test func sessionName() {
+        #expect(Manymux.sessionName(" my session\u{7}") == "my-session")
+        #expect(Manymux.sessionName("build-1_a.b") == "build-1_a.b")
+        #expect(Manymux.sessionName("../etc/passwd") == "..etcpasswd")
+        #expect(Manymux.sessionName("?!") == "")
+    }
+
     @Test func cleanTitle() {
         #expect(Manymux.cleanTitle("✳ Fleet health check") == "Fleet health check")
         #expect(Manymux.cleanTitle("◐ ET iOS and OSX design audit") == "ET iOS and OSX design audit")

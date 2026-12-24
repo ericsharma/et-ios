@@ -6,8 +6,9 @@ import Observation
 /// Every session of every machine, ranked by who needs the owner
 /// (docs/PLAN-focus.md §3.1): the manymux lists, joined with the Logbook
 /// (state, last words, project; every machine is in it) and the Board (its
-/// task, and a permission prompt that waits). It asks only while a list is
-/// on the screen (`watch`). The widget gets the top of it.
+/// task, and a permission prompt that waits). The iPhone's Home, the iPad's
+/// and the Mac's sidebar show it, and it asks only while one does. The
+/// iPhone's widget gets the top of it.
 @MainActor @Observable
 final class AgentFeed {
     struct Row: Identifiable, Equatable {
@@ -46,11 +47,12 @@ final class AgentFeed {
     private(set) var review: [BoardTask] = []
     /// Open Board tasks for the owner that are not in `review`.
     private(set) var tasksForYou = 0
-    /// Those, and the changes to confirm: the count on the ⋯ button.
+    /// Those, and the changes to confirm: the count on the ⋯ button, and on
+    /// the Mac's Board row.
     private(set) var forYou = 0
     /// The Logbook and the Board answered once (or failed).
     private(set) var loaded = false
-    /// A finger moves the list: the order waits.
+    /// A finger moves the list, or the pointer is on it: the order waits.
     @ObservationIgnored var hold = false
 
     @ObservationIgnored private let logbook: Logbook
@@ -60,7 +62,7 @@ final class AgentFeed {
     @ObservationIgnored private var rank = AgentRank()
     @ObservationIgnored private var refreshing = false
     /// When the Logbook and the Board both answered last.
-    @ObservationIgnored private var news: Date?
+    @ObservationIgnored private(set) var news: Date?
     /// Questions answered from this device: gone at once, not only when the
     /// Logbook has the answer.
     private static var answered: Set<String> = []
@@ -73,11 +75,13 @@ final class AgentFeed {
     private static let openedKey = "agents.opened"
     private static let asideKey = "agents.aside"
 
-    /// `after`: the agents at work keep the order they have there.
-    init(after last: AgentFeed? = nil, archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) {
+    /// `after`: the agents at work keep the order they have there. `logbook`:
+    /// the app's own, if it has one.
+    init(after last: AgentFeed? = nil, logbook: Logbook? = nil, archive: @escaping @MainActor () -> IrohHost?,
+         log: @escaping @MainActor (String) -> Void) {
         self.archive = archive
         self.log = log
-        logbook = Logbook(archive: archive, hosts: { [:] }, log: log)
+        self.logbook = logbook ?? Logbook(archive: archive, hosts: { [:] }, log: log)
         let saved = UserDefaults.standard.dictionary(forKey: Self.openedKey) as? [String: Double] ?? [:]
         opened = saved.mapValues(Date.init(timeIntervalSince1970:))
         aside = UserDefaults.standard.dictionary(forKey: Self.asideKey) as? [String: String] ?? [:]
@@ -93,6 +97,13 @@ final class AgentFeed {
     }
 
     func rows(in group: AgentGroup) -> [Row] { rows.filter { $0.group == group } }
+
+    /// The list as it is shown, for ⌘1–9: ranked, without the quiet ones; or
+    /// machine by machine.
+    func listed(by machines: [MmMachine]?) -> [Row] {
+        guard let machines else { return rows.filter { $0.group != .quiet } }
+        return machines.flatMap { machine in rows.filter { $0.machine == machine.name } }
+    }
 
     /// The Board can give it a message: its machine has the hooks.
     func isOnBoard(machine: String, name: String) -> Bool { boardAgents[machine + "/" + name] != nil }
@@ -127,8 +138,7 @@ final class AgentFeed {
         refreshing = true
         defer { refreshing = false }
         async let answer = try? host.board(.overview)
-        await logbook.reload()
-        let logged = await logbook.reloadOverview() && logbook.error == nil
+        let logged = await logbook.reloadNews()
         let overview = await answer
         if let overview { take(overview) }
         let complete = logged && overview != nil
@@ -213,34 +223,6 @@ final class AgentFeed {
             return row
         }
         if ranked != rows { rows = ranked }
-    }
-
-    // MARK: - The widget
-
-    /// The top of the list, as Home shows it. Nothing before the first news.
-    func publish(leaving: Bool = false) {
-        guard let news else { return }
-        func item(_ row: Row, _ kind: HomeSnapshot.Item.Kind, text: String?, until: Date? = nil) -> HomeSnapshot.Item {
-            .init(id: row.id, kind: kind, title: row.displayTitle, text: text, place: row.place, machine: row.machine,
-                  session: row.name, until: until)
-        }
-        // Unanswered, a change is gone after 10 minutes, a question after a day.
-        let confirms = confirms.map {
-            HomeSnapshot.Item(id: "confirm/\($0.id)", kind: .confirm, title: "Confirm a change", text: $0.what,
-                              until: Date(timeIntervalSince1970: Double($0.asked) + 600))
-        }
-        let asks = rows(in: .asks).map {
-            item($0, .asks, text: $0.wants, until: $0.ask == nil ? nil : $0.active.addingTimeInterval(AgentRank.quietAfter))
-        }
-        let review = review.map {
-            HomeSnapshot.Item(id: "review/\($0.id)", kind: .review, title: $0.title, text: $0.status.delivery, place: $0.project)
-        }
-        HomeSnapshot(
-            updated: news,
-            items: confirms + asks + review + rows(in: .working).map { item($0, .working, text: nil) }
-                + rows(in: .done).map { item($0, .done, text: $0.said) },
-            tasks: tasksForYou
-        ).publish(leaving: leaving)
     }
 
     // MARK: - Opened

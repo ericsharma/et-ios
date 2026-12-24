@@ -2,6 +2,17 @@ import ETCore
 import Observation
 import SwiftUI
 
+/// A session that can show as a page: the iPhone's WindowPage, the Mac's
+/// SessionRef, a row of the list.
+@MainActor protocol PageSession {
+    /// "machine/session".
+    var pageID: String { get }
+}
+
+extension AgentFeed.Row: PageSession {
+    var pageID: String { id }
+}
+
 /// Which sessions this device shows as a page instead of a terminal
 /// (docs/PLAN-focus.md §3.3), and the message being written under each.
 @MainActor @Observable
@@ -10,10 +21,6 @@ final class Reader {
     private var choices: ReadChoices {
         didSet { UserDefaults.standard.set(choices.chosen, forKey: Self.choicesKey) }
     }
-    /// The terminal until the next visit: it waits at a menu there, or the
-    /// owner was writing in it when the page came.
-    var terminalVisit: WindowID?
-    private(set) var openedAgain = 0
     private var drafts: [String: String] = [:]
     @ObservationIgnored private var pages: [(key: LogbookKey, page: ReadPage)] = []
     private static let choicesKey = "read.choices"
@@ -22,14 +29,9 @@ final class Reader {
         choices = ReadChoices(UserDefaults.standard.dictionary(forKey: Self.choicesKey) as? [String: Bool] ?? [:])
     }
 
-    private func id(_ page: WindowPage) -> String { page.mm.map { $0.machine + "/" + $0.name } ?? page.name }
+    func isOn(_ page: some PageSession) -> Bool { choices.reads(page.pageID) }
 
-    func isOn(_ page: WindowPage) -> Bool { choices.reads(id(page)) }
-
-    func set(_ reading: Bool, _ page: WindowPage) {
-        choices.choose(id(page), reads: reading)
-        terminalVisit = nil
-    }
+    func set(_ reading: Bool, _ page: some PageSession) { choices.choose(page.pageID, reads: reading) }
 
     /// The machine lists these sessions.
     func keep(_ names: [String], on machine: String) {
@@ -45,18 +47,18 @@ final class Reader {
 
     // MARK: - The message
 
-    func draft(of page: WindowPage) -> String { drafts[id(page)] ?? "" }
+    func draft(of page: some PageSession) -> String { drafts[page.pageID] ?? "" }
 
-    func setDraft(_ text: String, of page: WindowPage) { drafts[id(page)] = text }
+    func setDraft(_ text: String, of page: some PageSession) { drafts[page.pageID] = text }
 
     /// Dictated, pasted or kept text goes after what is there.
-    func write(_ text: String, to page: WindowPage) {
+    func write(_ text: String, to page: some PageSession) {
         setDraft(MessageDraft.adding(text, to: draft(of: page)), of: page)
     }
 
     /// `transcript`: shows it as sent until the transcript has it.
-    func sent(_ text: String, from page: WindowPage, transcript: LogbookKey?) {
-        drafts[id(page)] = nil
+    func sent(_ text: String, from page: some PageSession, transcript: LogbookKey?) {
+        drafts[page.pageID] = nil
         if let transcript { answered(transcript, text) }
     }
 
@@ -64,17 +66,16 @@ final class Reader {
         pages.first { $0.key == transcript }?.page.sent(text)
     }
 
-    /// Opened again while it is on the screen (a push).
-    func openedAgain(_ page: WindowPage) {
-        openedAgain += 1
-        pages.first { $0.key == page.transcript }?.page.newVisit()
-    }
-
-    func isCleared(_ page: WindowPage) -> Bool {
-        pages.first { $0.key == page.transcript }?.page.cleared ?? false
-    }
-
     // MARK: - Pages
+
+    /// Opened again while it is on the screen (a push).
+    func newVisit(_ transcript: LogbookKey?) {
+        pages.first { $0.key == transcript }?.page.newVisit()
+    }
+
+    func isCleared(_ transcript: LogbookKey?) -> Bool {
+        pages.first { $0.key == transcript }?.page.cleared ?? false
+    }
 
     /// The last pages stay, so a swipe back shows them at once.
     func page(_ key: LogbookKey, archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) -> ReadPage {
@@ -90,73 +91,32 @@ final class Reader {
     }
 }
 
-// MARK: - What a visit shows (docs/PLAN-focus.md D3)
-
-extension SessionController {
-    func isReading(_ page: WindowPage) -> Bool {
-        reader.isOn(page) && reader.terminalVisit != page.id && page.transcript != nil
-    }
-
-    func setReading(_ on: Bool, _ page: WindowPage) {
-        reader.set(on, page)
-        if on { _ = page.terminal.view.resignFirstResponder() }
-        log.add("\(page.name): \(on ? "read" : "terminal")")
-    }
-
-    /// The terminal has the session's own screen, not an older one.
-    private func hasScreen(_ page: WindowPage) -> Bool {
-        page.mm.map { $0.attachment != nil && !$0.awaitingOutput } ?? false
-    }
-
-    /// At a menu or a permission prompt, which only the terminal has.
-    func waitsAtMenu(_ page: WindowPage) -> Bool {
-        if hasScreen(page), page.terminal.showsMenu { return true }
-        guard let row = self.row(for: page) else { return false }
-        return row.group == .asks && row.ask == nil
-    }
-
-    /// A new agent, or one after /clear: the page comes with its first
-    /// prompt.
-    func awaitsPage(_ page: WindowPage) -> Bool { page.transcript == nil && agent(for: page)?.id == "claude" }
-
-    /// The feed's word on the page's transcript. When the first one comes
-    /// during a visit, the page takes the terminal's place, but not over a
-    /// menu, and not while the owner writes in the terminal.
-    func take(_ transcript: LogbookKey?, for page: WindowPage) {
-        guard page.transcript != transcript else { return }
-        let here = page.id == currentWindowID
-        // Cleared on the page: it waits there for the new conversation.
-        if here, transcript == nil, isReading(page), reader.isCleared(page) { return }
-        if here, page.transcript == nil, waitsAtMenu(page) || page.terminal.view.isFirstResponder || selectMode != nil {
-            reader.terminalVisit = page.id
-        }
-        withAnimation(here ? .snappy : nil) { page.transcript = transcript }
-    }
-
-    /// Changes when `followVisit` has to begin again.
-    var visit: [AnyHashable] { [currentWindowID, reader.openedAgain, state == .connected, currentWindow?.transcript == nil] }
-
-    /// Runs while a session is on the screen.
-    func followVisit() async {
-        guard state == .connected, let page = currentWindow else { return }
-        guard page.transcript != nil else {
-            // Over a terminal nothing else asks for the news.
-            var asked = 0
-            while !Task.isCancelled, awaitsPage(page) {
-                await newsInSession()
-                asked += 1
-                try? await Task.sleep(for: .seconds(asked < 20 ? 3 : 10))
-            }
-            return
-        }
-        // The news it opened with can be old, the terminal's screen is not:
-        // look at it for the first 3 seconds.
+/// What a visit shows first, the page or the terminal (docs/PLAN-focus.md
+/// D3).
+@MainActor
+enum PageVisit {
+    /// The news it opened with can be old, the terminal's screen is not: look
+    /// at that for the first 3 seconds. True: it is at a menu, which only the
+    /// terminal has.
+    static func meetsMenu(while reading: () -> Bool, hasScreen: () -> Bool, atMenu: () -> Bool) async -> Bool {
         var looks = 0, seen = 0
-        while !Task.isCancelled, isReading(page), looks < 15 {
-            if hasScreen(page) { looks += 1 }
-            seen = waitsAtMenu(page) ? seen + 1 : 0
-            if seen == 2 { return withAnimation(.snappy) { reader.terminalVisit = page.id } }
+        while !Task.isCancelled, reading(), looks < 15 {
+            if hasScreen() { looks += 1 }
+            seen = atMenu() ? seen + 1 : 0
+            if seen == 2 { return true }
             try? await Task.sleep(for: .milliseconds(200))
+        }
+        return false
+    }
+
+    /// A new agent has no transcript before its first prompt, and over a
+    /// terminal nothing else asks for the news.
+    static func awaitPage(while missing: () -> Bool, news: () async -> Void) async {
+        var asked = 0
+        while !Task.isCancelled, missing() {
+            await news()
+            asked += 1
+            try? await Task.sleep(for: .seconds(asked < 20 ? 3 : 10))
         }
     }
 }

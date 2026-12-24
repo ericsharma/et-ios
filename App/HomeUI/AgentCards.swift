@@ -1,0 +1,359 @@
+import struct EtLink.AgentProfile
+import ETCore
+import SwiftUI
+
+// The rows and cards of the ranked list (docs/PLAN-focus.md §3.1): the
+// iPhone's Home, the iPad's and the Mac's sidebar.
+
+/// One session: its title, the agent's last words, the project and machine.
+struct HomeRow: View {
+    let row: AgentFeed.Row
+    /// It is the session on the screen.
+    var here = false
+    /// By machine: the section says the machine already.
+    var machine = true
+    /// Who else has it open; nil: not known for the one on the screen.
+    var others: Int?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            GroupDot(group: row.group)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(row.displayTitle)
+                        .font(row.group == .quiet ? .body : .body.weight(.semibold))
+                        .foregroundStyle(row.group == .quiet ? .secondary : .primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(here ? "here" : row.age()).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
+                if let said, row.group != .quiet {
+                    Text(said).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(row.group == .done ? 2 : 1)
+                }
+                HStack(spacing: 6) {
+                    if let profile = row.profile { AgentMark(profile: profile, size: 13) }
+                    if let place { Text(place).lineLimit(1) }
+                    let others = others ?? (here ? 0 : row.attached)
+                    if others > 0 { Label("\(others)", systemImage: "person.fill") }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var place: String? {
+        // A shell's name is all it has: its title often repeats it.
+        machine ? row.place : row.project ?? row.name
+    }
+
+    private var said: String? { row.group == .asks ? row.wants : row.said }
+}
+
+/// Orange waits, green works, blue finished; a ring for what is read.
+struct GroupDot: View {
+    let group: AgentGroup
+
+    var body: some View {
+        Circle()
+            .fill(group == .read || group == .quiet ? Color.clear : color)
+            .strokeBorder(color, lineWidth: 1.5)
+            .frame(width: 9, height: 9)
+            .accessibilityLabel(label)
+    }
+
+    private var color: Color {
+        switch group {
+        case .asks: .orange
+        case .working: .green
+        case .done: Theme.accent
+        case .read, .quiet: .secondary.opacity(0.6)
+        }
+    }
+
+    private var label: String {
+        switch group {
+        case .asks: "waits for you"
+        case .working: "working"
+        case .done: "finished"
+        case .read: "seen"
+        case .quiet: "quiet"
+        }
+    }
+}
+
+// MARK: - Cards: what waits for an answer
+
+extension AgentFeed.Row {
+    /// What it waits for: its question, else a permission prompt.
+    var wants: String { ask?.text ?? "Needs your permission" }
+}
+
+/// Which question a reply sheet answers.
+struct ReplyRequest: Identifiable {
+    let row: AgentFeed.Row
+    let ask: AgentFeed.Ask
+    /// Start with the mic.
+    let dictate: Bool
+
+    var id: String { ask.id }
+}
+
+/// An agent that waits: its question with Yes, Reply and the mic. At a
+/// permission prompt only Open: a typed line could pick the wrong item.
+struct AskCard: View {
+    let row: AgentFeed.Row
+    let open: () -> Void
+    let yes: @MainActor (AgentFeed.Ask) async -> Void
+    let reply: (ReplyRequest) -> Void
+    let notNow: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var sending = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 6) {
+                    CardHead(title: row.displayTitle, age: row.age())
+                    Text(row.wants).font(.headline).foregroundStyle(.primary).lineLimit(7).multilineTextAlignment(.leading)
+                    HStack {
+                        Text(row.place).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        // The Mac can be light, and this blue is not for that.
+                        Text("Open").font(.subheadline.weight(.semibold))
+                            .foregroundStyle(scheme == .dark ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.tint))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if let ask = row.ask {
+                HStack(spacing: 10) {
+                    if ask.yes {
+                        Button { send(ask) } label: { CardButton(title: "Yes", main: true) }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    Button { reply(ReplyRequest(row: row, ask: ask, dictate: false)) } label: { CardButton(title: "Reply") }
+                        .buttonStyle(.bordered)
+                    Button { reply(ReplyRequest(row: row, ask: ask, dictate: true)) } label: {
+                        Image(systemName: "mic.fill").frame(minWidth: CardButton.height, minHeight: CardButton.height)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Dictate a reply")
+                }
+                .disabled(sending)
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            if row.ask != nil {
+                Button("Not now", systemImage: "moon.zzz", action: notNow).tint(.indigo)
+            }
+        }
+    }
+
+    private func send(_ ask: AgentFeed.Ask) {
+        sending = true
+        Task {
+            await yes(ask)
+            sending = false
+        }
+    }
+}
+
+/// A typed or dictated answer to one question.
+struct ReplySheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let request: ReplyRequest
+    @State private var words: Dictation
+    /// True: the question is over, and the sheet closes.
+    let answer: @MainActor (String) async -> Bool
+    @State private var sending = false
+    @FocusState private var typing: Bool
+
+    init(request: ReplyRequest, words: Dictation, answer: @escaping @MainActor (String) async -> Bool) {
+        self.request = request
+        _words = State(initialValue: words)
+        self.answer = answer
+    }
+
+    var body: some View {
+        sheet
+            .dictation(words)
+            .task {
+                words.mention = request.row.profile?.mention
+                if request.dictate { await words.toggle() } else { typing = true }
+            }
+    }
+
+    #if os(iOS)
+    private var sheet: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                question
+                Spacer(minLength: 0)
+            }
+            .padding()
+            .navigationTitle(request.row.displayTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { buttons }
+        }
+        .presentationDetents([.medium, .large])
+    }
+    #else
+    private var sheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(request.row.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
+            question
+        }
+        .padding(20)
+        .frame(width: 460)
+        .toolbar { buttons }
+    }
+    #endif
+
+    @ViewBuilder private var question: some View {
+        Text(request.ask.text).font(.headline).fixedSize(horizontal: false, vertical: true)
+        DictationField(dictation: words, placeholder: "Your answer", typing: $typing) { Task { await send() } }
+    }
+
+    @ToolbarContentBuilder private var buttons: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Send") { Task { await send() } }
+                .disabled(sending || words.stopping || (words.empty && !words.listening))
+        }
+    }
+
+    /// Send while listening ends the dictation first.
+    private func send() async {
+        await words.finish()
+        guard !words.empty, !sending else { return }
+        sending = true
+        if await answer(words.text) { dismiss() }
+        sending = false
+    }
+}
+
+struct ConfirmCard: View {
+    let confirm: BoardConfirm
+    let answer: @MainActor (BoardOp) async -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CardHead(title: "Confirm a change", age: boardAgo(confirm.asked))
+            Text(confirm.what).font(.headline).foregroundStyle(.primary)
+            CardButtons(main: "Confirm", other: "Deny", onMain: { await answer(.confirm(confirm.id, yes: true)) },
+                        onOther: { await answer(.confirm(confirm.id, yes: false)) })
+        }
+    }
+}
+
+struct ReviewCard: View {
+    let task: BoardTask
+    let answer: @MainActor (BoardOp) async -> Void
+    let openBoard: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CardHead(title: "Work to review" + (task.project.map { " · \($0)" } ?? ""), age: boardAgo(task.updated))
+            Text(task.title).font(.headline).foregroundStyle(.primary)
+            if let delivery = task.status.delivery, !delivery.isEmpty {
+                Text(delivery).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
+            }
+            CardButtons(main: "Accept", other: "Read more", onMain: { await answer(.change(task.id, .accept)) },
+                        onOther: { openBoard() })
+        }
+    }
+}
+
+private struct CardHead: View {
+    let title: String
+    let age: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.orange).lineLimit(1)
+            Spacer()
+            Text(age).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// The label of a card's button: as wide as it can be, and as high as a
+/// finger needs, or a pointer.
+struct CardButton: View {
+    let title: String
+    var main = false
+
+    #if os(iOS)
+    static let height: CGFloat = 30
+    /// Alone on a page.
+    static let widest = CGFloat.infinity
+    #else
+    static let height: CGFloat = 18
+    static let widest: CGFloat = 220
+    #endif
+
+    var body: some View {
+        Text(title).fontWeight(main ? .semibold : nil).frame(maxWidth: .infinity, minHeight: Self.height)
+    }
+}
+
+/// Two buttons with an own tap area each.
+private struct CardButtons: View {
+    let main: String
+    let other: String
+    let onMain: @MainActor () async -> Void
+    let onOther: @MainActor () async -> Void
+    @State private var sending = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { run(onMain) } label: { CardButton(title: main, main: true) }
+                .buttonStyle(.borderedProminent)
+            Button { run(onOther) } label: { CardButton(title: other) }
+                .buttonStyle(.bordered)
+        }
+        .disabled(sending)
+    }
+
+    private func run(_ action: @escaping @MainActor () async -> Void) {
+        sending = true
+        Task {
+            await action()
+            sending = false
+        }
+    }
+}
+
+// MARK: - The next one
+
+/// Over a session while another agent waits (docs/PLAN-focus.md §3.2): it
+/// stays until that is answered.
+struct NextBar: View {
+    let row: AgentFeed.Row
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 8) {
+                GroupDot(group: .asks)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Next: \(row.displayTitle)").font(.footnote.weight(.semibold))
+                    Text(row.wants).font(.caption).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Not under a sidebar.
+        .background(Color.orange.opacity(0.14), ignoresSafeAreaEdges: .vertical)
+        .accessibilityHint("Opens the agent that waits for you")
+    }
+}

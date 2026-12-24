@@ -122,8 +122,8 @@ struct SessionPick: Identifiable, Hashable, Sendable {
 }
 
 extension EnvironmentValues {
-    /// The agents in the order of the iPhone's Home, for `SessionPickerRows`.
-    /// Empty (the Mac): only the machines and their sessions.
+    /// The agents in the order of Home, for `SessionPickerRows`. Empty: only
+    /// the machines and their sessions.
     @Entry var rankedSessions: [SessionPick] = []
 }
 

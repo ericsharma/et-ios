@@ -355,7 +355,18 @@ struct SessionView: View {
                 moreMenu
             }
             .padding(.horizontal, 12)
-            if hasNextBar { NextBar(session: session) }
+            if hasNextBar, session.state == .connected, let next = session.nextAsking {
+                NextBar(row: next.row) { session.currentWindowID = next.page.id }
+                    // Answered at its machine or on another device: it goes
+                    // away.
+                    .task {
+                        while !Task.isCancelled {
+                            try? await Task.sleep(for: .seconds(10))
+                            guard !Task.isCancelled else { return }
+                            await session.newsInSession()
+                        }
+                    }
+            }
         }
         .padding(.top, 4)
         .padding(.bottom, hasNextBar && session.nextAsking != nil ? 0 : 6)
@@ -608,7 +619,7 @@ struct SessionView: View {
                     WindowPager(session: session)
                         .overlay {
                             if reading, let page = session.currentWindow, let key = page.transcript {
-                                ReadView(session: session, page: page, key: key).id(key).transition(.opacity)
+                                ReadView(host: SessionPage(desk: session, page: page), key: key).id(key).transition(.opacity)
                             }
                         }
                 }

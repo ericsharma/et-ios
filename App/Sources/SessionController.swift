@@ -111,6 +111,10 @@ final class SessionController {
                                                                log: { [weak self] in self?.log.add($0) })
     /// Which sessions show as a page, and the messages being written there.
     let reader = Reader()
+    /// The terminal until the next visit: it waits at a menu there, or the
+    /// owner was writing in it when the page came.
+    var terminalVisit: WindowID?
+    private(set) var openedAgain = 0
     /// Where + can start an agent.
     let projects = ProjectStore()
     /// What the next agent must do. It stays when the sheet closes, until
@@ -130,7 +134,7 @@ final class SessionController {
                 selectMode = nil
             }
             clearBadges()
-            reader.terminalVisit = currentWindow.flatMap { waitsAtMenu($0) ? $0.id : nil }
+            terminalVisit = currentWindow.flatMap { waitsAtMenu($0) ? $0.id : nil }
             mmCurrentChanged()
             for page in windows where page.id != currentWindowID { page.terminal.dismissDictationPrompt() }
             // Keep the keyboard up across a switch if it was up. Over a page
@@ -500,24 +504,7 @@ final class SessionController {
 
     /// The ⏎ key: on the page it sends the message.
     func enter(on page: WindowPage) {
-        guard isReading(page) else { return _ = send([0x0D], to: page) }
-        if !reader.draft(of: page).isEmpty {
-            sendDraft(of: page)
-        } else if page.terminal.showsMenu {
-            flash("A menu is open in the terminal. Nothing was sent.")
-        } else {
-            send([0x0D], to: page)
-        }
-    }
-
-    /// Sends the message written under the page. Not while the terminal
-    /// shows a menu: the text could pick an item.
-    func sendDraft(of page: WindowPage) {
-        let text = reader.draft(of: page).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        guard !page.terminal.showsMenu else { return flash("A menu is open in the terminal. Nothing was sent.") }
-        guard sendComposed(text, to: page, pressEnter: true) else { return flash("Not connected. Your text is still here.") }
-        reader.sent(text, from: page, transcript: page.transcript)
+        if isReading(page), let key = page.transcript { SessionPage(desk: self, page: page).enter(key) } else { send([0x0D], to: page) }
     }
 
     // MARK: - Questions (docs/PLAN-focus.md §3.2, §3.4)
@@ -554,64 +541,13 @@ final class SessionController {
         }
     }
 
-    /// Types the owner's answer into the agent's session, on its own machine.
-    /// `wait`: how long its machine may take to connect.
-    func answer(machine: String, name: String, askID: String, text: String, wait: Double = 0) async -> AnswerResult {
+    /// The answer on a push. `wait`: how long its machine may take to connect.
+    func answer(machine: String, name: String, askID: String, text: String, wait: Double) async -> AnswerResult {
         let started = Date()
-        do {
-            // Its machine can still be connecting.
-            while state != .connected || (try? route(mmMachineName(for: machine))) == nil,
-                  Date().timeIntervalSince(started) < wait {
-                try? await Task.sleep(for: .milliseconds(300))
-            }
-            let (host, hop) = try route(mmMachineName(for: machine))
-            guard hop == nil else { return .failed("\(machine) is not in the etd network") }
-            // Once: after an error nobody knows if it was typed.
-            let typed = try await host.answer(session: name, askID: askID, text: text)
-            log.add("Answer to \(machine)/\(name): \(typed ? "sent" : "the agent has moved on")")
-            return typed ? .sent : .movedOn
-        } catch {
-            log.add("Answer to \(machine)/\(name) failed: \(error)")
-            return .failed(Self.describeMm(error))
+        while state != .connected || (try? direct(machine)) == nil, Date().timeIntervalSince(started) < wait {
+            try? await Task.sleep(for: .milliseconds(300))
         }
-    }
-
-    /// An answer from a card, the Read view or the reply sheet. An agent that
-    /// has moved on opens, so the owner sees where it is; with `keep`, the
-    /// answer goes under its page, to send or change (Board #174).
-    func answer(_ row: AgentFeed.Row, _ ask: AgentFeed.Ask, with text: String, keep: Bool = false) async -> AnswerResult {
-        let result = await answer(machine: row.machine, name: row.name, askID: ask.id, text: text)
-        switch result {
-        case .sent:
-            feed.settled(ask.id)
-            // On its page as sent, also when that is open beside the card.
-            if let transcript = row.transcript { reader.answered(transcript, text) }
-            rerank()
-        case .movedOn:
-            feed.settled(ask.id)
-            openMm(machine: row.machine, name: row.name)
-            if keep { reader.write(text, to: mmPage(machine: row.machine, name: row.name)) }
-            flash("\(row.displayTitle) has moved on. Nothing was typed\(keep ? ": your answer is under its page." : ".")")
-        case .failed(let why):
-            flash(why)
-        }
-        return result
-    }
-
-    /// A message to an agent through the Board, which also wakes an idle one.
-    func message(machine: String, name: String, _ text: String) async -> Bool {
-        guard let host = archiveHost() else {
-            flash("Not connected to the Board's machine yet")
-            return false
-        }
-        do {
-            let reply = try await host.board(.tell(to: machine + "/" + name, task: nil, text: text, wake: true))
-            flash(reply.wake.flatMap { $0.isEmpty ? nil : $0 } ?? "Sent to \(name)")
-            return true
-        } catch {
-            flash((error as? LocalizedError)?.errorDescription ?? Self.describeMm(error))
-            return false
-        }
+        return await answer(machine: machine, name: name, askID: askID, text: text)
     }
 
     /// A tap on the bell's toast. From Home it opens like a tap on its row;
@@ -672,9 +608,7 @@ final class SessionController {
 
     /// ⌘1…⌘9: the session at that place in Home's list, as the list is now.
     func openListed(_ place: Int) {
-        let rows = UserDefaults.standard.bool(forKey: HomeView.byMachineKey)
-            ? machines.flatMap { machine in feed.rows.filter { $0.machine == machine.name } }
-            : feed.rows.filter { $0.group != .quiet }
+        let rows = feed.listed(by: UserDefaults.standard.bool(forKey: HomeView.byMachineKey) ? machines : nil)
         guard rows.indices.contains(place) else { return }
         openMm(machine: rows[place].machine, name: rows[place].name)
     }
@@ -1178,6 +1112,12 @@ extension SessionController {
             throw HostError.unreachable(mmConnecting.contains(machine) ? "Connecting…" : "Not reachable: \(mmHostErrors[machine] ?? "not connected")")
         }
         return (host, nil)
+    }
+
+    func direct(_ machine: String) throws -> IrohHost {
+        let (host, hop) = try route(mmMachineName(for: machine))
+        guard hop == nil else { throw HostError.other("\(machine) is not in the etd network") }
+        return host
     }
 
     /// Every machine with its own connection (hub and network machines),
@@ -1706,9 +1646,10 @@ extension SessionController {
         if currentWindowID == page.id {
             if !isAttached(page) { attachMm(page) }
             // A new visit, also if the terminal was the last one's.
-            reader.terminalVisit = waitsAtMenu(page) ? page.id : nil
+            terminalVisit = waitsAtMenu(page) ? page.id : nil
             if isReading(page) { _ = page.terminal.view.resignFirstResponder() }
-            reader.openedAgain(page)
+            openedAgain += 1
+            reader.newVisit(page.transcript)
         } else {
             currentWindowID = page.id
         }
@@ -2070,7 +2011,7 @@ extension SessionController {
     /// The attached page renames through its attachment (the answer updates
     /// the page); others through `mmRename`.
     func renameMm(machine: String, name: String, to newName: String) {
-        let newName = newName.trimmingCharacters(in: .whitespaces)
+        let newName = Manymux.sessionName(newName)
         guard !newName.isEmpty, newName != name else { return }
         if let link = mmAttachedPages.compactMap(\.mm).first(where: { $0.machine == machine && $0.name == name }),
            let attachment = link.attachment {

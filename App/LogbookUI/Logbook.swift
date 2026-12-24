@@ -43,6 +43,9 @@ final class Logbook {
     @ObservationIgnored private let archive: @MainActor () -> IrohHost?
     @ObservationIgnored private let log: @MainActor (String) -> Void
     @ObservationIgnored private var lastList: UInt64 = 0
+    /// When the list came.
+    @ObservationIgnored private var listed = Date.distantPast
+    @ObservationIgnored private var loadingNews: Task<Bool, Never>?
     @ObservationIgnored private var lastOverview: UInt64 = 0
     @ObservationIgnored private var overviewFailed = false
     @ObservationIgnored private var lastSignals: UInt64 = 0
@@ -84,8 +87,8 @@ final class Logbook {
         if report == nil { await loadReport() }
         var tick = 1
         while !Task.isCancelled {
-            await reload()
-            await reloadOverview()
+            // The Mac's sidebar asks for it as well (AgentFeed).
+            if Date().timeIntervalSince(listed) > 4 { await reloadNews() }
             await reloadSignals()
             // The last run every minute: a nightly or another device's run
             // is applied here too.
@@ -95,6 +98,20 @@ final class Logbook {
             tick += 1
             try? await Task.sleep(for: .seconds(5))
         }
+    }
+
+    /// The list and the overview. False: not both came. One request at a
+    /// time: who asks meanwhile waits for that one.
+    @discardableResult
+    func reloadNews() async -> Bool {
+        if let loadingNews { return await loadingNews.value }
+        let task = Task {
+            await reload()
+            return await reloadOverview() && error == nil
+        }
+        loadingNews = task
+        defer { loadingNews = nil }
+        return await task.value
     }
 
     /// The overview entries changed since the last call. An etd without
@@ -139,6 +156,7 @@ final class Logbook {
             for session in list { merged[session.key] = session }
             let sorted = merged.values.sorted { $0.last > $1.last }
             if sorted != sessions { sessions = sorted }
+            listed = .now
             error = nil
         } catch {
             self.error = Self.describe(error)
