@@ -267,11 +267,14 @@ struct BoardReply: Decodable, Sendable {
     // started
     var machine: String?
     var session: String?
+    /// The tasks the same agent does after `id` (Board #220); an older etd
+    /// leaves it out and starts only `id`.
+    var with: [UInt32]?
     // repos
     var repos: [BoardRepo]?
 
     enum CodingKeys: String, CodingKey {
-        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, repos
+        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, with, repos
         case review, autopilot, on, machines, approvals, next, confirms, children
         case nextWhy = "next_why"
         case forYou = "for_you"
@@ -294,8 +297,8 @@ enum BoardOp: Sendable {
     /// session so it reads the message now (T4).
     case tell(to: BoardWho, task: UInt32?, text: String, wake: Bool)
     /// A new agent on machine `on` works on task `id`, in manymux session
-    /// `task-<id>` (T4).
-    case start(UInt32, on: String)
+    /// `task-<id>` (T4), then on the tasks of `with` in that order (Board #220).
+    case start(UInt32, on: String, with: [UInt32])
     case inbox(peek: Bool)
     // PLAN-autopilot §4.1 (owner only)
     case autopilot
@@ -324,7 +327,10 @@ enum BoardOp: Sendable {
             var tell: [String: Any] = ["op": "tell", "to": to, "text": text, "wake": wake]
             if let task { tell["task"] = task }
             op = tell
-        case .start(let id, let on): op = ["op": "start", "id": id, "on": on]
+        case .start(let id, let on, let with):
+            var start: [String: Any] = ["op": "start", "id": id, "on": on]
+            if !with.isEmpty { start["with"] = with }
+            op = start
         case .inbox(let peek): op = ["op": "inbox", "peek": peek]
         case .autopilot: op = ["op": "autopilot"]
         case .autopilotSet(let on): op = ["op": "autopilot_set", "on": on]
@@ -391,4 +397,11 @@ func boardAgo(_ at: UInt64) -> String {
     case ..<86400: return "\(seconds / 3600)h ago"
     default: return "\(seconds / 86400)d ago"
     }
+}
+
+/// "#3, #4 and #5".
+func idsText(_ ids: [UInt32]) -> String {
+    let ids = ids.map { "#\($0)" }
+    guard let last = ids.last, ids.count > 1 else { return ids.joined() }
+    return ids.dropLast().joined(separator: ", ") + " and " + last
 }

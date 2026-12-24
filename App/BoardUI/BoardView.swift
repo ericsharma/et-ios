@@ -8,7 +8,8 @@ import SwiftUI
 /// full screen (⋯ → Board), the Mac in its own window (⌘⇧B). The agents are
 /// on Home (docs/PLAN-focus.md P5); the Mac, which has no such list, still
 /// has them here. Every row copies (long-press), every text selects, and a
-/// ``` block has a Copy button.
+/// ``` block has a Copy button. Select picks several tasks for one agent
+/// (Board #220).
 struct BoardView: View {
     let board: BoardModel
     /// Every machine's agent processes and logins; nil off an iroh server.
@@ -19,6 +20,10 @@ struct BoardView: View {
     /// iPhone: closes the screen. Nil on the Mac.
     var done: (() -> Void)?
     @State private var adding = false
+    /// Select mode: the tasks picked for one agent.
+    @State private var selecting = false
+    @State private var picked: [UInt32] = []
+    @State private var starting = false
 
     var body: some View {
         NavigationStack {
@@ -99,6 +104,9 @@ struct BoardView: View {
                 }
             }
             .refreshable { await board.refresh() }
+            .safeAreaInset(edge: .bottom) {
+                if selecting { startBar }
+            }
             .navigationTitle("Board")
             .boardInlineTitle()
             .navigationDestination(for: UInt32.self) { id in
@@ -111,7 +119,17 @@ struct BoardView: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Done", action: done) }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("New task", systemImage: "plus") { adding = true }
+                    if selecting {
+                        Button("Cancel") { stopSelecting() }
+                    } else {
+                        Button("Select", systemImage: "checklist") { selecting = true }
+                            .help("Pick several tasks for one agent")
+                    }
+                }
+                if !selecting {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("New task", systemImage: "plus") { adding = true }
+                    }
                 }
             }
             .sheet(isPresented: $adding) {
@@ -137,14 +155,101 @@ struct BoardView: View {
         .task { await agents?.watch() }
     }
 
+    @ViewBuilder
     private func taskLink(_ task: BoardTask, depth: Int = 0) -> some View {
-        NavigationLink(value: task.id) { TaskRow(task: task, depth: depth) }
-            .copyMenu("#\(task.id) \(task.title)")
-            .swipeActions {
-                if !task.status.closed {
-                    Button("Done", systemImage: "checkmark") { Task { await board.change(task.id, .done(note: "")) } }.tint(.green)
+        if selecting {
+            pickRow(task, depth: depth)
+        } else {
+            NavigationLink(value: task.id) { TaskRow(task: task, depth: depth) }
+                .copyMenu("#\(task.id) \(task.title)")
+                .swipeActions {
+                    if !task.status.closed {
+                        Button("Done", systemImage: "checkmark") { Task { await board.change(task.id, .done(note: "")) } }.tint(.green)
+                    }
+                }
+        }
+    }
+
+    // MARK: Select (Board #220)
+
+    /// Most tasks one agent takes (etd's `MAX_WITH` + 1).
+    private static let maxPicked = 10
+
+    /// A task with no agent on it, open or waiting.
+    private func pickable(_ task: BoardTask) -> Bool {
+        !task.status.closed && !task.status.held && task.status.state != "review"
+    }
+
+    private func pickRow(_ task: BoardTask, depth: Int) -> some View {
+        let on = picked.contains(task.id)
+        let full = !on && picked.count >= Self.maxPicked
+        return Button {
+            if on { picked.removeAll { $0 == task.id } } else { picked = (picked + [task.id]).sorted() }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                    .accessibilityLabel(on ? "Picked" : "Not picked")
+                TaskRow(task: task, depth: depth)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!pickable(task) || full)
+        .opacity(pickable(task) ? 1 : 0.4)
+    }
+
+    private var startBar: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(picked.isEmpty ? "Pick the tasks for one agent" : "\(picked.count) task\(picked.count == 1 ? "" : "s") for one agent")
+                    .font(.subheadline.weight(.semibold))
+                Text(picked.isEmpty ? "It does them one after the other, in one session (up to \(Self.maxPicked))." : idsText(picked))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if let error = board.error {
+                    Text(error).font(.caption).foregroundStyle(.red).lineLimit(3)
                 }
             }
+            Spacer(minLength: 0)
+            Menu {
+                Section("Start one agent on") {
+                    ForEach(machines(), id: \.self) { machine in
+                        Button(machine) { startPicked(on: machine) }
+                    }
+                }
+            } label: {
+                Label("Start", systemImage: "play.circle.fill").font(.headline)
+            }
+            .fixedSize()
+            .disabled(picked.isEmpty || starting)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private func startPicked(on machine: String) {
+        let ids = picked
+        starting = true
+        Task {
+            let started = await board.start(ids, on: machine)
+            starting = false
+            // Not started: the error is at the top, and the picks stay.
+            guard let started else { return }
+            stopSelecting()
+            // An older etd started only the first: stay, so its error shows.
+            guard board.error == nil else { return }
+            board.notice = "Started \(idsText(ids)) on \(started.machine)"
+            // etd makes the manymux session after it answers.
+            try? await Task.sleep(for: .seconds(2))
+            openSession(started.machine, started.session, true)
+        }
+    }
+
+    private func stopSelecting() {
+        selecting = false
+        picked = []
     }
 }
 
@@ -273,15 +378,22 @@ final class BoardModel {
         return true
     }
 
-    /// A new agent on `machine` for task `id`; returns its manymux session.
-    func start(_ id: UInt32, on machine: String) async -> (machine: String, session: String)? {
-        guard let reply = await run(.start(id, on: machine), "start #\(id)") else { return nil }
+    /// One new agent on `machine` for the tasks `ids`, in that order (more
+    /// than one: Board #220); returns its manymux session.
+    func start(_ ids: [UInt32], on machine: String) async -> (machine: String, session: String)? {
+        guard let id = ids.first else { return nil }
+        let with = Array(ids.dropFirst())
+        guard let reply = await run(.start(id, on: machine, with: with), "start \(idsText(ids))") else { return nil }
         if let waits = reply.task?.status.waits {
             notice = "\(machine) is off: #\(id) \(waits)"
             return nil
         }
         guard let machine = reply.machine, let session = reply.session else { return nil }
-        log("Board: started #\(id) on \(machine) (\(session))")
+        log("Board: started \(idsText(ids)) on \(machine) (\(session))")
+        if (reply.with ?? []) != with {
+            // An etd older than lists started the first one only.
+            error = "Only #\(id) started: the Board's etd is older than one agent for several tasks. Update etd on the Board's machine."
+        }
         return (machine, session)
     }
 
@@ -510,7 +622,7 @@ private struct TaskPage: View {
 
     private func start(on machine: String) {
         Task {
-            guard let started = await board.start(id, on: machine) else {
+            guard let started = await board.start([id], on: machine) else {
                 await load()
                 return
             }
