@@ -151,6 +151,18 @@ struct KeyRow: View {
                 ctrlState = .off
             }
         }
+        // Ctrl belongs to the page it was set on (Board #186): off in the row
+        // first, so the reset above does not lock it again, then on the old
+        // terminal, so it does not come back there as a Ctrl key.
+        .onChange(of: page.id) { old, _ in
+            ctrlState = .off
+            session.windows.first { $0.id == old }?.terminal.view.controlModifier = false
+        }
+        .onDisappear {
+            guard ctrlState != .off else { return }
+            ctrlState = .off
+            page.terminal.view.controlModifier = false
+        }
         .sensoryFeedback(.selection, trigger: ctrlState)
         .animation(.snappy, value: session.keyWheelOpen)
         // Bringing up the keyboard or using the mic closes the key wheel.
