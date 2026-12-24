@@ -8,7 +8,7 @@ import Foundation
 typealias BoardWho = String
 
 struct BoardStatus: Decodable, Hashable, Sendable {
-    /// `open`, `starting`, `doing`, `review`, `blocked`, `done`, `dropped`.
+    /// `open`, `starting`, `waiting`, `doing`, `review`, `blocked`, `done`, `dropped`.
     var state: String
     var by: BoardWho?
     var since: UInt64?
@@ -16,10 +16,14 @@ struct BoardStatus: Decodable, Hashable, Sendable {
     var at: UInt64?
     /// review: what the agent delivered (PLAN-autopilot §3.6).
     var delivery: String?
+    /// waiting: the machine that is off; the agent starts when it is back (Board #122).
+    var machine: String?
 
     var closed: Bool { state == "done" || state == "dropped" }
     /// An agent has it, or one is starting on it (etd 0.0.29).
     var held: Bool { state == "doing" || state == "starting" }
+    /// `starts when <machine> is back`; nil in any other state.
+    var waits: String? { state == "waiting" ? "starts when \(machine ?? "its machine") is back" : nil }
 }
 
 struct BoardNote: Decodable, Hashable, Sendable {

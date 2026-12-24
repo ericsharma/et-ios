@@ -13,6 +13,7 @@ E.T. puts the sessions of every machine you own on iPhone and iPad: each session
 - **⋯ menu:** New session · Board, Logbook, Files, Browser · Settings · the build.
 - **Board:** what waits on you, every agent (model and context), the repositories, each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
 - **Child agents:** an agent can give parts of its work to other agents on any machine, as many as it wants, and those can do the same. A child stands below its parent on the Board, and its answer goes to the parent. You get it only when the parent ends first.
+- **Start on a machine that is off:** the task waits, and its agent starts when that machine is back. The task page says so ("starts when Erics-MacBook-Air is back"), with **Cancel**; **Start** there chooses another machine. After 24 hours the task is open again, and you get one push.
 - **Board → Repositories:** every repository that two or more of your machines have. etd keeps the clean checkouts level with origin by itself. A row is a checkout that it leaves alone, with the reason: changes, commits that are not pushed, or a split. **Fix with an agent** starts an agent on that machine that brings it level and loses nothing.
 - **Settings:** Network, Dictation words, Read aloud, This device's key, Debug log, Servers.
 - **Toasts:** one at a time over the terminal; the connection comes first, then bells, summaries, uploads.

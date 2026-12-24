@@ -276,8 +276,12 @@ final class BoardModel {
 
     /// A new agent on `machine` for task `id`; returns its manymux session.
     func start(_ id: UInt32, on machine: String) async -> (machine: String, session: String)? {
-        guard let reply = await run(.start(id, on: machine), "start #\(id)"),
-              let machine = reply.machine, let session = reply.session else { return nil }
+        guard let reply = await run(.start(id, on: machine), "start #\(id)") else { return nil }
+        if let waits = reply.task?.status.waits {
+            notice = "\(machine) is off: #\(id) \(waits)"
+            return nil
+        }
+        guard let machine = reply.machine, let session = reply.session else { return nil }
         log("Board: started #\(id) on \(machine) (\(session))")
         return (machine, session)
     }
@@ -285,8 +289,12 @@ final class BoardModel {
     /// A new agent on the checkout's machine brings it level with origin;
     /// returns its manymux session.
     func fix(_ checkout: BoardCheckout) async -> (machine: String, session: String)? {
-        guard let reply = await run(.reposFix(repo: checkout.name, machine: checkout.machine), "fix \(checkout.id)"),
-              let machine = reply.machine, let session = reply.session else { return nil }
+        guard let reply = await run(.reposFix(repo: checkout.name, machine: checkout.machine), "fix \(checkout.id)") else { return nil }
+        if let task = reply.task, let waits = task.status.waits {
+            notice = "\(checkout.machine) is off: #\(task.id) \(waits)"
+            return nil
+        }
+        guard let machine = reply.machine, let session = reply.session else { return nil }
         log("Board: an agent brings \(checkout.id) level (\(session))")
         return (machine, session)
     }
@@ -390,6 +398,14 @@ private struct TaskPage: View {
                                 }
                             }
                         }
+                    }
+                }
+                if let waits = task.status.waits {
+                    Section {
+                        Label(waits, systemImage: "moon.zzz")
+                        Button("Cancel", systemImage: "xmark.circle", role: .destructive) { act(.reopen) }
+                    } footer: {
+                        Text("Waiting since \(boardAgo(task.status.since ?? task.updated)). After 24 hours the task is open again. Start below chooses another machine.")
                     }
                 }
                 if task.status.state == "review" {
@@ -498,7 +514,10 @@ private struct TaskPage: View {
 
     private func start(on machine: String) {
         Task {
-            guard let started = await board.start(id, on: machine) else { return }
+            guard let started = await board.start(id, on: machine) else {
+                await load()
+                return
+            }
             // etd makes the manymux session after it answers.
             try? await Task.sleep(for: .seconds(2))
             openSession(started.machine, started.session)
@@ -910,6 +929,7 @@ private struct TaskRow: View {
         case "review" where task.parentWaits: "answer for \(task.parent?.by ?? "?")"
         case "starting": "starting for \(task.status.by ?? "?")"
         case "doing": "\(task.status.by ?? "?") since \(boardAgo(task.status.since ?? task.updated))"
+        case "waiting": task.status.waits ?? ""
         case "blocked": "blocked: \(task.status.why ?? "")"
         default: "\(task.status.state) · for \(task.forWho) · \(boardAgo(task.updated))"
         }
