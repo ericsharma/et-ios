@@ -261,8 +261,10 @@ final class BoardModel {
         }
     }
 
-    func change(_ id: UInt32, _ change: BoardChange) async {
-        await run(.change(id, change), "change #\(id)")
+    /// One change to task `id`; false (and `error` set) if it failed.
+    @discardableResult
+    func change(_ id: UInt32, _ change: BoardChange) async -> Bool {
+        await run(.change(id, change), "change #\(id)") != nil
     }
 
     /// The owner's tap is the go-ahead to wake an idle agent (D3), so every
@@ -439,7 +441,7 @@ private struct TaskPage: View {
                     TextField(task.agent.map { "Reply to \($0)" } ?? "Add a note", text: $reply, axis: .vertical)
                         .lineLimit(1...6)
                     Button(task.agent == nil ? "Add note" : "Send", systemImage: "paperplane") { send(task) }
-                        .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                        .disabled(ReplyDraft.outgoing(reply).isEmpty || sending)
                 }
             } else {
                 Text("Loading…").foregroundStyle(.secondary)
@@ -458,8 +460,8 @@ private struct TaskPage: View {
                     } else if task.status.state == "review" {
                         Button("Accept", systemImage: "checkmark.seal") { act(.accept) }
                         Spacer()
-                        Button("Revise", systemImage: "arrow.uturn.left.circle") { act(.revise(takeReply())) }
-                            .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Revise", systemImage: "arrow.uturn.left.circle") { sendReply { await board.change(id, .revise($0)) } }
+                            .disabled(ReplyDraft.outgoing(reply).isEmpty || sending)
                     } else {
                         if !task.status.held {
                             Menu("Start", systemImage: "play.circle") {
@@ -471,7 +473,8 @@ private struct TaskPage: View {
                             }
                             Spacer()
                         }
-                        Button("Done", systemImage: "checkmark.circle") { act(.done(note: takeReply())) }
+                        Button("Done", systemImage: "checkmark.circle") { sendReply { await board.change(id, .done(note: $0)) } }
+                            .disabled(sending)
                         Spacer()
                         Menu("Give to", systemImage: "arrowshape.turn.up.right") {
                             Button("Anyone") { act(.give(to: "anyone")) }
@@ -481,7 +484,8 @@ private struct TaskPage: View {
                             }
                         }
                         Spacer()
-                        Button("Drop", systemImage: "trash", role: .destructive) { act(.drop(note: takeReply())) }
+                        Button("Drop", systemImage: "trash", role: .destructive) { sendReply { await board.change(id, .drop(note: $0)) } }
+                            .disabled(sending)
                     }
                 }
             }
@@ -498,11 +502,6 @@ private struct TaskPage: View {
         } else if task == nil {
             board.error = "Couldn't load task #\(id)"
         }
-    }
-
-    private func takeReply() -> String {
-        defer { reply = "" }
-        return reply.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func act(_ change: BoardChange) {
@@ -525,14 +524,23 @@ private struct TaskPage: View {
     }
 
     private func send(_ task: BoardTask) {
-        let text = takeReply()
-        sending = true
-        Task {
+        sendReply { text in
             if let agent = task.agent {
                 await board.tell(to: agent, task: id, text: text)
             } else {
                 await board.change(id, .note(text))
             }
+        }
+    }
+
+    /// Sends the reply field with `request`. The field keeps its text until
+    /// etd took it, so a send that fails loses nothing (Board #175).
+    private func sendReply(_ request: @escaping (String) async -> Bool) {
+        let field = reply
+        sending = true
+        Task {
+            let ok = await request(ReplyDraft.outgoing(field))
+            reply = ReplyDraft.after(sending: field, ok: ok, now: reply)
             await load()
             sending = false
         }
