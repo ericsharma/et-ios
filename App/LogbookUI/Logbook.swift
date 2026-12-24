@@ -368,6 +368,8 @@ final class LogbookTranscript {
     private(set) var startOffset: UInt64 = 0
     /// "Load earlier" is running; the shown turns stay until it is done.
     private(set) var loadingEarlier = false
+    /// `turns` has all that is stored, and follows what comes.
+    private(set) var complete = false
 
     /// Bytes a view loads first, and per "Load earlier" (sessions reach 75 MB+).
     static let tail: UInt64 = 3 * 1024 * 1024
@@ -423,6 +425,8 @@ final class LogbookTranscript {
         task = nil
         feed?.close()
         feed = nil
+        caughtUp = false
+        complete = false
     }
 
     private var earlier: UInt64 { startOffset > tail ? startOffset - tail : 0 }
@@ -436,7 +440,6 @@ final class LogbookTranscript {
             startOffset = offset
             lines = []
         }
-        caughtUp = false
         loadingEarlier = keep && !more
         if !keep {
             turns = []
@@ -475,6 +478,7 @@ final class LogbookTranscript {
                 guard !Task.isCancelled else { return }
                 self.feed = nil
                 self.task = nil
+                self.complete = false
                 self.error = Logbook.describe(error)
                 log("Logbook: follow \(key.id) failed: \(error)")
                 loading = false
@@ -546,6 +550,7 @@ final class LogbookTranscript {
             if loading || loadingEarlier { log("Logbook: \(key.id): \(snapshot.count) lines, \(parsed.count) turns from \(startOffset)") }
             turns = parsed
             self.aliases = aliases
+            complete = caughtUp
             loading = false
             loadingEarlier = false
         }

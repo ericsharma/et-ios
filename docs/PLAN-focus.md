@@ -2,10 +2,10 @@
 
 Dec 22, 2026 · design audit and plan for iPhone, then iPad and Mac.
 Status: P1 to P4 work (the owner tried them, Dec 22 and 23; P2 from the card on
-Home, the lock screen is not tried yet). P5 is built for the iPhone (Dec 23).
-Its sidebars for the iPad and the Mac wait for D7. The owner said yes to D1, D2
-and D6 (with P1) and to D4 and D5 (with P2). Open (§6): D3, D7, and the second
-half of D6.
+Home, the lock screen is not tried yet). P5 is on the iPhone (Dec 23): pushes
+wake its widget, as etd's log shows. D3 and D6 are built after it: an agent
+opens as a page, and there are no tabs. The sidebars for the iPad and the Mac
+wait for D7. The owner said yes to D1 to D6. Open (§6): D7.
 
 The owner's words: the main view should be the agents, from most to least
 active. By machine can be a toggle. "I often find myself uselessly swiping to
@@ -123,8 +123,9 @@ folder or command…" opens today's sheet.
   `LogSessions` adds the folder and the project.
 - **The Board alone is not enough.** It knows only agents with `etd hook`. A
   machine without the hooks is missing. Use it for `needs-you` and the task.
-- Join by machine and session name. If two live transcripts have the same
-  session name, take the newest. Ignore one whose manymux session is gone.
+- Join by machine and session name. The newest transcript under a name counts,
+  if it is live and not older than its session. An older one can still say
+  "idle", because its agent ended while etd was down.
 - Agents with no transcript reader (Antigravity, Grok): the manymux idle time.
 - **The question (step 2) goes in the overview**, because that answer is JSON
   and an extra field is safe. `LogMeta` is postcard, which is positional: do
@@ -145,7 +146,7 @@ Each step is one app build. The owner tries it before the next one starts.
 | P2 | **Question and answer.** etd: `ask` fields, the answer request, the question in the push. App: Yes / Reply / mic on the cards, buttons on the push, the "Next" bar | F5 F6 | etd release, deploys, app | L | DONE |
 | P3 | **Read view.** Transcript as a page, Terminal one tap away, live while the agent writes | F9 | app only | L | DONE |
 | P4 | **Start and send by project.** + with a project and a first prompt, `cwd` in `mmSpawn`; the share sheet and "Type into…" show the ranked agents first | F8 F10 | app only | M | DONE |
-| P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | iPhone DONE; the sidebars wait for D7 |
+| P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | iPhone DONE, the tabs are gone; the sidebars wait for D7 |
 
 P1 comes first because it needs no etd release and it fixes the swiping. Until
 P2, Home cannot tell "asks" from "done": group 1 has only permission prompts
@@ -195,9 +196,22 @@ refresh has its own short connection. With the app's normal connection, every
 machine would hear "E.T. is open" and keep its next push to itself; that was so
 in the old refresh. The Board on the iPhone and the iPad has no agents any more.
 What only that list could do is now on a long press on Home: **Message…** and
-**Copy name**. The Mac keeps the list until it has the ranked sidebar. The tabs
-stay by default; **⋯ → Hide tabs** in a session takes them away, so that the
-owner can try D6 before it is final.
+**Copy name**. The Mac keeps the list until it has the ranked sidebar.
+
+**D3 and D6 as built, iPhone.** An agent opens as a page. The page button's
+choice is remembered for that session and ends with it, because the next session
+can have the same name. The terminal opens instead when the agent waits at a
+menu or a permission prompt, also when Home does not know that yet: for the
+first 3 seconds E.T. looks at the terminal's own screen. A new agent has no
+transcript before its first prompt: the terminal shows, and the page takes its
+place when it is there, but not while the terminal's keyboard is up. The same
+after `/clear` in the terminal; `/clear` on the page says "New conversation"
+and stays there. A session that is not recorded has no page. A page that is
+opened again goes to the answer that came in between. What only a tab could do
+is on a long press on the title: rename, move, end. **⋯ → New session…** is the
+old + of the tabs. The iPad keeps its tabs (with the sidebar hidden) and opens
+the terminal first, until D7. Not shown on a page: text or a photo that already
+stands at the terminal's prompt; it goes with the next message.
 
 ### How the owner tests each step
 
@@ -209,7 +223,10 @@ owner can try D6 before it is final.
 - **P4:** start an agent in a project by voice. Share a screenshot to it.
 - **P5:** put the widget on the Home Screen, large or medium. Lock the phone
   until an agent asks: the widget has the question, and a tap opens that agent.
-  Then hide the tabs for a day.
+- **D3, D6:** open an agent: its last answer is there to read. Tap the terminal
+  button, leave, and open it again: it is the terminal. Tap the push of a
+  permission prompt: the terminal with the menu. Go to the other agents with two
+  fingers, the "Next" bar and a tap on the title, for a day.
 
 ## 6. Decisions for the owner
 
@@ -217,10 +234,10 @@ owner can try D6 before it is final.
 |---|---|---|
 | D1 | Which is on top: the agent that works, or the one that asks? | **The one that asks**, then the ones that work. The rest is from most to least active, as the owner said |
 | D2 | What is Quiet? | Shells, and agents with no activity for 24 h |
-| D3 | What opens in a session, Read or Terminal? | Terminal until P3 is tried; then Read for agents, remembered per session |
+| D3 | What opens in a session, Read or Terminal? | **Read** on the iPhone for agents, remembered per session (Dec 23). The iPad with D7 |
 | D4 | Can the question be on the lock screen? It goes through Apple's push service, as the title does today | Yes, at most 160 characters |
 | D5 | Yes from the lock screen for every question? | Yes, with Face ID; never for permission prompts |
-| D6 | Do the tabs on the iPhone stay? | Keep them in P1, in the new order; decide in P5. Try it first: ⋯ → Hide tabs. Swipe, the "Next" bar and a tap on the title do the same work |
+| D6 | Do the tabs on the iPhone stay? | **No** (Dec 23). They were there in P1 to P5. Swipe, the "Next" bar and a tap on the title do the same work |
 | D7 | iPad and Mac in the same way? | Yes, but after the iPhone. By machine stays there too: files are dropped on a machine's name |
 
 ## 7. What this changes in older plans

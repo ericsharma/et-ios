@@ -2,14 +2,15 @@
 
 Oct 15, 2026 · [living version](https://claude.ai/code/artifact/c37eb59e-e071-412f-9695-b5aa07ba5200)
 
-E.T. puts the sessions of every machine you own on iPhone and iPad: each session is its own full-screen terminal, and nearly everything is one tap, one swipe, or one word away. It connects through etd (pair once with `etd pair`); there is no SSH and no tmux.
+E.T. puts the sessions of every machine you own on iPhone and iPad: each session fills the screen, an agent as a page to read or as its terminal, and nearly everything is one tap, one swipe, or one word away. It connects through etd (pair once with `etd pair`); there is no SSH and no tmux.
 
 ## Where things are
 
 - **Home:** every agent on every machine, the one that needs you first; then who works, who finished, and what you have seen. Shells and old agents are in one closed row. The ▤ button shows the same by machine.
 - **An agent asks you something:** its question is at the top of Home. Tap **Yes**, **Reply** or the mic to answer without opening it; swipe the card left for **Not now**. In another session, a bar under the header shows who is next.
 - **Header:** ‹ back to Home, the session's title (tap it to go to any other), page or terminal, the speaker, and ⋯.
-- **Read an answer as a page:** tap the page button next to the speaker. You get headings, tables, and code with a **Copy** button; it goes on while the agent writes. Write or dictate in the **Message** field. Tap the button again for the terminal. E.T. remembers the choice for each session. A menu or a permission prompt is only in the terminal; the page tells you.
+- **An agent opens as a page:** its last answer, with headings, tables, and code with a **Copy** button; it goes on while the agent writes. Write or dictate in the **Message** field. For the terminal, tap the button next to the speaker; E.T. remembers that for this session. (On the iPad the terminal opens first.)
+- **When the terminal opens instead:** the agent waits at a menu or a permission prompt, or it is a shell. A new agent starts in the terminal too; its page comes with the first prompt.
 - **⋯ menu:** New session · Board, Logbook, Files, Browser · Settings · the build.
 - **Board:** what waits on you, every agent (model and context), the repositories, each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
 - **Child agents:** an agent can give parts of its work to other agents on any machine, as many as it wants, and those can do the same. A child stands below its parent on the Board, and its answer goes to the parent. You get it only when the parent ends first.
@@ -29,7 +30,7 @@ The big mic sits in the middle; everything else is one tap on either side.
 | ⋯ Keys | Open the key wheel: esc, tab, ctrl, arrows, ^C and friends |
 | Mic | Tap to dictate, tap to stop; on-device only |
 | Speaker (top bar) | Tap: reads the window's last "Next:" line. Hold: summarizes Claude's whole last reply on your summary model (⋯ → Settings → Read aloud: Mac mini, Grok, or a custom endpoint), then reads it. Both use the Mac mini's natural voice (Kokoro, picked in ⋯ → Settings → Read aloud) when the server's summary.env has ET_TTS_URL, else the phone's voice. Tap again to stop or cancel |
-| ✨ Copilot (key row) | Swaps the terminal for this window's whole Claude session, read from Claude's transcript on the machine it runs on: every step (your prompt, Claude's reply), nothing cut off. Tap steps to include them (☑ Select: latest, last 3, all). Swipe or tap a tab to another window and tick steps there too: ticked steps from every window go to the model together, labeled by window and machine. pick Mac mini or Grok, then Summarize, Ask or Draft prompt. While Copilot is open, the mic types into its instruction box instead of the terminal. Drafts open for editing; nothing reaches Claude until you tap Send. Tap ✨ again to go back |
+| ✨ Copilot (key row) | Swaps the terminal for this window's whole Claude session, read from Claude's transcript on the machine it runs on: every step (your prompt, Claude's reply), nothing cut off. Tap steps to include them (☑ Select: latest, last 3, all). Swipe to another window and tick steps there too: ticked steps from every window go to the model together, labeled by window and machine. pick Mac mini or Grok, then Summarize, Ask or Draft prompt. While Copilot is open, the mic types into its instruction box instead of the terminal. Drafts open for editing; nothing reaches Claude until you tap Send. Tap ✨ again to go back |
 | Paste | Appears when the clipboard has text; pastes in one tap, no prompt |
 | Image | Send a screenshot or photo; its path is typed into the window. On iPhone it's at the top of the ⋯ key wheel; on iPad it's on the key row |
 | ⏎ | Press Enter |
@@ -45,8 +46,8 @@ Two fingers move you around; one finger is for the text.
 | Two fingers right | Back to the one before |
 | Tap the terminal | Bring up the keyboard |
 | Long-press text | Select it, with a Copy menu |
-| Tap a tab | Jump to that window |
-| Long-press a tab | Rename or end the session, or start a new one |
+| Tap the title | The list of all sessions, to go to any of them |
+| Long-press the title | Rename, move or end the session |
 
 In full-screen programs like vim or htop, two-finger scrolling scrolls inside the program instead.
 
@@ -76,19 +77,16 @@ Select mode freezes the window as text, so output can't scroll away while you pi
 | Volume up / down | Move the chosen end one letter; hold to keep going |
 | Volume up and down together | Swap between moving the Start and the End |
 
-The toolbar adds **One line** (joins wrapped lines, handy for long commands), **Editor** (quote the selection back to Claude), and **Screen** (select everything visible). Tap a tab or swipe two fingers to leave select mode and paste in another window.
+The toolbar adds **One line** (joins wrapped lines, handy for long commands), **Editor** (quote the selection back to Claude), and **Screen** (select everything visible). Swipe two fingers to leave select mode and paste in another window.
 
 ## Sessions
 
-Home ranks the sessions of every machine; a session is a tab, and two fingers move through them in that order. When another agent calls, it is one swipe left.
+Home ranks the sessions of every machine, and two fingers move through them in that order. When another agent calls, it is one swipe left.
 
-- **New agent (+ on Home or at the end of the tabs, ⌘T):** say or type what it must do, tap the project, tap **Start**. The projects are the git repositories in the home folders of your machines, the one used last first; each knows its machine and folder. The agent and the machine are below the list. With no words, the agent waits at its prompt. Close the sheet and your words are still there the next time. The first time in a folder, Claude asks in the terminal if you trust it.
+- **New agent (+ on Home, ⋯ → New session…, ⌘T):** say or type what it must do, tap the project, tap **Start**. The projects are the git repositories in the home folders of your machines, the one used last first; each knows its machine and folder. The agent and the machine are below the list. With no words, the agent waits at its prompt. Close the sheet and your words are still there the next time. The first time in a folder, Claude asks in the terminal if you trust it.
 - **A shell, a command, or another folder:** + → **Another machine, folder or command…**
 - **Send a photo or a file from any app:** Share → **E.T.** → the agent. The order is the one of Home. The file goes to the agent's machine and its path stands at the prompt, without Enter: open E.T., add your words, send.
-- **Long-press a row on Home:** send the agent a message without opening it, rename or end the session, look at it without typing, copy its name.
-- **Long-press a tab:** rename or end the session.
-- **Dots on tabs:** blue means new output, red means a bell.
-- **More room on the iPhone:** in a session, **⋯ → Hide tabs**. Swipe with two fingers, or tap the title for the list. **⋯ → Show tabs** brings them back.
+- **Long-press a row on Home, or the title in a session:** send the agent a message, rename, move or end the session, look at it without typing, copy its name.
 
 ## Notifications
 
@@ -112,7 +110,7 @@ See who waits for you without opening E.T.
 
 ## iPad and keyboard shortcuts
 
-On a full-width iPad, your windows live in a sidebar; the ▤ button hides it (the tabs come back), and E.T. remembers your choice. With a hardware keyboard:
+On a full-width iPad, your windows live in a sidebar; the ▤ button hides it and shows tabs (a blue dot: new output; a red one: a bell), and E.T. remembers your choice. With a hardware keyboard:
 
 | Keys | Action |
 | --- | --- |

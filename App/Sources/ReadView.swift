@@ -15,7 +15,6 @@ struct ReadView: View {
     /// The page moves with what comes: it is at the end, or was there until
     /// new text came.
     @State private var follows = true
-    @State private var placed = false
     @FocusState private var writing: Bool
 
     init(session: SessionController, page: WindowPage, key: LogbookKey) {
@@ -39,8 +38,10 @@ struct ReadView: View {
                 // Not lazy: the heights are known, so it opens at the right
                 // place. Only the last turns are here.
                 VStack(alignment: .leading, spacing: 22) {
-                    if read.hasEarlier, !read.turns.isEmpty { earlier }
-                    ForEach(read.turns) { ReadTurnView(turn: $0) }
+                    if !read.cleared {
+                        if read.hasEarlier, !read.turns.isEmpty { earlier }
+                        ForEach(read.turns) { ReadTurnView(turn: $0) }
+                    }
                     if let pending = read.pending { PromptBox(text: pending, time: nil).opacity(0.6) }
                     footer
                     Color.clear.frame(height: 1).id("end")
@@ -77,10 +78,8 @@ struct ReadView: View {
             }
             // The first look: the start of the last answer, or the end if it
             // fits on the screen or the agent works.
-            .onChange(of: read.turns.isEmpty, initial: true) { _, empty in
-                guard !empty, !placed else { return }
-                placed = true
-                show(proxy, animated: false)
+            .onChange(of: read.looks, initial: true) {
+                if !read.turns.isEmpty { show(proxy, animated: false) }
             }
             // News: follow it only if the reader was at the end. A finished
             // answer moves once.
@@ -93,19 +92,19 @@ struct ReadView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if session.state == .connected, !page.readOnly { message }
         }
-        .overlay { if read.turns.isEmpty { empty } }
+        .overlay { if read.turns.isEmpty || read.cleared { empty } }
         .background(Color(Theme.background))
         .task(id: read.version) { await read.build() }
         .task(id: session.state == .connected) {
-            guard session.state == .connected else { return }
+            guard session.state == .connected else { return read.transcript.stop() }
             var seconds = 0
             while !Task.isCancelled {
                 let shows = page.terminal.showsMenu
                 if shows != menu { withAnimation { menu = shows } }
                 // Starts it, and again if the archive closed the stream.
                 if seconds % 5 == 0 { read.transcript.resume(size: session.feed.transcriptBytes(key)) }
-                if seconds % 10 == 9 { await session.newsInSession() }
                 seconds += 1
+                if seconds % (read.cleared ? 3 : 10) == 0 { await session.newsInSession() }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -115,7 +114,10 @@ struct ReadView: View {
             try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled { await session.newsInSession() }
         }
-        .onDisappear { read.transcript.stop() }
+        .onDisappear {
+            read.transcript.stop()
+            read.newVisit()
+        }
     }
 
     /// The start of the last answer if it is finished, else the end.
@@ -159,7 +161,7 @@ struct ReadView: View {
             }
             .padding(12)
             .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
-        } else if let row, let ask = row.ask, ask.yes {
+        } else if !read.cleared, let row, let ask = row.ask, ask.yes {
             YesButton(row: row, ask: ask, session: session)
         } else if row?.group == .working, read.turns.last?.ended == false || read.pending != nil {
             HStack(spacing: 8) {
@@ -176,7 +178,11 @@ struct ReadView: View {
     }
 
     @ViewBuilder private var empty: some View {
-        if let error = read.transcript.error {
+        if read.isNew {
+            if read.pending == nil {
+                ContentUnavailableView("New conversation", systemImage: "square.and.pencil", description: Text("Your next message starts it."))
+            }
+        } else if let error = read.transcript.error {
             ContentUnavailableView {
                 Label("Can't load the page", systemImage: "exclamationmark.triangle")
             } description: { Text(error) } actions: {

@@ -29,6 +29,9 @@ final class WindowPage: Identifiable {
     @ObservationIgnored let terminal: TerminalHost
     /// The program's terminal title (Claude Code's current task).
     var title = ""
+    /// Its live transcript, for the Read view. It stays while its machine is
+    /// out of reach.
+    var transcript: LogbookKey?
     /// Attached view-only (no typing, no resize).
     var readOnly = false
     /// The session the page shows.
@@ -99,7 +102,7 @@ final class SessionController {
     /// Every session's page. On Home in the order of need; once a session is
     /// open the order stays (`AgentRank.ring`), and one that calls goes next.
     private(set) var windows: [WindowPage] = []
-    /// Shells and old agents: not in the swipe or the tabs.
+    /// Shells and old agents: not in the swipe.
     private var quietPages: Set<WindowID> = []
     /// The app was closed or in the background: the order of the pages is
     /// old, also with a session open. (A short network drop keeps it.)
@@ -107,7 +110,7 @@ final class SessionController {
     /// Every session of every machine, ranked by who needs the owner.
     @ObservationIgnored private(set) lazy var feed = AgentFeed(archive: { [weak self] in self?.archiveHost() },
                                                                log: { [weak self] in self?.log.add($0) })
-    /// Which sessions show as a page, and their messages being written.
+    /// Which sessions show as a page, and the messages being written there.
     let reader = Reader()
     /// Where + can start an agent.
     let projects = ProjectStore()
@@ -127,15 +130,13 @@ final class SessionController {
                 selectMode = nil
             }
             clearBadges()
-            // It waits at a menu, which only the terminal shows.
-            let row = currentWindow.flatMap { self.row(for: $0) }
-            reader.terminalVisit = row?.group == .asks && row?.ask == nil ? currentWindowID : nil
+            reader.terminalVisit = currentWindow.flatMap { waitsAtMenu($0) ? $0.id : nil }
             mmCurrentChanged()
             for page in windows where page.id != currentWindowID { page.terminal.dismissDictationPrompt() }
-            // Keep the keyboard up across a switch if it was up.
-            if let old = windows.first(where: { $0.id == oldValue }), old.terminal.view.isFirstResponder,
-               !(currentWindow.map { isReading($0) } ?? false) {
-                _ = currentWindow?.terminal.view.becomeFirstResponder()
+            // Keep the keyboard up across a switch if it was up. Over a page
+            // it would still type into the old session.
+            if let old = windows.first(where: { $0.id == oldValue }), old.terminal.view.isFirstResponder, let page = currentWindow {
+                _ = isReading(page) ? old.terminal.view.resignFirstResponder() : page.terminal.view.becomeFirstResponder()
             }
         }
     }
@@ -184,7 +185,13 @@ final class SessionController {
     /// The hub's own host name (trigkey).
     private(set) var hubName: String?
     /// The hub first, then the machines it watches.
-    private(set) var machines: [MmMachine] = []
+    private(set) var machines: [MmMachine] = [] {
+        didSet {
+            for machine in machines where machine.error == nil && !machine.connecting {
+                reader.keep(machine.sessions.map(\.name), on: machine.name)
+            }
+        }
+    }
     /// The machine whose sessions are the pages (swipe moves among them).
     private(set) var mmMachine: String?
     /// A short message (session ended, rename refused).
@@ -481,19 +488,6 @@ final class SessionController {
 
     // MARK: - Read view (docs/PLAN-focus.md §3.3)
 
-    /// The transcript the page can show instead of its terminal.
-    func transcript(of page: WindowPage) -> LogbookKey? { row(for: page)?.transcript }
-
-    func isReading(_ page: WindowPage) -> Bool {
-        reader.isOn(page) && reader.terminalVisit != page.id && transcript(of: page) != nil
-    }
-
-    func setReading(_ on: Bool, _ page: WindowPage) {
-        reader.set(on, page)
-        if on { _ = page.terminal.view.resignFirstResponder() }
-        log.add("\(page.name): \(on ? "read" : "terminal")")
-    }
-
     /// The ⏎ key: on the page it sends the message.
     func enter(on page: WindowPage) {
         guard isReading(page) else { return _ = send([0x0D], to: page) }
@@ -513,7 +507,7 @@ final class SessionController {
         guard !text.isEmpty else { return }
         guard !page.terminal.showsMenu else { return flash("A menu is open in the terminal. Nothing was sent.") }
         guard sendComposed(text, to: page, pressEnter: true) else { return flash("Not connected. Your text is still here.") }
-        reader.sent(text, from: page, transcript: transcript(of: page))
+        reader.sent(text, from: page, transcript: page.transcript)
     }
 
     // MARK: - Questions (docs/PLAN-focus.md §3.2, §3.4)
@@ -678,7 +672,7 @@ final class SessionController {
         currentWindowID = ring[position].id
     }
 
-    /// The pages the swipe, the tabs and ⌘1…⌘9 go through: the visible one
+    /// The pages the swipe, the iPad's tabs and ⌘1…⌘9 go through: the visible one
     /// and all that are not quiet.
     var ring: [WindowPage] {
         windows.filter { $0.id == currentWindowID || !quietPages.contains($0.id) }
@@ -784,7 +778,7 @@ final class SessionController {
                 if !sent.typed, !sent.paths.isEmpty {
                     send(Array((sent.paths.map(Self.shellQuoted).joined(separator: " ") + " ").utf8), to: page)
                 }
-                flashUpload("\(label) sent; its path is at the prompt of \(title(for: page))")
+                flashUpload("\(label) sent" + (isReading(page) ? Self.withNext : "; its path is at the prompt of \(title(for: page))"))
             } catch {
                 log.add("Send failed: \(error)")
                 flashUpload("Couldn't send: \(Self.describeMm(error))")
@@ -813,6 +807,10 @@ final class SessionController {
             }
         }
     }
+
+    /// What was sent waits at the terminal's prompt, which a page does not
+    /// show.
+    private static let withNext = ". It goes with your next message"
 
     private func flashUpload(_ text: String) {
         uploadStatus = text
@@ -1622,6 +1620,7 @@ extension SessionController {
             for info in machine.sessions {
                 guard keep.insert(machine.name + "/" + info.name).inserted else { continue }
                 let page = mmPage(machine: machine.name, name: info.name)
+                if let row = row(for: page) { take(row.transcript, for: page) }
                 page.mm?.command = info.command
                 if page.title != info.title { page.title = info.title }
                 let program = Manymux.programName(info.command)
@@ -1691,6 +1690,10 @@ extension SessionController {
         }
         if currentWindowID == page.id {
             if !isAttached(page) { attachMm(page) }
+            // A new visit, also if the terminal was the last one's.
+            reader.terminalVisit = waitsAtMenu(page) ? page.id : nil
+            if isReading(page) { _ = page.terminal.view.resignFirstResponder() }
+            reader.openedAgain(page)
         } else {
             currentWindowID = page.id
         }
@@ -1874,6 +1877,7 @@ extension SessionController {
         case .renamed(let name, let refused):
             if let name {
                 log.add("Renamed \(link.name) → \(name)")
+                reader.renamed(link.name, to: name, on: link.machine)
                 mmPages[link.machine + "/" + link.name] = nil
                 link.name = name
                 page.name = name
@@ -2066,6 +2070,7 @@ extension SessionController {
             do {
                 let (host, api) = try route(machine)
                 try await host.mmRename(machine: api, name: name, to: newName)
+                reader.renamed(name, to: newName, on: machine)
             } catch {
                 flash("Rename failed: \(Self.describeMm(error))")
             }
@@ -2098,7 +2103,7 @@ extension SessionController {
                 do {
                     try await attachment.paste(kind: ext, bytes: data)
                     log.add("Pasted \(data.count) bytes (\(ext)) into \(page.name)")
-                    flashUpload("Image sent to \(page.name)")
+                    flashUpload(isReading(page) ? "Image sent" + Self.withNext : "Image sent to \(page.name)")
                 } catch {
                     log.add("Paste failed: \(error)")
                     flashUpload("Couldn't send: \(Self.describeMm(error))")

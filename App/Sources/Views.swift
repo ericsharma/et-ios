@@ -198,6 +198,8 @@ struct SessionView: View {
     @State private var showBoard = false
     /// The ranked list over a session (a tap on its title).
     @State private var showSwitcher = false
+    /// A long press on the title.
+    @State private var actions = SessionActions()
     @AppStorage(HomeView.byMachineKey) private var byMachine = false
     /// Brief message under the header (e.g. no "Next:" to read).
     @State private var notice: String?
@@ -210,8 +212,9 @@ struct SessionView: View {
     @State private var sidebar: NavigationSplitViewVisibility = .all
     /// Remembered across launches.
     @AppStorage("sidebarHidden") private var sidebarHidden = false
-    /// The iPhone's tabs, the same (docs/PLAN-focus.md D6).
-    @AppStorage("tabsHidden") private var tabsHidden = false
+    /// The iPad has tabs while no sidebar lists the sessions, until D7 is
+    /// decided. The iPhone has none (docs/PLAN-focus.md D6).
+    private let isPad = UIDevice.current.userInterfaceIdiom == .pad
 
     var body: some View {
         Group {
@@ -229,9 +232,8 @@ struct SessionView: View {
                         }
                 } detail: {
                     VStack(spacing: 0) {
-                        // The phone's header; its tabs only with the sidebar
-                        // hidden (the sidebar lists the same windows).
-                        header(sidebarToggle: true, tabs: sidebar == .detailOnly)
+                        // A large iPhone on its side has this layout too.
+                        header(sidebarToggle: true, tabs: isPad && sidebar == .detailOnly)
                         content
                     }
                     .toolbar(.hidden, for: .navigationBar)
@@ -242,7 +244,7 @@ struct SessionView: View {
                 .onChange(of: sidebar) { _, value in sidebarHidden = value == .detailOnly }
             } else {
                 VStack(spacing: 0) {
-                    header(sidebarToggle: false, tabs: !tabsHidden)
+                    header(sidebarToggle: false, tabs: isPad)
                     content
                 }
             }
@@ -273,6 +275,7 @@ struct SessionView: View {
         .sheet(isPresented: $showSwitcher) {
             AgentSwitcher(session: session) { showBoard = true }
         }
+        .sessionActions($actions, session: session)
         .sheet(isPresented: $showFiles) {
             NavigationStack {
                 FilesView(session: session).toolbar {
@@ -317,8 +320,8 @@ struct SessionView: View {
     }
 
     /// One row: back and the session's title (or Home's heading) on the
-    /// left; speaker and ⋯ on the right. The ring as tabs under it
-    /// (PLAN-ui-cleanup U1, PLAN-focus §3.3).
+    /// left; speaker and ⋯ on the right. On the iPad the ring as tabs under
+    /// it (PLAN-ui-cleanup U1, PLAN-focus §3.3, D6).
     private func header(sidebarToggle: Bool, tabs: Bool) -> some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
@@ -331,10 +334,10 @@ struct SessionView: View {
                 mmTitle
                 Spacer(minLength: 4)
                 if let page = session.currentWindow {
-                    if session.transcript(of: page) != nil { readButton(page) }
+                    if page.transcript != nil { readButton(page) }
                     speakerButton
                 }
-                // Home has no tab row, so no tab-row +.
+                // In a session: ⋯ → New session….
                 if session.currentWindow == nil {
                     Button { withAnimation { byMachine.toggle() } } label: {
                         Image(systemName: "server.rack").font(.title3)
@@ -368,11 +371,6 @@ struct SessionView: View {
             let ready = session.state == .connected
             Section {
                 Button("New session…", systemImage: "plus") { session.showNewWindow = true }.disabled(!ready)
-                if sizeClass != .regular, session.currentWindow != nil {
-                    Button(tabsHidden ? "Show tabs" : "Hide tabs", systemImage: "menubar.rectangle") {
-                        withAnimation(.snappy) { tabsHidden.toggle() }
-                    }
-                }
             }
             Section {
                 Button(boardTitle, systemImage: "checklist") { showBoard = true }.disabled(!ready)
@@ -410,8 +408,8 @@ struct SessionView: View {
     }
 
     /// Back to Home, then the session's title with the project and machine
-    /// under it (tap: the ranked list, to go to any other). On Home: what
-    /// is up.
+    /// under it (tap: the ranked list, to go to any other; long press: what
+    /// can be done with this one). On Home: what is up.
     @ViewBuilder private var mmTitle: some View {
         if let page = session.currentWindow {
             Button { session.showHome() } label: {
@@ -437,6 +435,9 @@ struct SessionView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .contextMenu {
+                if let link = page.mm { actions.menu($actions, session: session, machine: link.machine, name: link.name) }
+            }
             .accessibilityLabel("\(session.title(for: page)), \(session.place(of: page)). Go to another session")
         } else {
             VStack(alignment: .leading, spacing: 1) {
@@ -565,22 +566,20 @@ struct SessionView: View {
         }
     }
 
+    /// The terminal area is one branch for all states: a page keeps its place
+    /// while the connection comes back.
     @ViewBuilder private var stateContent: some View {
         switch session.state {
-        case .connecting where !session.windows.isEmpty:
-            terminalArea
-        case .failed where !session.windows.isEmpty:
-            terminalArea
-        case .connecting(let message):
+        case .connecting(let message) where session.windows.isEmpty:
             centered { ProgressView(); Text(message).foregroundStyle(.secondary) }
-        case .failed(let message):
+        case .failed(let message) where session.windows.isEmpty:
             centered {
                 Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(Theme.active)
                 Text(message).multilineTextAlignment(.center)
                 Button("Retry") { session.reconnect() }.buttonStyle(.borderedProminent)
                 Button("Debug log") { showLog = true }
             }
-        case .connected, .disconnected:
+        default:
             terminalArea
         }
     }
@@ -599,7 +598,7 @@ struct SessionView: View {
                     // the right size.
                     WindowPager(session: session)
                         .overlay {
-                            if reading, let page = session.currentWindow, let key = session.transcript(of: page) {
+                            if reading, let page = session.currentWindow, let key = page.transcript {
                                 ReadView(session: session, page: page, key: key).id(key).transition(.opacity)
                             }
                         }
@@ -646,6 +645,11 @@ struct SessionView: View {
         }
         .animation(.snappy, value: voice.state)
         .overlay(alignment: .top) { topToast }
+        .task(id: session.visit) { await session.followVisit() }
+        // Without a connection, what is typed into a terminal goes nowhere.
+        .onChange(of: session.state == .connected) { _, connected in
+            if !connected { _ = session.currentWindow?.terminal.view.resignFirstResponder() }
+        }
         .alert("Dictation", isPresented: Binding(get: { voice.error != nil }, set: { if !$0 { voice.error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -737,6 +741,7 @@ struct SessionView: View {
     }
 }
 
+/// The iPad's, while its sidebar is hidden.
 struct WindowTabs: View {
     @Bindable var session: SessionController
 
@@ -814,7 +819,7 @@ struct WindowTabs: View {
 
 /// Shows the current window. All terminals stay alive and laid out (so
 /// they keep receiving output and the right size); only one is visible.
-/// Switch windows with a two-finger swipe or the tabs.
+/// Switch windows with a two-finger swipe.
 struct WindowPager: View {
     @Bindable var session: SessionController
 
@@ -885,7 +890,7 @@ struct ShortcutKeys: View {
                 if let page = session.currentWindow { session.composeRequest = ComposeRequest(page: page, text: "") }
             }.keyboardShortcut("k", modifiers: .command)
             Button("Page or terminal") {
-                if let page = session.currentWindow, session.transcript(of: page) != nil { session.setReading(!session.isReading(page), page) }
+                if let page = session.currentWindow, page.transcript != nil { session.setReading(!session.isReading(page), page) }
             }.keyboardShortcut("r", modifiers: .command)
             Button("Toggle sidebar", action: toggleSidebar).keyboardShortcut("\\", modifiers: .command)
         }

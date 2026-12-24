@@ -566,7 +566,7 @@ struct ComposeSheet: View {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             return
         }
-        if session.isReading(page) { session.reader.sent(text, from: page, transcript: pressEnter ? session.transcript(of: page) : nil) }
+        if session.isReading(page) { session.reader.sent(text, from: page, transcript: pressEnter ? page.transcript : nil) }
         dismiss()
     }
 }

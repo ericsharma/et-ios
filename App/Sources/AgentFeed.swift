@@ -20,7 +20,7 @@ final class AgentFeed {
         var said: String?
         /// The question it waits with; nil at a permission prompt.
         var ask: Ask?
-        /// Its live transcript, for the Read view.
+        /// Its live transcript, for the Read view; nil if it is not recorded.
         var transcript: LogbookKey?
         var project: String?
         var active: Date
@@ -200,7 +200,7 @@ final class AgentFeed {
                                            name: info.name, program: profile?.name),
                     said: entry?.said,
                     ask: ask,
-                    transcript: session?.key,
+                    transcript: session.flatMap { $0.paused ? nil : $0.key },
                     project: agent?.project.flatMap { $0.isEmpty ? nil : $0 }
                         ?? session.flatMap { AgentRank.project(repo: $0.repo, cwd: $0.cwd) },
                     active: active, attached: info.attached, profile: profile)

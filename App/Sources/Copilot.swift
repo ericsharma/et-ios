@@ -31,10 +31,10 @@ enum CopilotPrompts {
 
 /// Copilot mode (✨ on the key row): in place of the terminal, the
 /// window's exchanges with Claude from its transcript, as steps to tick.
-/// Swipe (or tap a tab) to another window and tick more there: the ticked
-/// steps from every window go to the summary model (Mac mini or Grok)
-/// together, for a summary, an answer, or a drafted next prompt to review
-/// and send into the current window.
+/// Swipe to another window and tick more there: the ticked steps from every
+/// window go to the summary model (Mac mini or Grok) together, for a summary,
+/// an answer, or a drafted next prompt to review and send into the current
+/// window.
 struct CopilotView: View {
     let session: SessionController
     let page: WindowPage

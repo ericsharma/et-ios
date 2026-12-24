@@ -46,7 +46,8 @@ public struct AgentFacts: Equatable, Sendable {
     }
 }
 
-/// The one ranking of sessions: Home, the swipe, the tabs and ⌘1–9 use it.
+/// The one ranking of sessions: Home, the swipe, the iPad's tabs and ⌘1–9
+/// use it.
 public struct AgentRank: Sendable {
     /// An agent with no activity for this long is quiet.
     public static let quietAfter: TimeInterval = 24 * 3600
