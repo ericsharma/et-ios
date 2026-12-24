@@ -84,8 +84,10 @@ Home ranks the sessions of every machine; a session is a tab, and two fingers mo
 - **New agent (+ on Home or at the end of the tabs, ⌘T):** say or type what it must do, tap the project, tap **Start**. The projects are the git repositories in the home folders of your machines, the one used last first; each knows its machine and folder. The agent and the machine are below the list. With no words, the agent waits at its prompt. Close the sheet and your words are still there the next time. The first time in a folder, Claude asks in the terminal if you trust it.
 - **A shell, a command, or another folder:** + → **Another machine, folder or command…**
 - **Send a photo or a file from any app:** Share → **E.T.** → the agent. The order is the one of Home. The file goes to the agent's machine and its path stands at the prompt, without Enter: open E.T., add your words, send.
+- **Long-press a row on Home:** send the agent a message without opening it, rename or end the session, look at it without typing, copy its name.
 - **Long-press a tab:** rename or end the session.
 - **Dots on tabs:** blue means new output, red means a bell.
+- **More room on the iPhone:** in a session, **⋯ → Hide tabs**. Swipe with two fingers, or tap the title for the list. **⋯ → Show tabs** brings them back.
 
 ## Notifications
 
@@ -97,6 +99,15 @@ E.T. pings your phone when something needs you, even when the app is closed.
 - **Tap the notification:** E.T. opens on exactly that window, even from the lock screen.
 - **While E.T. is open:** no push; you get a buzz and a banner instead, and tapping the banner jumps to the window.
 - **No pile-ups:** a newer alert from the same window replaces the older one.
+
+## Widget
+
+See who waits for you without opening E.T.
+
+- **Add it:** hold a free place on the Home Screen → **Edit** → **Add Widget** → **E.T.** For the Lock Screen: hold it → **Customize** → **Lock Screen**.
+- **What it shows:** the same order as Home: each question first, then who works and who has finished. The large one has the most room for the questions.
+- **Tap a row:** E.T. opens on that agent. The small widget opens the one that waits, or Home.
+- **How new it is:** the time is in the corner. The widget gets the news when a notification comes, when you leave E.T., and now and then. iOS decides how often. It does not refresh after you swipe E.T. away in the app switcher; open E.T. once and it does again.
 
 ## iPad and keyboard shortcuts
 

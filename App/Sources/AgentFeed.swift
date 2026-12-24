@@ -7,7 +7,7 @@ import Observation
 /// (docs/PLAN-focus.md §3.1): the manymux lists, joined with the Logbook
 /// (state, last words, project; every machine is in it) and the Board (its
 /// task, and a permission prompt that waits). It asks only while a list is
-/// on the screen (`watch`).
+/// on the screen (`watch`). The widget gets the top of it.
 @MainActor @Observable
 final class AgentFeed {
     struct Row: Identifiable, Equatable {
@@ -46,6 +46,8 @@ final class AgentFeed {
     private(set) var review: [BoardTask] = []
     /// Open Board tasks for the owner that are not in `review`.
     private(set) var tasksForYou = 0
+    /// Those, and the changes to confirm: the count on the ⋯ button.
+    private(set) var forYou = 0
     /// The Logbook and the Board answered once (or failed).
     private(set) var loaded = false
     /// A finger moves the list: the order waits.
@@ -57,9 +59,11 @@ final class AgentFeed {
     @ObservationIgnored private var boardAgents: [String: BoardAgent] = [:]
     @ObservationIgnored private var rank = AgentRank()
     @ObservationIgnored private var refreshing = false
+    /// When the Logbook and the Board both answered last.
+    @ObservationIgnored private var news: Date?
     /// Questions answered from this device: gone at once, not only when the
     /// Logbook has the answer.
-    @ObservationIgnored private var answered: Set<String> = []
+    private static var answered: Set<String> = []
     /// Questions the owner put aside ("Not now"), by session id.
     @ObservationIgnored private var aside: [String: String]
     /// The last output of sessions with no transcript, by id.
@@ -69,13 +73,15 @@ final class AgentFeed {
     private static let openedKey = "agents.opened"
     private static let asideKey = "agents.aside"
 
-    init(archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) {
+    /// `after`: the agents at work keep the order they have there.
+    init(after last: AgentFeed? = nil, archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) {
         self.archive = archive
         self.log = log
         logbook = Logbook(archive: archive, hosts: { [:] }, log: log)
         let saved = UserDefaults.standard.dictionary(forKey: Self.openedKey) as? [String: Double] ?? [:]
         opened = saved.mapValues(Date.init(timeIntervalSince1970:))
         aside = UserDefaults.standard.dictionary(forKey: Self.asideKey) as? [String: String] ?? [:]
+        if let last { (rank, output) = (last.rank, last.output) }
     }
 
     // MARK: - Lookups
@@ -87,6 +93,9 @@ final class AgentFeed {
     }
 
     func rows(in group: AgentGroup) -> [Row] { rows.filter { $0.group == group } }
+
+    /// The Board can give it a message: its machine has the hooks.
+    func isOnBoard(machine: String, name: String) -> Bool { boardAgents[machine + "/" + name] != nil }
 
     /// The agents a file can go to, in this order.
     var picks: [SessionPick] {
@@ -103,38 +112,43 @@ final class AgentFeed {
     /// Everything that waits for an answer.
     var waiting: Int { rows(in: .asks).count + confirms.count + review.count }
 
-    /// Home's heading: the most urgent thing first.
+    /// Home's heading.
     var headline: String {
-        let (waiting, done, working) = (waiting, rows(in: .done).count, rows(in: .working).count)
-        if waiting > 0 { return waiting == 1 ? "1 waits for you" : "\(waiting) wait for you" }
-        if done > 0 { return "\(done) finished" }
-        if working > 0 { return "\(working) working" }
-        return "All quiet"
+        HomeSnapshot.headline(waiting: waiting, done: rows(in: .done).count, working: rows(in: .working).count)
     }
 
     // MARK: - Refresh
 
-    /// The Logbook's and the Board's news; then call `update`.
-    func refresh() async {
-        guard !refreshing, let host = archive() else { return }
+    /// The Logbook's and the Board's news; then call `update`. False: not
+    /// both have answered.
+    @discardableResult
+    func refresh() async -> Bool {
+        guard !refreshing, let host = archive() else { return false }
         refreshing = true
         defer { refreshing = false }
-        async let overview = BoardModel.updateWidget(host: host)
+        async let answer = try? host.board(.overview)
         await logbook.reload()
-        await logbook.reloadOverview()
-        if let overview = await overview { take(overview) }
+        let logged = await logbook.reloadOverview() && logbook.error == nil
+        let overview = await answer
+        if let overview { take(overview) }
+        let complete = logged && overview != nil
+        if complete { news = .now }
         if !loaded { log("Home: \(logbook.sessions.filter(\.isLive).count) live transcripts, \(boardAgents.count) Board agents") }
         loaded = true
+        return complete
     }
 
-    private func take(_ overview: BoardReply) {
+    /// The Board's news; its screen reads them too.
+    func take(_ overview: BoardReply) {
         boardAgents = Dictionary((overview.agents ?? []).map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         let review = overview.review ?? []
         if review != self.review { self.review = review }
         if (overview.confirms ?? []) != confirms { confirms = overview.confirms ?? [] }
         let reviewed = Set(review.map(\.id))
-        let count = (overview.forYou ?? []).filter { !reviewed.contains($0.id) }.count
+        let tasks = overview.forYou ?? []
+        let count = tasks.filter { !reviewed.contains($0.id) }.count
         if count != tasksForYou { tasksForYou = count }
+        if tasks.count + confirms.count != forYou { forYou = tasks.count + confirms.count }
     }
 
     /// Ranks the sessions the machines list now.
@@ -169,7 +183,7 @@ final class AgentFeed {
                 }
                 let entry = session.flatMap { logbook.entry($0) }
                 let ask = entry.flatMap { entry -> Ask? in
-                    guard let text = entry.ask, let askID = entry.askID, !answered.contains(askID), aside[id] != askID else { return nil }
+                    guard let text = entry.ask, let askID = entry.askID, !Self.answered.contains(askID), aside[id] != askID else { return nil }
                     return Ask(id: askID, text: text, yes: entry.askYes)
                 }
                 let asked = agent?.state == "needs-you" ? agent.map { Date(timeIntervalSince1970: Double($0.seen)) } : nil
@@ -196,6 +210,34 @@ final class AgentFeed {
         if ranked != rows { rows = ranked }
     }
 
+    // MARK: - The widget
+
+    /// The top of the list, as Home shows it. Nothing before the first news.
+    func publish(leaving: Bool = false) {
+        guard let news else { return }
+        func item(_ row: Row, _ kind: HomeSnapshot.Item.Kind, text: String?, until: Date? = nil) -> HomeSnapshot.Item {
+            .init(id: row.id, kind: kind, title: row.displayTitle, text: text, place: row.place, machine: row.machine,
+                  session: row.name, until: until)
+        }
+        // Unanswered, a change is gone after 10 minutes, a question after a day.
+        let confirms = confirms.map {
+            HomeSnapshot.Item(id: "confirm/\($0.id)", kind: .confirm, title: "Confirm a change", text: $0.what,
+                              until: Date(timeIntervalSince1970: Double($0.asked) + 600))
+        }
+        let asks = rows(in: .asks).map {
+            item($0, .asks, text: $0.wants, until: $0.ask == nil ? nil : $0.active.addingTimeInterval(AgentRank.quietAfter))
+        }
+        let review = review.map {
+            HomeSnapshot.Item(id: "review/\($0.id)", kind: .review, title: $0.title, text: $0.status.delivery, place: $0.project)
+        }
+        HomeSnapshot(
+            updated: news,
+            items: confirms + asks + review + rows(in: .working).map { item($0, .working, text: nil) }
+                + rows(in: .done).map { item($0, .done, text: $0.said) },
+            tasks: tasksForYou
+        ).publish(leaving: leaving)
+    }
+
     // MARK: - Opened
 
     /// The session is on the screen now, or was until now: what it said so
@@ -210,8 +252,8 @@ final class AgentFeed {
 
     // MARK: - Questions
 
-    /// The owner answered `ask`, or it is not open any more.
-    func settled(_ ask: Ask) { answered.insert(ask.id) }
+    /// The owner answered it, or it is not open any more.
+    func settled(_ askID: String) { Self.answered.insert(askID) }
 
     /// "Not now": the question leaves the top; the agent's next one is back.
     func putAside(_ row: Row) {

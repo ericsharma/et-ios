@@ -68,8 +68,8 @@ struct MachinesView: View {
     }
 }
 
-/// What a long-press on a session can do, and its dialogs: rename (on this
-/// device or on the machine), open view-only, end.
+/// What a long-press on a session can do, and its dialogs: a message to its
+/// agent, rename (on this device or on the machine), open view-only, end.
 struct SessionActions {
     struct Target: Identifiable {
         let machine: String
@@ -81,9 +81,15 @@ struct SessionActions {
     var newName = ""
     var ending: Target?
     var nicknaming: NicknameTarget?
+    var messaging: Target?
 
     @MainActor @ViewBuilder
     func menu(_ actions: Binding<SessionActions>, session: SessionController, machine: String, name: String) -> some View {
+        if session.feed.isOnBoard(machine: machine, name: name) {
+            Button("Message…", systemImage: "text.bubble") {
+                actions.wrappedValue.messaging = Target(machine: machine, name: name)
+            }
+        }
         Button("Rename…", systemImage: "pencil") {
             actions.wrappedValue.nicknaming = .session(machine: machine, name: name)
         }
@@ -94,6 +100,7 @@ struct SessionActions {
         Button("Open view-only", systemImage: "eye") {
             session.openMm(machine: machine, name: name, readOnly: true)
         }
+        Button("Copy name", systemImage: "doc.on.doc") { Clipboard.copy(machine + "/" + name) }
         Button("End…", systemImage: "xmark.circle", role: .destructive) {
             actions.wrappedValue.ending = Target(machine: machine, name: name)
         }
@@ -115,6 +122,11 @@ private struct SessionActionDialogs: ViewModifier {
         let (renaming, ending) = (actions.renaming, actions.ending)
         content
             .nicknameAlert($actions.nicknaming)
+            .sheet(item: $actions.messaging) { target in
+                BoardComposeSheet(title: "To \(session.feed.row(machine: target.machine, name: target.name)?.displayTitle ?? target.name)") {
+                    await session.message(machine: target.machine, name: target.name, $0)
+                }
+            }
             .alert("Rename on \(renaming?.machine ?? "machine")", isPresented: Binding(get: { actions.renaming != nil }, set: { if !$0 { actions.renaming = nil } })) {
                 TextField("Name", text: $actions.newName)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()

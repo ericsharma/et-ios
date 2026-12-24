@@ -287,9 +287,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         MainActor.assumeIsolated {
             Push.shared.register()
-            BoardRefresh.shared.register()
+            WidgetRefresh.shared.register()
         }
         return true
+    }
+
+    /// Every push of et-notify asks for this (`content-available`): the widget
+    /// gets the news with the app closed. With the app open, Home has them.
+    func application(_ application: UIApplication, didReceiveRemoteNotification info: [AnyHashable: Any],
+                     fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard application.applicationState == .background else { return done(.noData) }
+        WidgetRefresh.shared.refresh(question: info["ask"] as? String) { done($0 ? .newData : .failed) }
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

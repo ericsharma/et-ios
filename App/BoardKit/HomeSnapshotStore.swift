@@ -1,34 +1,18 @@
+import ETCore
 import Foundation
 import Security
+import WidgetKit
 
-/// What the Board widget shows (PLAN-board T6): the app writes it each
-/// time it reads the Board; the widget only reads it.
-struct BoardSnapshot: Codable, Equatable, Sendable {
-    struct Item: Codable, Equatable, Sendable, Identifiable {
-        var id: UInt32
-        var title: String
-        var project: String
-    }
-
-    var updated: Date
-    /// Open tasks for you, as the Board lists them.
-    var forYou: [Item]
-    var unread: Int
-    /// Agents in the `working` state.
-    var working: Int
-    /// Deliveries waiting on you; Autopilot agents running (PLAN-autopilot).
-    /// Optional: snapshots written before them still decode.
-    var review: Int?
-    var running: Int?
-
+/// Where the app leaves the `HomeSnapshot` for the widget.
+extension HomeSnapshot {
+    /// The name of the first widget, which had only the Board's tasks: a
+    /// widget that is on a Home Screen already must keep it.
     static let widgetKind = "BoardForYou"
-    /// Opens the Board (`AppModel.receive`).
-    static let openURL = URL(string: "et://board")!
 
     // The snapshot lives in the Keychain group the app shares with its
     // extensions (`ETKeychainGroup`), not the App Group: the widget's bundle
     // id cannot get the App Group without the developer website.
-    private static let service = "xyz.ericsharma.et.board"
+    private static let service = "xyz.ericsharma.et.home"
     private static let account = "snapshot"
 
     /// `<team>.xyz.ericsharma.et`; nil in unsigned builds (no team prefix).
@@ -48,26 +32,38 @@ struct BoardSnapshot: Codable, Equatable, Sendable {
         return query
     }
 
-    static func load() -> BoardSnapshot? {
+    static func load() -> HomeSnapshot? {
         var lookup = query
         lookup[kSecReturnData as String] = true
         var item: CFTypeRef?
         guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
-        return try? JSONDecoder().decode(BoardSnapshot.self, from: data)
+        return try? JSONDecoder().decode(HomeSnapshot.self, from: data)
     }
 
-    /// Writes it; false if nothing changed (no widget reload needed).
-    @discardableResult
-    func save() -> Bool {
-        if let old = Self.load(), old.forYou == forYou, old.unread == unread, old.working == working, old.review == review, old.running == running,
-           updated.timeIntervalSince(old.updated) < 15 * 60 {
-            return false
+    /// What the widget has now.
+    @MainActor private static var shown: HomeSnapshot?
+
+    /// Gives it to the widget if it is news; when the owner leaves the app,
+    /// also for its time alone.
+    @MainActor func publish(leaving: Bool) {
+        if let old = Self.shown ?? Self.load(), !(leaving ? updated > old.updated : isNews(after: old)) {
+            Self.shown = old
+            return
         }
+        guard write() else { return }
+        Self.shown = self
+        WidgetCenter.shared.reloadTimelines(ofKind: Self.widgetKind)
+    }
+
+    private func write() -> Bool {
         guard let data = try? JSONEncoder().encode(self) else { return false }
-        let update: [String: Any] = [kSecValueData as String: data]
-        let status = SecItemUpdate(Self.query as CFDictionary, update as CFDictionary)
+        let status = SecItemUpdate(Self.query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecSuccess { return true }
         guard status == errSecItemNotFound else { return false }
+        // The first widget's: only the Board's tasks.
+        var old = Self.query
+        old[kSecAttrService as String] = "xyz.ericsharma.et.board"
+        SecItemDelete(old as CFDictionary)
         var add = Self.query
         add[kSecValueData as String] = data
         // Readable while the phone is locked: Lock Screen widgets.

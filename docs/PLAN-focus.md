@@ -1,10 +1,11 @@
 # PLAN-focus: open E.T. and see who needs you
 
 Dec 22, 2026 · design audit and plan for iPhone, then iPad and Mac.
-Status: P1, P2 and P3 work (the owner tried them, Dec 22 and 23; P2 from the
-card on Home, the lock screen is not tried yet). P4 is built (Dec 23); the owner
-tries it before P5. The owner said yes to D1, D2 and D6 (with P1) and to D4 and
-D5 (with P2). D3 and D7 (§6) are open.
+Status: P1 to P4 work (the owner tried them, Dec 22 and 23; P2 from the card on
+Home, the lock screen is not tried yet). P5 is built for the iPhone (Dec 23).
+Its sidebars for the iPad and the Mac wait for D7. The owner said yes to D1, D2
+and D6 (with P1) and to D4 and D5 (with P2). Open (§6): D3, D7, and the second
+half of D6.
 
 The owner's words: the main view should be the agents, from most to least
 active. By machine can be a toggle. "I often find myself uselessly swiping to
@@ -144,7 +145,7 @@ Each step is one app build. The owner tries it before the next one starts.
 | P2 | **Question and answer.** etd: `ask` fields, the answer request, the question in the push. App: Yes / Reply / mic on the cards, buttons on the push, the "Next" bar | F5 F6 | etd release, deploys, app | L | DONE |
 | P3 | **Read view.** Transcript as a page, Terminal one tap away, live while the agent writes | F9 | app only | L | DONE |
 | P4 | **Start and send by project.** + with a project and a first prompt, `cwd` in `mmSpawn`; the share sheet and "Type into…" show the ranked agents first | F8 F10 | app only | M | DONE |
-| P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | proposed |
+| P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | iPhone DONE; the sidebars wait for D7 |
 
 P1 comes first because it needs no etd release and it fixes the swiping. Until
 P2, Home cannot tell "asks" from "done": group 1 has only permission prompts
@@ -182,6 +183,22 @@ of Home from the last time E.T. was open. After a restart of a machine,
 last conversation in that folder (Board #130, nixos-config `71e9d2e`; before
 that, only Claude did).
 
+**P5 as built, iPhone.** The widget shows the top of Home, in the same order:
+each question that waits, the Board changes to confirm, the reviews, then who
+works and who has finished. It has the kind of the old "For you" widget, so one
+that is on a Home Screen already becomes the new one. A question leaves it after
+24 h and a change to confirm after 10 minutes, also with no news. The widget
+never connects to a machine: the app leaves it the list when Home changes, when
+the owner leaves the app, when a push arrives (`content-available`, nixos-config
+`et-notify`) and when iOS allows a refresh (20 minutes at the earliest). That
+refresh has its own short connection. With the app's normal connection, every
+machine would hear "E.T. is open" and keep its next push to itself; that was so
+in the old refresh. The Board on the iPhone and the iPad has no agents any more.
+What only that list could do is now on a long press on Home: **Message…** and
+**Copy name**. The Mac keeps the list until it has the ranked sidebar. The tabs
+stay by default; **⋯ → Hide tabs** in a session takes them away, so that the
+owner can try D6 before it is final.
+
 ### How the owner tests each step
 
 - **P1:** open E.T. with several agents on more than one machine. The one to
@@ -190,6 +207,9 @@ that, only Claude did).
   Then answer one in the terminal first, and tap the old push: nothing is typed.
 - **P3:** read one long reply with a table and code. Copy the code.
 - **P4:** start an agent in a project by voice. Share a screenshot to it.
+- **P5:** put the widget on the Home Screen, large or medium. Lock the phone
+  until an agent asks: the widget has the question, and a tap opens that agent.
+  Then hide the tabs for a day.
 
 ## 6. Decisions for the owner
 
@@ -200,7 +220,7 @@ that, only Claude did).
 | D3 | What opens in a session, Read or Terminal? | Terminal until P3 is tried; then Read for agents, remembered per session |
 | D4 | Can the question be on the lock screen? It goes through Apple's push service, as the title does today | Yes, at most 160 characters |
 | D5 | Yes from the lock screen for every question? | Yes, with Face ID; never for permission prompts |
-| D6 | Do the tabs on the iPhone stay? | Keep them in P1, in the new order; decide in P5 |
+| D6 | Do the tabs on the iPhone stay? | Keep them in P1, in the new order; decide in P5. Try it first: ⋯ → Hide tabs. Swipe, the "Next" bar and a tap on the title do the same work |
 | D7 | iPad and Mac in the same way? | Yes, but after the iPhone. By machine stays there too: files are dropped on a machine's name |
 
 ## 7. What this changes in older plans

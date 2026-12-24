@@ -210,6 +210,8 @@ struct SessionView: View {
     @State private var sidebar: NavigationSplitViewVisibility = .all
     /// Remembered across launches.
     @AppStorage("sidebarHidden") private var sidebarHidden = false
+    /// The iPhone's tabs, the same (docs/PLAN-focus.md D6).
+    @AppStorage("tabsHidden") private var tabsHidden = false
 
     var body: some View {
         Group {
@@ -240,7 +242,7 @@ struct SessionView: View {
                 .onChange(of: sidebar) { _, value in sidebarHidden = value == .detailOnly }
             } else {
                 VStack(spacing: 0) {
-                    header(sidebarToggle: false, tabs: true)
+                    header(sidebarToggle: false, tabs: !tabsHidden)
                     content
                 }
             }
@@ -284,12 +286,6 @@ struct SessionView: View {
         }
         .fullScreenCover(isPresented: $showBoard) {
             BoardScreen(session: session, agents: agents) { showBoard = false }
-        }
-        .onChange(of: session.state) { _, state in
-            // Connected: the widget's "For you" gets fresh (PLAN-board T6).
-            if state == .connected {
-                Task { await BoardModel.updateWidget(host: session.archiveHost()) }
-            }
         }
         .onChange(of: model.boardRequested, initial: true) { _, requested in
             guard requested else { return }
@@ -372,6 +368,11 @@ struct SessionView: View {
             let ready = session.state == .connected
             Section {
                 Button("New session…", systemImage: "plus") { session.showNewWindow = true }.disabled(!ready)
+                if sizeClass != .regular, session.currentWindow != nil {
+                    Button(tabsHidden ? "Show tabs" : "Hide tabs", systemImage: "menubar.rectangle") {
+                        withAnimation(.snappy) { tabsHidden.toggle() }
+                    }
+                }
             }
             Section {
                 Button(boardTitle, systemImage: "checklist") { showBoard = true }.disabled(!ready)
@@ -390,14 +391,14 @@ struct SessionView: View {
             Image(systemName: "ellipsis.circle").font(.title3)
                 .overlay(alignment: .topTrailing) {
                     // Board tasks for you (PLAN-board §3.8).
-                    if let count = BoardRefresh.shared.forYou, count > 0 {
-                        Text("\(count)")
+                    if session.feed.forYou > 0 {
+                        Text("\(session.feed.forYou)")
                             .font(.caption2.weight(.bold)).monospacedDigit()
                             .foregroundStyle(.white)
                             .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
                             .background(.red, in: Capsule())
                             .offset(x: 7, y: -7)
-                            .accessibilityLabel("\(count) Board tasks for you")
+                            .accessibilityLabel("\(session.feed.forYou) Board tasks for you")
                     }
                 }
         }
@@ -405,8 +406,7 @@ struct SessionView: View {
     }
 
     private var boardTitle: String {
-        guard let count = BoardRefresh.shared.forYou, count > 0 else { return "Board" }
-        return "Board · \(count) for you"
+        session.feed.forYou > 0 ? "Board · \(session.feed.forYou) for you" : "Board"
     }
 
     /// Back to Home, then the session's title with the project and machine

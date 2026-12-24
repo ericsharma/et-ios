@@ -60,8 +60,9 @@ targets:
           - CFBundleURLName: xyz.ericsharma.et.pair
             CFBundleURLSchemes: [et]
         ITSAppUsesNonExemptEncryption: false
-        # The Board widget's refresh with the app closed (BoardRefresh).
-        UIBackgroundModes: [fetch]
+        # The widget's refresh with the app closed (WidgetRefresh): for a
+        # push, and now and then.
+        UIBackgroundModes: [fetch, remote-notification]
         BGTaskSchedulerPermittedIdentifiers: [xyz.ericsharma.et.board-refresh]
         # A Live Activity per working agent, started by push (PLAN-board
         # §6.1; the views are in the widget extension).
@@ -120,12 +121,16 @@ targets:
         MARKETING_VERSION: "0.1"
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
-  # The Board's "For you" widget (docs/PLAN-board.md T6): reads the
-  # snapshot the app writes to the shared Keychain group.
+  # Who waits, on the Home Screen and the Lock Screen (docs/PLAN-focus.md P5),
+  # and the Live Activities: reads the snapshot the app writes to the shared
+  # Keychain group.
   ETWidget:
     type: app-extension
     platform: iOS
     sources: [BoardWidget, BoardKit]
+    dependencies:
+      - package: ETCore
+        product: ETCore
     info:
       path: Generated/Info-widget.plist
       properties:

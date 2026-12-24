@@ -99,8 +99,9 @@ final class Logbook {
 
     /// The overview entries changed since the last call. An etd without
     /// the API leaves `overview` empty: the cards fall back to the title.
-    func reloadOverview() async {
-        guard let host = archive(), sameArchive(host) else { return }
+    @discardableResult
+    func reloadOverview() async -> Bool {
+        guard let host = archive(), sameArchive(host) else { return false }
         let since = lastOverview
         // The list's cursor, read before: the archive's clock, no gap.
         let next = lastList
@@ -111,9 +112,11 @@ final class Logbook {
             var merged = overview
             for entry in entries { merged[entry.key] = entry }
             if merged != overview { overview = merged }
+            return true
         } catch {
             if !overviewFailed { log("Logbook: overview: \(Self.describe(error))") }
             overviewFailed = true
+            return false
         }
     }
 

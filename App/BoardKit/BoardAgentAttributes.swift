@@ -1,4 +1,5 @@
 import ActivityKit
+import ETCore
 import Foundation
 
 /// One agent's Live Activity while it works (PLAN-board T6, §6.1). etd
@@ -26,16 +27,7 @@ struct BoardAgentAttributes: ActivityAttributes, Sendable {
 
 extension BoardAgentAttributes {
     /// A tap opens the agent's session (`AppModel.receive`).
-    var openURL: URL { Self.openURL(machine: machine, session: session) }
-
-    /// `et://session?machine=…&session=…`.
-    static func openURL(machine: String, session: String) -> URL {
-        var parts = URLComponents()
-        parts.scheme = "et"
-        parts.host = "session"
-        parts.queryItems = [URLQueryItem(name: "machine", value: machine), URLQueryItem(name: "session", value: session)]
-        return parts.url ?? BoardSnapshot.openURL
-    }
+    var openURL: URL { HomeSnapshot.session(machine: machine, session: session) }
 
     /// The machine and session an `et://session` link names.
     static func session(from url: URL) -> (machine: String, session: String)? {

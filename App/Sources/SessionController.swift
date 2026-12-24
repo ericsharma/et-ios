@@ -240,7 +240,8 @@ final class SessionController {
     }
 
     var isDisconnected: Bool {
-        switch state {
+        guard started else { return true }
+        return switch state {
         case .disconnected, .failed: true
         default: false
         }
@@ -252,17 +253,17 @@ final class SessionController {
 
     // MARK: - Connect
 
-    func connect() {
-        intentionalDisconnect = false
-        tasks.append(Task { await self.run() })
-    }
+    /// It has connected, or tried to, since the launch.
+    @ObservationIgnored private var started = false
 
-    /// Drops the current connection (if any) and connects again, keeping the
-    /// window pages so nothing flashes; their content is restored in place.
+    /// Connects, after it drops the current connection (if any). The window
+    /// pages stay, so nothing flashes; their content is restored in place.
     func reconnect() {
         reconnectTask?.cancel()
-        closeConnection()
+        if started { closeConnection() }
+        started = true
         intentionalDisconnect = false
+        state = .connecting(isReconnecting ? "Reconnecting…" : "Connecting to \(server.host)…")
         tasks.append(Task { await self.run() })
     }
 
@@ -292,7 +293,6 @@ final class SessionController {
     }
 
     private func run() async {
-        state = .connecting(isReconnecting ? "Reconnecting…" : "Connecting to \(server.host)…")
         do {
             guard let endpointId = server.irohEndpointId else { throw HostError.notPaired }
             log.add("Connecting to \(server.host) over iroh (\(endpointId.prefix(8)))")
@@ -533,12 +533,17 @@ final class SessionController {
         return nil
     }
 
-    /// The feed's news while a session is open: an agent that began to ask
-    /// goes one swipe left; the others keep their place.
-    func newsInSession() async {
-        let before = Set(feed.rows(in: .asks).map(\.id))
+    /// The Logbook's and the Board's news.
+    func news() async {
         await feed.refresh()
         rerank()
+    }
+
+    /// The news while a session is open: an agent that began to ask goes one
+    /// swipe left; the others keep their place.
+    func newsInSession() async {
+        let before = Set(feed.rows(in: .asks).map(\.id))
+        await news()
         guard currentWindow != nil else { return }
         for row in feed.rows(in: .asks) where !before.contains(row.id) {
             if let page = mmPages[row.id], windows.contains(where: { $0 === page }) { callNext(page) }
@@ -579,16 +584,32 @@ final class SessionController {
     func answer(_ row: AgentFeed.Row, _ ask: AgentFeed.Ask, with text: String) async -> Bool {
         switch await answer(machine: row.machine, name: row.name, askID: ask.id, text: text) {
         case .sent:
-            feed.settled(ask)
+            feed.settled(ask.id)
             rerank()
             return true
         case .movedOn:
-            feed.settled(ask)
+            feed.settled(ask.id)
             openMm(machine: row.machine, name: row.name)
             flash("\(row.displayTitle) has moved on. Nothing was typed.")
             return true
         case .failed(let why):
             flash(why)
+            return false
+        }
+    }
+
+    /// A message to an agent through the Board, which also wakes an idle one.
+    func message(machine: String, name: String, _ text: String) async -> Bool {
+        guard let host = archiveHost() else {
+            flash("Not connected to the Board's machine yet")
+            return false
+        }
+        do {
+            let reply = try await host.board(.tell(to: machine + "/" + name, task: nil, text: text, wake: true))
+            flash(reply.wake.flatMap { $0.isEmpty ? nil : $0 } ?? "Sent to \(name)")
+            return true
+        } catch {
+            flash((error as? LocalizedError)?.errorDescription ?? Self.describeMm(error))
             return false
         }
     }
@@ -829,14 +850,18 @@ final class SessionController {
 
     // et-notify (nixos-config) skips pushes while E.T. is open: etd's
     // `Foreground` for 60 s, renewed every 20 s, or on an older etd a
-    // heartbeat file under a minute old.
+    // heartbeat file under a minute old. The app also connects with nobody
+    // there, to answer a push from the Lock Screen: then it is not open, and
+    // what another agent asks in that moment is still pushed.
+
+    private static var onScreen: Bool { UIApplication.shared.applicationState != .background }
 
     private static let heartbeatTouchScript = "mkdir -p ~/.local/state/et-notify && touch ~/.local/state/et-notify/foreground"
     private static let heartbeatClearScript = "rm -f ~/.local/state/et-notify/foreground"
 
     /// "E.T. is open" for 60 s; an etd without `Foreground` gets the heartbeat file.
     nonisolated private static func markOpen(_ host: IrohHost) async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, await onScreen else { return }
         do {
             try await host.foreground(seconds: 60)
         } catch {
@@ -1259,12 +1284,23 @@ extension SessionController {
                 await self.refreshMachines()
             }
         })
-        // "E.T. is open" to every connected machine: none sends a push for
-        // 60 s. An etd without `Foreground` gets the heartbeat file instead.
-        heartbeatTask?.cancel()
+        startHeartbeat(host)
+        // Back from the background, or a reconnect: the visible session again.
+        if Self.onScreen, let page = currentWindow, page.mm != nil { attachMm(page) }
+        openPendingWindow()
+        Task { await registerPushToken() }
+        Task { await discoverVocabulary() }
+    }
+
+    /// "E.T. is open" to every connected machine: none sends a push for
+    /// 60 s. An etd without `Foreground` gets the heartbeat file instead.
+    private func startHeartbeat(_ host: IrohHost) {
+        let last = heartbeatTask
+        last?.cancel()
         // Children of the task: closeConnection waits for them before it
         // sends foreground(0), so a late foreground(60) can't land after it.
         heartbeatTask = Task {
+            await last?.value
             while !Task.isCancelled {
                 await withTaskGroup(of: Void.self) { group in
                     for member in [host] + self.mmHosts.values.filter({ $0 !== host }) {
@@ -1274,11 +1310,14 @@ extension SessionController {
                 try? await Task.sleep(for: .seconds(20))
             }
         }
-        // Back from the background, or a reconnect: the visible session again.
-        if let page = currentWindow, page.mm != nil { attachMm(page) }
-        openPendingWindow()
-        Task { await registerPushToken() }
-        Task { await discoverVocabulary() }
+    }
+
+    /// The app is in front again and still connected, maybe only for a push's
+    /// answer: from now on it is open.
+    func cameToScreen() {
+        guard state == .connected, let connection else { return }
+        startHeartbeat(connection)
+        if let page = currentWindow, page.mm != nil, !isAttached(page) { attachMm(page) }
     }
 
     /// A script on a machine: `exec` on the machine itself, or `execOn`
@@ -1336,7 +1375,7 @@ extension SessionController {
                     self.mmHosts[name] = host
                     self.mmHostNames[name] = hostName
                     self.mmHostErrors[name] = nil
-                    try? await host.foreground(seconds: 60)
+                    if Self.onScreen { try? await host.foreground(seconds: 60) }
                     self.startMmEvents(host, machine: name, hub: hub)
                     self.tasks.append(Task { [weak self] in
                         let error = await host.waitClosed()
@@ -1574,6 +1613,9 @@ extension SessionController {
     /// last. The visible page stays even if a list misses it.
     private func syncPages() {
         feed.update(machines)
+        // With nobody there it has connected only for a push's answer, and not
+        // every machine is in the list yet: then WidgetRefresh does it.
+        if Self.onScreen { feed.publish() }
         var pages: [WindowPage] = []
         var keep: Set<String> = []
         for machine in machines {

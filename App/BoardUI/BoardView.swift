@@ -1,17 +1,14 @@
 import ETCore
 import SwiftUI
-#if os(iOS)
-import WidgetKit
-#endif
 
-/// The Board (PLAN-board T3, T4): what is for you, what each agent does,
-/// the repositories that are not level on every machine, the logins' usage,
-/// the open tasks by project, and messages to you. A
-/// task page has the thread, Reply, Start, Done, Give to and Drop. A
-/// message from here wakes an idle agent. The iPhone shows it full screen
-/// (⋯ → Board), the Mac in its own window (⌘⇧B). It took in the Agents
-/// screen (PLAN-ui-cleanup U8): Usage has the rest. Every row copies
-/// (long-press), every text selects, and a ``` block has a Copy button.
+/// The Board (PLAN-board T3, T4): what is for you, the repositories that are
+/// not level on every machine, the logins' usage, the open tasks by project,
+/// and messages to you. A task page has the thread, Reply, Start, Done, Give
+/// to and Drop. A message from here wakes an idle agent. The iPhone shows it
+/// full screen (⋯ → Board), the Mac in its own window (⌘⇧B). The agents are
+/// on Home (docs/PLAN-focus.md P5); the Mac, which has no such list, still
+/// has them here. Every row copies (long-press), every text selects, and a
+/// ``` block has a Copy button.
 struct BoardView: View {
     let board: BoardModel
     /// Every machine's agent processes and logins; nil off an iroh server.
@@ -22,7 +19,6 @@ struct BoardView: View {
     /// iPhone: closes the screen. Nil on the Mac.
     var done: (() -> Void)?
     @State private var adding = false
-    @State private var messaging: BoardAgent?
 
     var body: some View {
         NavigationStack {
@@ -82,29 +78,9 @@ struct BoardView: View {
                         }
                     }
                 }
-                if !board.agents.isEmpty || !unlisted.isEmpty {
-                    Section("Agents") {
-                        ForEach(board.agents) { agent in
-                            Button { open(agent) } label: {
-                                BoardAgentRow(agent: agent, process: agents?.agent(machine: agent.machine, mmSession: agent.session))
-                            }
-                                .buttonStyle(.plain)
-                                .swipeActions {
-                                    Button("Message", systemImage: "text.bubble") { messaging = agent }.tint(.blue)
-                                }
-                                .contextMenu {
-                                    Button("Open session", systemImage: "terminal") { open(agent) }
-                                    Button("Message", systemImage: "text.bubble") { messaging = agent }
-                                    Button("Copy name", systemImage: "doc.on.doc") { Clipboard.copy(agent.name) }
-                                }
-                        }
-                        ForEach(unlisted) { agent in
-                            Button { openSession(agent.machine, agent.mmSession, false) } label: { ProcessRow(agent: agent) }
-                                .buttonStyle(.plain)
-                                .copyMenu("\(agent.machine)/\(agent.mmSession)")
-                        }
-                    }
-                }
+                #if os(macOS)
+                BoardAgents(board: board, agents: agents) { machine, name in openSession(machine, name, false) }
+                #endif
                 if !board.repos.isEmpty {
                     ReposSection(board: board) { machine, name in openSession(machine, name, true) }
                 }
@@ -146,11 +122,6 @@ struct BoardView: View {
                     await board.add(title: title, body: body, forWho: forWho)
                 }
             }
-            .sheet(item: $messaging) { agent in
-                BoardComposeSheet(title: "To \(agent.name)") { text in
-                    await board.tell(to: agent.name, task: nil, text: text)
-                }
-            }
         }
         .overlay(alignment: .bottom) {
             if let notice = board.notice {
@@ -169,13 +140,6 @@ struct BoardView: View {
         .task { await agents?.watch() }
     }
 
-    /// Running agents the Board does not list (no Board hook, e.g. Codex).
-    private var unlisted: [Agents.Agent] {
-        guard let agents else { return [] }
-        let listed = Set(board.agents.map(\.name))
-        return agents.running.filter { !listed.contains("\($0.machine)/\($0.mmSession)") }
-    }
-
     private func taskLink(_ task: BoardTask, depth: Int = 0) -> some View {
         NavigationLink(value: task.id) { TaskRow(task: task, depth: depth) }
             .copyMenu("#\(task.id) \(task.title)")
@@ -185,12 +149,7 @@ struct BoardView: View {
                 }
             }
     }
-
-    private func open(_ agent: BoardAgent) {
-        openSession(agent.machine, agent.session, false)
-    }
 }
-
 
 /// The Board as the screens show it; refreshes every 10 s while shown.
 @MainActor @Observable
@@ -213,10 +172,13 @@ final class BoardModel {
     var notice: String?
     private let host: () -> IrohHost?
     private let log: (String) -> Void
+    /// Each overview it reads: Home and the widget have the same.
+    private let onOverview: (BoardReply) -> Void
 
-    init(host: @escaping () -> IrohHost?, log: @escaping (String) -> Void) {
+    init(host: @escaping () -> IrohHost?, log: @escaping (String) -> Void, onOverview: @escaping (BoardReply) -> Void = { _ in }) {
         self.host = host
         self.log = log
+        self.onOverview = onOverview
     }
 
     /// Projects of the open tasks not already under For you, by name.
@@ -278,40 +240,12 @@ final class BoardModel {
             autopilot = try? await ask(.autopilot)
             repos = (try? await ask(.repos))?.repos ?? []
             error = nil
-            #if os(iOS)
-            Self.feedWidget(overview)
-            #endif
+            onOverview(overview)
         } catch {
             show(error, "refresh")
         }
         loaded = true
     }
-
-    #if os(iOS)
-    /// Reads the overview for the widget (on connect and foreground) and
-    /// Home; nil if the Board did not answer.
-    @discardableResult
-    static func updateWidget(host: IrohHost?) async -> BoardReply? {
-        guard let host, let overview = try? await host.board(.overview) else { return nil }
-        feedWidget(overview)
-        return overview
-    }
-
-    private static func feedWidget(_ overview: BoardReply) {
-        // A change waiting for Confirm counts as for you, first (it expires
-        // in 10 minutes); its id kept apart from the task ids.
-        let confirms = (overview.confirms ?? []).map { BoardSnapshot.Item(id: .max - $0.id, title: "Confirm: \($0.what)", project: "") }
-        let snapshot = BoardSnapshot(
-            updated: .now,
-            forYou: confirms + (overview.forYou ?? []).map { .init(id: $0.id, title: $0.title, project: $0.project ?? "") },
-            unread: overview.unread ?? 0,
-            working: (overview.agents ?? []).filter { $0.state == "working" }.count,
-            review: overview.review?.count,
-            running: overview.autopilot?.running)
-        BoardRefresh.shared.forYou = snapshot.forYou.count
-        if snapshot.save() { WidgetCenter.shared.reloadTimelines(ofKind: BoardSnapshot.widgetKind) }
-    }
-    #endif
 
     /// Runs one change; false (and `error` set) if it failed.
     @discardableResult
@@ -982,58 +916,6 @@ private struct TaskRow: View {
     }
 }
 
-private struct BoardAgentRow: View {
-    let agent: BoardAgent
-    /// The same agent in its machine's process list: model and context.
-    var process: Agents.Agent?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Circle().fill(color).frame(width: 8, height: 8)
-                Text(agent.name).font(.body.monospaced())
-                Spacer()
-                Text(boardAgo(agent.seen)).font(.caption).foregroundStyle(.secondary)
-            }
-            let what = [agent.state, agent.project, process?.modelName, process?.contextText].compactMap { $0 }.filter { !$0.isEmpty }
-            if !what.isEmpty {
-                Text(what.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(agent.doing, id: \.id) { task in
-                Text("#\(task.id) \(task.title)").font(.caption).lineLimit(1)
-            }
-        }
-    }
-
-    private var color: Color {
-        switch agent.state {
-        case "working": .green
-        case "needs-you": .orange
-        case "done": .blue
-        default: .gray
-        }
-    }
-}
-
-/// A running agent the Board does not list, in the shape of its rows.
-private struct ProcessRow: View {
-    let agent: Agents.Agent
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Circle().fill(agent.status == "busy" ? .green : .gray).frame(width: 8, height: 8)
-                Text("\(agent.machine)/\(agent.mmSession)").font(.body.monospaced())
-                Spacer()
-                if let profile = agent.profile { AgentMark(profile: profile, size: 14) }
-            }
-            let what = [agent.status, agent.modelName, agent.contextText, LogbookSession.tilde(agent.cwd)]
-            Text(what.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }
-    }
-}
-
 private struct MessageRow: View {
     let message: BoardMessage
 
@@ -1087,7 +969,7 @@ private struct NewTaskSheet: View {
     }
 }
 
-private struct BoardComposeSheet: View {
+struct BoardComposeSheet: View {
     let title: String
     let send: (String) async -> Bool
     @Environment(\.dismiss) private var dismiss

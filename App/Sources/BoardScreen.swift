@@ -11,7 +11,10 @@ struct BoardScreen: View {
         self.session = session
         self.agents = agents
         self.done = done
-        _board = State(initialValue: BoardModel(host: { session.archiveHost() }, log: { session.log.add($0) }))
+        _board = State(initialValue: BoardModel(host: { session.archiveHost() }, log: { session.log.add($0) }, onOverview: {
+            session.feed.take($0)
+            session.rerank()
+        }))
     }
 
     var body: some View {
