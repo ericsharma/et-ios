@@ -930,7 +930,7 @@ final class SessionController {
             // Set in the app.
             script += "u=\(Shell.quote(SummarySettings.url)); "
             if !SummarySettings.keyFile.isEmpty {
-                script += "f=\(Shell.quote(SummarySettings.keyFile)); k=$(sed -n 's/^[A-Za-z_]*KEY=//p' \"$f\" | head -1); " +
+                script += "f=\(Shell.quotePath(SummarySettings.keyFile)); k=$(sed -n 's/^[A-Za-z_]*KEY=//p' \"$f\" | head -1); " +
                     "[ -n \"$k\" ] || k=$(cat \"$f\"); "
             }
         } else {
