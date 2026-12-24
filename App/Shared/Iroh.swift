@@ -19,19 +19,25 @@ final class IrohLink: @unchecked Sendable {
     static let shared = IrohLink()
 
     private let lock = NSLock()
-    private var startTask: Task<Link, any Error>?
     private var link: Link?
+    /// Shared by start() and every connect; a failed start is not kept.
+    private let starting = SharedStart<Link> {
+        let link = try await Link.start(secretKey: try DeviceKey.loadOrCreate(), relays: IrohLink.savedRelays)
+        // PLAN-iroh §15: remember the paths that worked to each
+        // machine, so the next launch tries them first.
+        try? link.useSavedPaths(path: AppDirectory.url.appendingPathComponent("iroh-paths.json").path)
+        return link
+    }
 
     var isStarted: Bool { lock.withLock { link != nil } }
 
     /// Starts the endpoint if it isn't started or starting. `done` gets a
     /// line for the debug log.
     func start(done: (@Sendable (String) -> Void)? = nil) {
-        let task = startIfNeeded()
         Task {
             let began = Date()
             do {
-                let link = try await task.value
+                let link = try await started()
                 done?(String(format: "iroh endpoint %@… started in %.1f s", String(link.endpointId().prefix(8)), Date().timeIntervalSince(began)))
             } catch {
                 done?("iroh endpoint failed to start: \(error)")
@@ -59,30 +65,12 @@ final class IrohLink: @unchecked Sendable {
         Self.relayDefaults.set(await link.relays(), forKey: Self.relaysKey)
     }
 
-    private func startIfNeeded() -> Task<Link, any Error> {
-        lock.withLock {
-            if let startTask { return startTask }
-            let task = Task {
-                let link = try await Link.start(secretKey: try DeviceKey.loadOrCreate(), relays: Self.savedRelays)
-                // PLAN-iroh §15: remember the paths that worked to each
-                // machine, so the next launch tries them first.
-                try? link.useSavedPaths(path: AppDirectory.url.appendingPathComponent("iroh-paths.json").path)
-                return link
-            }
-            startTask = task
-            return task
-        }
-    }
-
     private func started() async throws -> Link {
-        let task = startIfNeeded()
         do {
-            let link = try await task.value
+            let link = try await starting.value()
             lock.withLock { self.link = link }
             return link
         } catch {
-            // Let the next connect try again.
-            lock.withLock { if startTask == task { startTask = nil } }
             throw Self.map(error)
         }
     }
