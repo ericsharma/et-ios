@@ -10,7 +10,7 @@ E.T. puts the sessions of every machine you own on iPhone and iPad: each session
 - **An agent asks you something:** its question is at the top of Home. Tap **Yes**, **Reply** or the mic to answer without opening it; swipe the card left for **Not now**. In another session, a bar under the header shows who is next.
 - **Header:** ‹ back to Home, the session's title (tap it to go to any other), page or terminal, the speaker, and ⋯.
 - **An agent opens as a page:** its last answer, with headings, tables, and code with a **Copy** button; it goes on while the agent writes. Write or dictate in the **Message** field. For the terminal, tap the button next to the speaker; E.T. remembers that for this session. (On the iPad the terminal opens first.)
-- **When the terminal opens instead:** the agent waits at a menu or a permission prompt, or it is a shell. A new agent starts in the terminal too; its page comes with the first prompt.
+- **When the terminal opens instead:** the agent waits at a menu or a permission prompt, it is a shell, or you set it to **Do not record** in the Logbook (without a transcript there is no page). A new agent starts in the terminal too; its page comes with the first prompt.
 - **⋯ menu:** New session · Board, Logbook, Files, Browser · Settings · the build.
 - **Board:** what waits on you, every agent (model and context), the repositories, each login's 5-hour and weekly use, the tasks, messages. **Board → Resets, machines, what works** has every limit and when it resets.
 - **Child agents:** an agent can give parts of its work to other agents on any machine, as many as it wants, and those can do the same. A child stands below its parent on the Board, and its answer goes to the parent. You get it only when the parent ends first.
