@@ -52,6 +52,8 @@ final class Fleet: AgentDesk {
         log: { [weak self] in self?.log.add($0) })
     /// Which sessions show as a page, and the messages being written there.
     let reader = Reader()
+    /// Where + can start an agent.
+    let projects = ProjectStore()
     /// The first news of the agents is here, or late: the list can show.
     @ObservationIgnored private var ranked = false
     private(set) var network: NetInfo?
@@ -738,7 +740,7 @@ final class Fleet: AgentDesk {
 
     /// Names that dictation should know.
     var spokenNames: [String] {
-        Array(Set(["claude", "tmux", "git", "ssh"] + machines.flatMap { [$0.name] + $0.sessions.map(\.name) }))
+        Array(Set(["claude", "tmux", "git", "ssh"] + projects.projects.map(\.name) + machines.flatMap { [$0.name] + $0.sessions.map(\.name) }))
     }
 
     // MARK: - Terminals
@@ -822,18 +824,18 @@ final class Fleet: AgentDesk {
 
     // MARK: - Spawn, rename, end
 
-    /// Starts a session; returns where it is, for the window to show it.
-    func spawn(machine: String, name: String?, command: [String], cols: Int, rows: Int) async -> SessionRef? {
+    func start(on machine: String, folder: String?, command: [String], name: String?) async throws -> String {
         do {
             let (host, api) = try route(machine)
-            let got = try await host.mmSpawn(machine: api, name: name, command: command, cols: cols, rows: rows)
-            log.add("Spawned \(machine)/\(got): \(command.isEmpty ? "shell" : command.joined(separator: " "))")
+            // Any size: the window gives it its own.
+            let got = try await host.mmSpawn(machine: api, name: name, command: command, folder: folder, cols: 120, rows: 40)
+            // Without the words for an agent: the log can be shared.
+            log.add("Spawned \(machine)/\(got): \(command.first ?? "shell")\(folder.map { " in \($0)" } ?? "")")
             await refreshMachine(machine)
-            return SessionRef(machine: machine, name: got)
+            return got
         } catch {
-            log.add("Spawn failed: \(error)")
-            flash("Couldn't start: \(Self.describe(error))")
-            return nil
+            log.add("Spawn on \(machine) failed: \(error)")
+            throw error
         }
     }
 

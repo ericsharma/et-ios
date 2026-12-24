@@ -148,9 +148,8 @@ enum DebugHooks {
             let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
             Task {
                 while fleet.phase != .ready { try? await Task.sleep(for: .milliseconds(300)) }
-                if let ref = await fleet.spawn(machine: parts[0], name: nil, command: parts.count > 1 ? [parts[1]] : [],
-                                               cols: 120, rows: 40) {
-                    fleet.requestedRef = ref
+                if let name = try? await fleet.start(on: parts[0], folder: nil, command: parts.count > 1 ? [parts[1]] : [], name: nil) {
+                    fleet.requestedRef = SessionRef(machine: parts[0], name: name)
                 }
             }
         }

@@ -3,16 +3,27 @@ import Foundation
 
 /// The app around the list of agents and their pages: the iPhone's
 /// SessionController, the Mac's Fleet.
-@MainActor protocol AgentDesk: AnyObject {
+@MainActor protocol AgentDesk: AnyObject, Sendable {
     var feed: AgentFeed { get }
     var reader: Reader { get }
+    /// Where + can start an agent.
+    var projects: ProjectStore { get }
+    var machines: [MmMachine] { get }
     var log: DebugLog { get }
 
     /// The machine with the Board and the Logbook.
     func archiveHost() -> IrohHost?
+    /// Every machine with its own connection, by name.
+    func directHosts() -> [String: IrohHost]
     /// The machine itself; an error if it is not in the etd network, or not
     /// connected.
     func direct(_ machine: String) throws -> IrohHost
+    /// A script on a machine, also on one that the hub reaches by ssh.
+    func run(_ script: String, on machine: String) async throws -> (output: String, exitCode: Int)
+    /// Starts a session and lists its machine again. `command` empty: the
+    /// login shell; `folder` nil: the home folder, else a full path; `name`
+    /// nil: manymux names it. Returns its name.
+    func start(on machine: String, folder: String?, command: [String], name: String?) async throws -> String
     /// Ranks the sessions again: the feed has news, or the owner answered.
     func rerank()
     /// The Logbook's and the Board's news, with a session on the screen.
@@ -77,6 +88,34 @@ extension AgentDesk {
 
     private func why(_ error: any Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? Logbook.describe(error)
+    }
+
+    // MARK: - Start (docs/PLAN-focus.md §3.5)
+
+    /// The projects again, for +.
+    func refreshProjects() async {
+        guard !machines.isEmpty else { return }
+        await projects.refresh(directHosts(), known: Set(machines.map(\.name)), uses: feed.folders)
+    }
+
+    /// The full path of a folder the owner typed: manymux takes no other.
+    /// Nil: the home folder.
+    func folder(_ typed: String, on machine: String) async throws -> String? {
+        guard let script = Projects.folderScript(typed) else { return nil }
+        let answer = try await run(script, on: machine)
+        let path = answer.output.trimmingCharacters(in: .newlines)
+        guard answer.exitCode == 0, path.hasPrefix("/") else {
+            throw HostError.other("There is no folder \(typed) on \(Nicknames.shared.machine(machine)).")
+        }
+        return path
+    }
+
+    /// Why nothing started, for the + sheet with the words `prompt`. If the
+    /// owner closed it meanwhile, a notice says it; the words are still there.
+    func startFailed(_ error: any Error, _ prompt: Dictation) -> String? {
+        if prompt.isOpen { return why(error) }
+        flash("Couldn't start: \(why(error))")
+        return nil
     }
 
     // MARK: - Pages

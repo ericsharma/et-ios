@@ -238,8 +238,15 @@ session. **Refresh** is ⌥⌘R now. There are no tabs with the sidebar hidden: 
 moves over the list, and for 5 seconds after, nothing moves in it: a click on
 **Yes** is for the card that was there. The Board window has no list of agents
 any more. What only that list could do is on a right click on a session:
-**Message…**. The start sheet of P4 is not on the Mac yet: ⌘T is still machine,
-agent and name.
+**Message…**.
+
+**P4 as built, Mac.** **+** and ⌘T open the iPhone's own sheet
+(`App/HomeUI/StartSheet.swift`): the words, typed or dictated (⇧⌘D), then the
+project, the agent and the machine. Return starts, ⇧Return makes a new line. The
+keys stay in the words after a click on a project. Each window keeps its words
+until an agent starts with them. ⇧⌘T opens the second form: a shell, an agent or
+a command, on any machine, in any folder. The two forms change into each other
+with a link or the same keys.
 
 ### How the owner tests each step
 
@@ -249,6 +256,8 @@ agent and name.
   Then answer one in the terminal first, and tap the old push: nothing is typed.
 - **P3:** read one long reply with a table and code. Copy the code.
 - **P4:** start an agent in a project by voice. Share a screenshot to it.
+- **P4, Mac:** press ⌘T, type a task or say it, click a project, press Return.
+  Then ⇧⌘T and Return: a shell.
 - **P5:** put the widget on the Home Screen, large or medium. Lock the phone
   until an agent asks: the widget has the question, and a tap opens that agent.
 - **D3, D6:** open an agent: its last answer is there to read. Tap the terminal

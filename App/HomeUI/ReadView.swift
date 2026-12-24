@@ -267,14 +267,7 @@ struct ReadView<Host: PageHost>: View {
                 host.stop()
                 return .handled
             }
-            .task {
-                // Before the layout it has no effect.
-                try? await Task.sleep(for: .milliseconds(100))
-                writing = true
-                // The Mac selects a kept draft: the next letter would replace it.
-                try? await Task.sleep(for: .milliseconds(50))
-                if writing { NSApp.sendAction(#selector(NSResponder.moveToEndOfDocument(_:)), to: nil, from: nil) }
-            }
+            .takesKeys($writing)
         #endif
     }
 }

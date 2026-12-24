@@ -248,7 +248,9 @@ struct SessionView: View {
         .background(Color(Theme.background))
         .background { ShortcutKeys(session: session, toggleSidebar: toggleSidebar) }
         .sheet(isPresented: $session.showNewWindow) {
-            StartSheet(session: session, agents: agents)
+            StartSheet(desk: session, agents: agents, prompt: session.firstPrompt, machine: session.mmMachineName) {
+                session.openMm(machine: $0, name: $1)
+            }
         }
         .sheet(item: $session.composeRequest) { request in
             ComposeSheet(session: session, page: request.page, text: request.text,
