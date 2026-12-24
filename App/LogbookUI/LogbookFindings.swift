@@ -121,16 +121,18 @@ final class LogbookFindings {
     /// whose file has the change and rebuilds the rest against the file as
     /// it is now. One write per file per read; the next read (1 min) gives
     /// the next proposal on that file its new base. A failed target waits
-    /// 10 minutes.
+    /// 10 minutes. A change that was applied on a machine before is not
+    /// written there again: somebody took it out of the file since.
     private func applyAll() {
         guard let run else { return }
         var files = inFlight
         for finding in run.findings where !rejected.contains(finding.id) {
             for proposal in finding.proposals where proposal.route == "write" {
+                let before = appliedOn(finding: finding.id, proposal: proposal.id)
                 let targets = proposal.targets.filter { target in
                     let file = target.machine + "|" + target.path
                     let id = Self.attempt(run, proposal, target)
-                    guard target.route != "agent", !proposal.applied.contains(target.machine), !files.contains(file),
+                    guard target.route != "agent", !proposal.applied.contains(target.machine), !before.contains(target.machine), !files.contains(file),
                           !done.contains(id), tried[id].map({ Date().timeIntervalSince($0) > 600 }) ?? true else { return false }
                     files.insert(file)
                     tried[id] = Date()
