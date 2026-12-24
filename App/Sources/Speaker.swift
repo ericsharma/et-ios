@@ -157,7 +157,11 @@ final class Speaker: NSObject {
         reading.stop()
         player = nil
         isSpeaking = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // A stopped utterance tells its end late, maybe after the mic took
+        // the session (.record): deactivating it then silences the mic.
+        let session = AVAudioSession.sharedInstance()
+        guard session.category == .playback else { return }
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private static func bestVoice() -> AVSpeechSynthesisVoice? {
