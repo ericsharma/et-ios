@@ -176,6 +176,9 @@ final class SessionController {
     /// Set by `disconnect()` so a closed connection isn't treated as a
     /// lost one.
     @ObservationIgnored private var intentionalDisconnect = false
+    /// The connect attempt that may connect; an old one closes what it
+    /// connected, and its errors are ignored (Board #171).
+    @ObservationIgnored private var runs = ConnectRuns()
     @ObservationIgnored private var reconnectStarted: Date?
     @ObservationIgnored private var reconnectAttempt = 0
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
@@ -271,7 +274,8 @@ final class SessionController {
         started = true
         intentionalDisconnect = false
         state = .connecting(isReconnecting ? "Reconnecting…" : "Connecting to \(server.host)…")
-        tasks.append(Task { await self.run() })
+        let run = runs.start()
+        tasks.append(Task { await self.run(run) })
     }
 
     /// Backoff after an unexpected disconnect (SPEC §7): 0.5, 1, 2, 4 s,
@@ -299,16 +303,21 @@ final class SessionController {
         }
     }
 
-    private func run() async {
+    private func run(_ run: ConnectRuns.ID) async {
+        guard runs.isCurrent(run) else { return }
         do {
             guard let endpointId = server.irohEndpointId else { throw HostError.notPaired }
             log.add("Connecting to \(server.host) over iroh (\(endpointId.prefix(8)))")
             if !IrohLink.shared.isStarted { state = .connecting("Starting network…") }
             let host = try await IrohLink.shared.connect(endpointId: endpointId, relayURL: server.irohRelayURL)
+            // Left, or connecting again, meanwhile: iroh doesn't stop a
+            // connect when its task is cancelled.
+            guard runs.isCurrent(run) else { return await host.close() }
             watchPath(host)
             connection = host
-            try await startManymux(host)
+            try await startManymux(host, run: run)
         } catch {
+            guard runs.isCurrent(run) else { return log.add("An old connect attempt ended: \(error)") }
             fail(error)
         }
     }
@@ -330,6 +339,7 @@ final class SessionController {
     }
 
     private func closeConnection() {
+        runs.stop()
         let heartbeat = heartbeatTask
         heartbeatTask?.cancel()
         heartbeatTask = nil
@@ -1249,20 +1259,23 @@ extension SessionController {
         }
     }
 
-    private func startManymux(_ host: IrohHost) async throws {
+    private func startManymux(_ host: IrohHost, run: ConnectRuns.ID) async throws {
         state = .connecting("Loading machines…")
         let hostName = try await host.hostName()
+        guard runs.isCurrent(run) else { return }
         hubHostName = hostName
         await loadNetwork(host)
+        guard runs.isCurrent(run) else { return }
         hubName = network?.members.first { $0.endpointId == server.irohEndpointId }?.name ?? hostName
         // Give the network machines a moment, so the first list has them; a
         // late one joins it when it connects (scheduleMmRefresh).
         connectNetworkMachines()
         await waitForMachines()
+        guard runs.isCurrent(run) else { return }
         await refreshMachines()
-        guard connection === host else { return }
+        guard runs.isCurrent(run) else { return }
         await firstRank()
-        guard connection === host else { return }
+        guard runs.isCurrent(run) else { return }
         state = .connected
         isReconnecting = false
         reconnectStarted = nil
