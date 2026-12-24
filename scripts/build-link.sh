@@ -8,6 +8,7 @@
 # checkout ahead of or off the pin (a bump not yet staged) is kept, with a
 # warning, and EtLink builds from it.
 set -euo pipefail
+. "$(dirname "$0")/xcode-lock"
 . "$(dirname "$0")/hold-checkout"
 cd "$(dirname "$0")/.."
 if [ ! -e Vendor/etd/.git ]; then
