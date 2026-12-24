@@ -41,6 +41,8 @@ final class VoiceInput {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var finalResult: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var safetyStop: Task<Void, Never>?
+    /// The owner's hand-over, from `start`, for a stop without a tap.
+    @ObservationIgnored private var handOver: (@MainActor (String) async -> Void)?
 
     /// The language dictation uses (the custom name model is built for it).
     static var locale: Locale {
@@ -48,10 +50,11 @@ final class VoiceInput {
     }
 
     /// `languageModel`: the custom name model (Vocabulary), if built.
-    /// `atLimit`: gets the words when the time limit stops a forgotten mic;
-    /// hand them over as after a tap on stop.
+    /// `handOver`: gets the words when the mic stops without a tap: the
+    /// time limit on a forgotten mic, or `finish()`. Hand them over as after
+    /// a tap on stop.
     func start(contextualStrings: [String], languageModel: SFSpeechLanguageModel.Configuration?,
-               atLimit: @escaping @MainActor (String) async -> Void) async {
+               handOver: @escaping @MainActor (String) async -> Void) async {
         guard state == .idle else { return }
         error = nil
         text = ""
@@ -94,6 +97,7 @@ final class VoiceInput {
             return
         }
         self.engine = engine
+        self.handOver = handOver
         state = .listening
         // Long dictation shouldn't let the screen auto-lock and cut it off.
         UIApplication.shared.isIdleTimerDisabled = true
@@ -102,9 +106,16 @@ final class VoiceInput {
         // Cap a forgotten mic. Its words still go to the owner.
         safetyStop = Task {
             try? await Task.sleep(for: .seconds(600))
-            guard !Task.isCancelled, self.state == .listening else { return }
-            await atLimit(await self.stop())
+            guard !Task.isCancelled else { return }
+            await self.finish()
         }
+    }
+
+    /// Stops listening, as a tap on stop would, and hands the words to the
+    /// owner. For when its screen goes away: the stop button goes with it.
+    func finish() async {
+        guard state == .listening, let handOver else { return }
+        await handOver(await stop())
     }
 
     /// Starts a recognition task fed by the running audio tap.
@@ -189,6 +200,7 @@ final class VoiceInput {
         sink.set(nil)
         engine = nil
         recognizer = nil
+        handOver = nil
         generation += 1
         state = .idle
         UIApplication.shared.isIdleTimerDisabled = false

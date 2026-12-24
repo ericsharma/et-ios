@@ -82,6 +82,13 @@ struct MainWindow: View {
             }
         }
         .animation(.default, value: fleet.notice)
+        // No session selected, or the window closed: the bubble and the mic
+        // button are gone, so the mic stops too. Its words go to the session
+        // they were said for, as after a click on stop.
+        .onChange(of: selection == nil) { _, none in
+            if none { Task { await voice.finish() } }
+        }
+        .onDisappear { Task { await voice.finish() } }
         .onChange(of: fleet.requestedRef, initial: true) { takeRequest() }
         .onChange(of: inFront) { takeRequest() }
         .focusedSceneValue(\.windowActions, WindowActions(

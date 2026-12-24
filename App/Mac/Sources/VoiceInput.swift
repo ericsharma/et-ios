@@ -34,15 +34,18 @@ final class VoiceInput {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var finalResult: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var safetyStop: Task<Void, Never>?
+    /// The owner's hand-over, from `start`, for a stop without a tap.
+    @ObservationIgnored private var handOver: (@MainActor (String) async -> Void)?
 
     static var locale: Locale {
         SFSpeechRecognizer(locale: Locale.current) != nil ? Locale.current : Locale(identifier: "en-US")
     }
 
     /// `contextualStrings`: names the recognizer should prefer (sessions, machines).
-    /// `atLimit`: gets the words when the time limit stops a forgotten mic;
-    /// hand them over as after a click on stop.
-    func start(contextualStrings: [String], atLimit: @escaping @MainActor (String) async -> Void) async {
+    /// `handOver`: gets the words when the mic stops without a click: the
+    /// time limit on a forgotten mic, or `finish()`. Hand them over as after
+    /// a click on stop.
+    func start(contextualStrings: [String], handOver: @escaping @MainActor (String) async -> Void) async {
         guard state == .idle else { return }
         error = nil
         text = ""
@@ -78,15 +81,23 @@ final class VoiceInput {
             return
         }
         self.engine = engine
+        self.handOver = handOver
         state = .listening
         startRecognition()
 
         // Cap a forgotten mic. Its words still go to the owner.
         safetyStop = Task {
             try? await Task.sleep(for: .seconds(600))
-            guard !Task.isCancelled, self.state == .listening else { return }
-            await atLimit(await self.stop())
+            guard !Task.isCancelled else { return }
+            await self.finish()
         }
+    }
+
+    /// Stops listening, as a click on stop would, and hands the words to the
+    /// owner. For when its screen goes away: the stop button goes with it.
+    func finish() async {
+        guard state == .listening, let handOver else { return }
+        await handOver(await stop())
     }
 
     private func startRecognition() {
@@ -168,6 +179,7 @@ final class VoiceInput {
         sink.set(nil)
         engine = nil
         recognizer = nil
+        handOver = nil
         generation += 1
         state = .idle
     }

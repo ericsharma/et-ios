@@ -306,6 +306,13 @@ struct SessionView: View {
                 agents = Agents(hosts: { [session] in session.directHosts() }, log: { [session] in session.log.add($0) })
             }
         }
+        // Home or a closed page: the bubble and the mic button go with the
+        // page, so the mic stops too. Its words go to the page they were
+        // said for, as after a tap on stop.
+        .onChange(of: session.currentWindow == nil) { _, home in
+            if home { Task { await voice.finish() } }
+        }
+        .onDisappear { Task { await voice.finish() } }
         .sheet(isPresented: $showLog) {
             NavigationStack {
                 DebugLogView().toolbar {
