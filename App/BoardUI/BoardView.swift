@@ -121,7 +121,7 @@ struct BoardView: View {
                 }
                 ForEach(board.projects, id: \.self) { project in
                     Section(project.isEmpty ? "Tasks" : project) {
-                        ForEach(board.tasks(in: project), id: \.item.id) { row in taskLink(row.item, child: row.child) }
+                        ForEach(board.tasks(in: project), id: \.item.id) { row in taskLink(row.item, depth: row.depth) }
                     }
                 }
             }
@@ -176,8 +176,8 @@ struct BoardView: View {
         return agents.running.filter { !listed.contains("\($0.machine)/\($0.mmSession)") }
     }
 
-    private func taskLink(_ task: BoardTask, child: Bool = false) -> some View {
-        NavigationLink(value: task.id) { TaskRow(task: task, child: child) }
+    private func taskLink(_ task: BoardTask, depth: Int = 0) -> some View {
+        NavigationLink(value: task.id) { TaskRow(task: task, depth: depth) }
             .copyMenu("#\(task.id) \(task.title)")
             .swipeActions {
                 if !task.status.closed {
@@ -235,9 +235,15 @@ final class BoardModel {
         nestChildren(others.filter { section($0) == project }, id: \.id, parent: \.parentTask)
     }
 
+    /// The project of the task at the top: a child is listed with its parent.
     private func section(_ task: BoardTask) -> String {
-        let parent = task.parentTask.flatMap { id in others.first { $0.id == id } }
-        return (parent ?? task).project ?? ""
+        let open = others
+        var top = task
+        for _ in 0..<open.count {
+            guard let parent = top.parentTask.flatMap({ id in open.first { $0.id == id } }) else { break }
+            top = parent
+        }
+        return top.project ?? ""
     }
 
     private var others: [BoardTask] {
@@ -943,13 +949,14 @@ private struct ConfirmRow: View {
 
 private struct TaskRow: View {
     let task: BoardTask
-    /// It stands below its parent's task.
-    var child = false
+    /// Below its parent's task: 1, below another child's: 2 and so on.
+    var depth = 0
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            if child {
+            if depth > 0 {
                 Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary).accessibilityLabel("Child agent")
+                    .padding(.leading, CGFloat(min(depth, 4) - 1) * 16)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text("#\(task.id) \(task.title)").lineLimit(2)
@@ -960,7 +967,7 @@ private struct TaskRow: View {
 
     private var detail: String {
         // Not below its parent: the row says whose child it is.
-        guard let parent = task.parent, !child else { return state }
+        guard let parent = task.parent, depth == 0 else { return state }
         return "\(state) · child of \(parent.task.map { "#\($0) " } ?? "")\(parent.by)"
     }
 
