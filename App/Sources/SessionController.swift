@@ -910,8 +910,22 @@ final class SessionController {
             // takes an empty one.
             body["model"] = "__ET_MODEL__"
         }
-        let payload = try JSONSerialization.data(withJSONObject: body).base64EncodedString()
-        var script = "set --; k=; m=; "
+        // A long request goes to a file first (Board #188).
+        let payload = ScriptPayload(base64: try JSONSerialization.data(withJSONObject: body).base64EncodedString())
+        do {
+            for write in payload.writes {
+                let (output, code) = try await connection.run(write)
+                guard code == 0 else {
+                    log.add("Summary request not written (exit \(code)): \(output.prefix(300))")
+                    throw SummaryError.failed("Couldn't send the request to the server")
+                }
+                try Task.checkCancellation()
+            }
+        } catch {
+            if let discard = payload.discard { _ = try? await connection.run(discard) }
+            throw error
+        }
+        var script = payload.setup + "set --; k=; m=; "
         if SummarySettings.isConfigured {
             // Set in the app.
             script += "u=\(Shell.quote(SummarySettings.url)); "
@@ -934,7 +948,7 @@ final class SessionController {
         }
         // Model names are plain [A-Za-z0-9._-], safe inside sed.
         script += "[ -n \"$k\" ] && set -- -H \"Authorization: Bearer $k\"; " +
-            "printf %s \(Shell.quote(payload)) | base64 -d | " +
+            "\(payload.feed) | " +
             "sed \"s/__ET_MODEL__/$m/\" | " +
             "curl -sS -m 120 -H 'Content-Type: application/json' \"$@\" -d @- \"$u\""
         let started = Date()
