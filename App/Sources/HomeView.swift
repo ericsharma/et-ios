@@ -359,7 +359,8 @@ struct ReplySheet: View {
         await answer.finish()
         guard !answer.empty else { return }
         sending = true
-        if await session.answer(request.row, request.ask, with: answer.text) { dismiss() }
+        // Moved on: the text is under the agent's page now.
+        if await session.answer(request.row, request.ask, with: answer.text, keep: true).settled { dismiss() }
         sending = false
     }
 }

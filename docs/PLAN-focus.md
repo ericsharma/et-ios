@@ -102,7 +102,9 @@ One list, newest first in each group:
 - **Yes** is there only when the reply ends with one question that yes can
   answer. "A or B?" has only Reply.
 - An answer goes to the exact message that was shown. If the agent has moved
-  on, nothing is typed, and E.T. says so and opens the session.
+  on, nothing is typed, and E.T. says so and opens the session. A written or
+  dictated answer goes under its page, to send or change; a Yes is not shown
+  as sent.
 - A permission prompt never gets Yes or Reply outside the terminal: a typed
   line can pick the wrong item. Its card and push have only **Open**.
 - On the lock screen, Yes and Reply need Face ID (as Accept does today).

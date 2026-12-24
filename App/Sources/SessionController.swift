@@ -554,13 +554,6 @@ final class SessionController {
         }
     }
 
-    enum AnswerResult {
-        case sent
-        /// The agent is not at that question any more: nothing was typed.
-        case movedOn
-        case failed(String)
-    }
-
     /// Types the owner's answer into the agent's session, on its own machine.
     /// `wait`: how long its machine may take to connect.
     func answer(machine: String, name: String, askID: String, text: String, wait: Double = 0) async -> AnswerResult {
@@ -583,25 +576,26 @@ final class SessionController {
         }
     }
 
-    /// An answer from a card or the reply sheet. An agent that has moved on
-    /// opens, so the owner sees where it is.
-    func answer(_ row: AgentFeed.Row, _ ask: AgentFeed.Ask, with text: String) async -> Bool {
-        switch await answer(machine: row.machine, name: row.name, askID: ask.id, text: text) {
+    /// An answer from a card, the Read view or the reply sheet. An agent that
+    /// has moved on opens, so the owner sees where it is; with `keep`, the
+    /// answer goes under its page, to send or change (Board #174).
+    func answer(_ row: AgentFeed.Row, _ ask: AgentFeed.Ask, with text: String, keep: Bool = false) async -> AnswerResult {
+        let result = await answer(machine: row.machine, name: row.name, askID: ask.id, text: text)
+        switch result {
         case .sent:
             feed.settled(ask.id)
             // On its page as sent, also when that is open beside the card.
             if let transcript = row.transcript { reader.answered(transcript, text) }
             rerank()
-            return true
         case .movedOn:
             feed.settled(ask.id)
             openMm(machine: row.machine, name: row.name)
-            flash("\(row.displayTitle) has moved on. Nothing was typed.")
-            return true
+            if keep { reader.write(text, to: mmPage(machine: row.machine, name: row.name)) }
+            flash("\(row.displayTitle) has moved on. Nothing was typed\(keep ? ": your answer is under its page." : ".")")
         case .failed(let why):
             flash(why)
-            return false
         }
+        return result
     }
 
     /// A message to an agent through the Board, which also wakes an idle one.
