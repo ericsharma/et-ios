@@ -92,6 +92,14 @@ struct LogbookTranscriptView: View {
             t.start(size: session.bytes)
             transcript = t
         }
+        // A lost connection: go on once the archive answers again (its
+        // session list comes), as the Read view does.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                if transcript?.error != nil, logbook.error == nil { resume() }
+            }
+        }
         .onDisappear { transcript?.stop() }
         .onChange(of: transcript?.turns.count) { _, _ in followPending() }
         .onChange(of: transcript?.loadingEarlier) { _, _ in followPending() }
@@ -164,8 +172,12 @@ struct LogbookTranscriptView: View {
 
     @ViewBuilder private var content: some View {
         if let transcript {
-            if let error = transcript.error {
-                ContentUnavailableView("Can't read the transcript", systemImage: "exclamationmark.triangle", description: Text(error))
+            if transcript.turns.isEmpty, let error = transcript.error {
+                ContentUnavailableView {
+                    Label("Can't read the transcript", systemImage: "exclamationmark.triangle")
+                } description: { Text(error) } actions: {
+                    Button("Retry") { resume() }
+                }
             } else if transcript.loading {
                 ProgressView("Loading transcript…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if transcript.turns.isEmpty {
@@ -219,6 +231,19 @@ struct LogbookTranscriptView: View {
             .overlay(alignment: .trailing) {
                 LogbookFrictionStrip(turns: transcript.turns.map(\.id), signals: signals) { jump = $0 }
             }
+            // The turns stay: it goes on from the last line read.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let error = transcript.error {
+                    HStack(spacing: 8) {
+                        Label(error, systemImage: "exclamationmark.triangle").lineLimit(2)
+                        Spacer()
+                        Button("Retry") { resume() }.controlSize(.small)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.bar)
+                }
+            }
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: jump) { _, id in
                 guard let id else { return }
@@ -241,6 +266,12 @@ struct LogbookTranscriptView: View {
                 if atBottom { proxy.scrollTo("end", anchor: .bottom) }
             }
         }
+    }
+
+    /// From the last line read, or the tail if none came.
+    private func resume() {
+        guard let transcript, let session else { return }
+        transcript.resume(size: session.bytes)
     }
 
     /// The selected turns, or the last one if none is selected.
