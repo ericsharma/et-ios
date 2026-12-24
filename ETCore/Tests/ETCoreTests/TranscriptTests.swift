@@ -139,6 +139,24 @@ struct TranscriptTests {
         #expect(Transcript.parse(lines: lines.dropLast() + [line("user", "i", #""[Request interrupted by user]""#)])[0].ended)
     }
 
+    /// A call right after a finished one only makes the last tools part
+    /// longer: the Read view must still draw it (Board #190).
+    @Test func versionChangesWhenAToolStarts() {
+        func line(_ type: String, _ content: String) -> String {
+            #"{"type":"\#(type)","uuid":"\#(UUID().uuidString)","message":{"content":\#(content)}}"#
+        }
+        func use(_ id: String) -> String { line("assistant", #"[{"type":"tool_use","id":"\#(id)","name":"Bash","input":{"command":"ls"}}]"#) }
+        func result(_ id: String) -> String { line("user", #"[{"type":"tool_result","tool_use_id":"\#(id)","content":"ok"}]"#) }
+        var lines = [line("user", #""build it""#), use("x"), result("x")]
+        let before = Transcript.version(of: Transcript.parse(lines: lines))
+        lines.append(use("y"))
+        let running = Transcript.parse(lines: lines)
+        #expect(running[0].parts == [.tools(0..<2)])
+        #expect(Transcript.version(of: running) != before)
+        lines.append(result("y"))
+        #expect(Transcript.version(of: Transcript.parse(lines: lines)) != Transcript.version(of: running))
+    }
+
     /// Written while the agent worked; a late tool result still finds its call.
     @Test func queuedMessageIsATurn() {
         func queued(_ id: String, _ rest: String) -> String {

@@ -167,6 +167,15 @@ public enum Transcript {
         return turns
     }
 
+    /// Changes when a reader of these turns has something new to draw: a
+    /// turn, a part, a tool call that starts or ends, the end of the turn.
+    /// The first turn's parts too: they grow when earlier lines load.
+    public static func version(of turns: [Turn]) -> [Int] {
+        let last = turns.last
+        return [turns.count, last?.parts.count ?? 0, last?.tools.count ?? 0, last?.tools.filter { $0.output != nil }.count ?? 0,
+                last?.ended == true ? 1 : 0, turns.first?.parts.count ?? 0]
+    }
+
     /// The selected turns as text for a model, newest kept whole: older
     /// replies are shortened in the middle to fit `budget` characters.
     public static func render(_ turns: [Turn], budget: Int) -> String {

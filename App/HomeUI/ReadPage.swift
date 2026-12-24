@@ -168,11 +168,7 @@ final class ReadPage {
     init(_ transcript: LogbookTranscript) { self.transcript = transcript }
 
     /// Changes when `build` has something to do.
-    var version: [Int] {
-        let last = transcript.turns.last
-        return [transcript.turns.count, last?.parts.count ?? 0, last?.tools.filter { $0.output != nil }.count ?? 0,
-                last?.ended == true ? 1 : 0, shown, transcript.turns.first?.parts.count ?? 0, transcript.complete ? 1 : 0]
-    }
+    var version: [Int] { Transcript.version(of: transcript.turns) + [shown, transcript.complete ? 1 : 0] }
 
     func newVisit() {
         clearedAt = nil
