@@ -48,7 +48,10 @@ final class VoiceInput {
     }
 
     /// `languageModel`: the custom name model (Vocabulary), if built.
-    func start(contextualStrings: [String], languageModel: SFSpeechLanguageModel.Configuration?) async {
+    /// `atLimit`: gets the words when the time limit stops a forgotten mic;
+    /// hand them over as after a tap on stop.
+    func start(contextualStrings: [String], languageModel: SFSpeechLanguageModel.Configuration?,
+               atLimit: @escaping @MainActor (String) async -> Void) async {
         guard state == .idle else { return }
         error = nil
         text = ""
@@ -96,11 +99,11 @@ final class VoiceInput {
         UIApplication.shared.isIdleTimerDisabled = true
         startRecognition()
 
-        // Cap a forgotten mic.
+        // Cap a forgotten mic. Its words still go to the owner.
         safetyStop = Task {
             try? await Task.sleep(for: .seconds(600))
-            guard !Task.isCancelled else { return }
-            _ = await self.stop()
+            guard !Task.isCancelled, self.state == .listening else { return }
+            await atLimit(await self.stop())
         }
     }
 

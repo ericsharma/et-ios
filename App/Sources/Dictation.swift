@@ -23,7 +23,10 @@ final class Dictation {
     func toggle() async {
         if listening { return await finish() }
         Speaker.shared.stop()
-        await voice.start(contextualStrings: Vocabulary.shared.contextualStrings, languageModel: Vocabulary.shared.languageModel)
+        await voice.start(contextualStrings: Vocabulary.shared.contextualStrings,
+                          languageModel: Vocabulary.shared.languageModel) { [weak self] heard in
+            self?.add(heard)
+        }
         // It asked for the mic, and the sheet closed meanwhile.
         if !open { await finish() }
     }
@@ -31,7 +34,11 @@ final class Dictation {
     /// Ends the dictation, if it runs; its words are in `text` then.
     func finish() async {
         guard listening else { return }
-        text = join(text, Vocabulary.shared.correct(await voice.stop(), mention: mention))
+        add(await voice.stop())
+    }
+
+    private func add(_ heard: String) {
+        text = join(text, Vocabulary.shared.correct(heard, mention: mention))
     }
 
     private func join(_ a: String, _ b: String) -> String {
