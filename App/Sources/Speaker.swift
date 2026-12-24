@@ -1,4 +1,5 @@
 import AVFoundation
+import ETCore
 import Observation
 import SwiftUI
 
@@ -107,6 +108,8 @@ final class Speaker: NSObject {
     private(set) var isSpeaking = false
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private var player: AVAudioPlayer?
+    /// The utterance or player read now: the end of another one is late.
+    @ObservationIgnored private var reading = NowReading()
 
     private override init() {
         super.init()
@@ -118,6 +121,7 @@ final class Speaker: NSObject {
         activate()
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = Self.bestVoice()
+        reading.start(ObjectIdentifier(utterance))
         isSpeaking = true
         synthesizer.speak(utterance)
     }
@@ -129,6 +133,7 @@ final class Speaker: NSObject {
         activate()
         player.delegate = self
         self.player = player
+        reading.start(ObjectIdentifier(player))
         isSpeaking = player.play()
         if !isSpeaking { finished() }
         return isSpeaking
@@ -149,6 +154,7 @@ final class Speaker: NSObject {
     }
 
     private func finished() {
+        reading.stop()
         player = nil
         isSpeaking = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -169,19 +175,27 @@ final class Speaker: NSObject {
 
 extension Speaker: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.finished() }
+        ended(ObjectIdentifier(utterance))
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.finished() }
+        ended(ObjectIdentifier(utterance))
     }
 }
 
 extension Speaker: AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        let finishedPlayer = ObjectIdentifier(player)
+        ended(ObjectIdentifier(player))
+    }
+}
+
+extension Speaker {
+    /// Only the end of the current reading ends read-aloud (Board #181): an
+    /// utterance that stop() stopped tells its end after the next reading
+    /// may have started.
+    nonisolated private func ended(_ reading: ObjectIdentifier) {
         Task { @MainActor in
-            if let current = self.player, ObjectIdentifier(current) == finishedPlayer { self.finished() }
+            if self.reading.isCurrent(reading) { self.finished() }
         }
     }
 }
