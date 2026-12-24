@@ -14,6 +14,7 @@ struct MainWindow: View {
     @State private var renaming: SessionRef?
     @State private var newName = ""
     @State private var ending: SessionRef?
+    @State private var moving: MoveTarget?
     @State private var nicknaming: NicknameTarget?
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var voice = VoiceInput()
@@ -24,7 +25,8 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            Sidebar(selection: $selection, rename: { nicknaming = $0 }, renameOnMachine: startRename, end: { ending = $0 })
+            Sidebar(selection: $selection, rename: { nicknaming = $0 }, renameOnMachine: startRename,
+                    move: { moving = MoveTarget(machine: $0.machine, name: $0.name) }, end: { ending = $0 })
                 .navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 400)
         } detail: {
             detail
@@ -55,6 +57,11 @@ struct MainWindow: View {
             Text("Every device sees the new name.")
         }
         .nicknameAlert($nicknaming)
+        .sheet(item: $moving) { target in
+            MoveSheet(target: target, machines: fleet.machines.map(\.name).filter { $0 != target.machine }) {
+                try await fleet.run($0, on: $1)
+            }
+        }
         .confirmationDialog("End \(ending?.name ?? "")?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } })) {
             Button("End Session", role: .destructive) { if let ref = ending { fleet.end(ref) } }
         } message: {
@@ -155,6 +162,7 @@ struct Sidebar: View {
     @Binding var selection: SessionRef?
     let rename: (NicknameTarget) -> Void
     let renameOnMachine: (SessionRef) -> Void
+    let move: (SessionRef) -> Void
     let end: (SessionRef) -> Void
     /// The machine a drag of files is over.
     @State private var dropTarget: String?
@@ -190,6 +198,7 @@ struct Sidebar: View {
                                 Button("Open in New Window") { openWindow(value: ref) }
                                 Button("Rename…") { rename(.session(ref)) }
                                 Button("Rename on Machine…") { renameOnMachine(ref) }
+                                if fleet.machines.count > 1 { Button("Move to…") { move(ref) } }
                                 Divider()
                                 Button("End Session…", role: .destructive) { end(ref) }
                             }

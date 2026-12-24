@@ -82,6 +82,7 @@ struct SessionActions {
     var ending: Target?
     var nicknaming: NicknameTarget?
     var messaging: Target?
+    var moving: MoveTarget?
 
     @MainActor @ViewBuilder
     func menu(_ actions: Binding<SessionActions>, session: SessionController, machine: String, name: String) -> some View {
@@ -101,6 +102,11 @@ struct SessionActions {
             session.openMm(machine: machine, name: name, readOnly: true)
         }
         Button("Copy name", systemImage: "doc.on.doc") { Clipboard.copy(machine + "/" + name) }
+        if session.machines.count > 1 {
+            Button("Move to…", systemImage: "arrow.right.arrow.left") {
+                actions.wrappedValue.moving = MoveTarget(machine: machine, name: name)
+            }
+        }
         Button("End…", systemImage: "xmark.circle", role: .destructive) {
             actions.wrappedValue.ending = Target(machine: machine, name: name)
         }
@@ -125,6 +131,11 @@ private struct SessionActionDialogs: ViewModifier {
             .sheet(item: $actions.messaging) { target in
                 BoardComposeSheet(title: "To \(session.feed.row(machine: target.machine, name: target.name)?.displayTitle ?? target.name)") {
                     await session.message(machine: target.machine, name: target.name, $0)
+                }
+            }
+            .sheet(item: $actions.moving) { target in
+                MoveSheet(target: target, machines: session.machines.map(\.name).filter { $0 != target.machine }) {
+                    try await session.mmRun($0, on: $1)
                 }
             }
             .alert("Rename on \(renaming?.machine ?? "machine")", isPresented: Binding(get: { actions.renaming != nil }, set: { if !$0 { actions.renaming = nil } })) {

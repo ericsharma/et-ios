@@ -734,3 +734,110 @@ struct SpawnChoices: View {
         .buttonStyle(.plain)
     }
 }
+
+// MARK: - Move a session to another machine (Board #120)
+
+/// A session to move: `etd move <machine>/<name> …`.
+struct MoveTarget: Identifiable, Equatable {
+    let machine: String
+    let name: String
+    var id: String { machine + "/" + name }
+}
+
+/// `etd move --start` and `--status` print this.
+private struct MoveProgress: Decodable {
+    let state: String
+    let lines: [String]
+}
+
+/// "Move to…": pick a machine, then what `etd move` says until it ends. The
+/// move runs on the session's machine: it goes on when this sheet closes.
+struct MoveSheet: View {
+    let target: MoveTarget
+    /// The other machines, by their names in the network.
+    let machines: [String]
+    let run: (_ script: String, _ machine: String) async throws -> (output: String, exitCode: Int)
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var to: String?
+    @State private var progress: MoveProgress?
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let to {
+                    Section("To \(Nicknames.shared.machine(to))") {
+                        ForEach(Array((progress?.lines ?? []).enumerated()), id: \.offset) { Text($0.element) }
+                        if let error {
+                            Text(error).foregroundStyle(.red)
+                        } else if progress?.state == "done" {
+                            Label("Moved", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        } else if progress?.state == "failed" {
+                            Label("Not moved", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                        } else {
+                            ProgressView()
+                        }
+                    }
+                } else {
+                    Section {
+                        ForEach(machines, id: \.self) { name in
+                            Button(Nicknames.shared.machine(name)) { to = name }
+                        }
+                    } footer: {
+                        Text("Claude goes on there after its current turn, in a new worktree with the same branch, uncommitted changes and new files. The files on \(Nicknames.shared.machine(target.machine)) stay. If the machine has another Claude account, it goes on as a copy of the conversation under that account.")
+                    }
+                }
+            }
+            .navigationTitle("Move \(target.name)")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(to == nil ? "Cancel" : "Close") { dismiss() } }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 320)
+        #endif
+        .task(id: to) {
+            guard let to else { return }
+            await move(to)
+        }
+    }
+
+    private func move(_ to: String) async {
+        do {
+            progress = try await ask(["--start", target.name, to])
+        } catch {
+            if !Task.isCancelled { self.error = "\(error)" }
+            return
+        }
+        var misses = 0
+        while !Task.isCancelled, progress?.state == "running" {
+            try? await Task.sleep(for: .seconds(1))
+            do {
+                progress = try await ask(["--status", target.name])
+                misses = 0
+            } catch {
+                misses += 1
+                guard misses < 10 else {
+                    if !Task.isCancelled { self.error = "The move goes on, but its state cannot be read: \(error)" }
+                    return
+                }
+            }
+        }
+    }
+
+    private func ask(_ words: [String]) async throws -> MoveProgress {
+        let quoted = words.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let (output, code) = try await run("etd move " + quoted.joined(separator: " "), target.machine)
+        guard code == 0, let line = output.split(separator: "\n").last(where: { $0.hasPrefix("{") }) else {
+            // An etd without `move` prints its usage.
+            throw MoveError(text: output.contains("usage:\n  etd  ") ? "Update etd on \(target.machine) first." : output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return try JSONDecoder().decode(MoveProgress.self, from: Data(line.utf8))
+    }
+}
+
+private struct MoveError: Error, CustomStringConvertible {
+    let text: String
+    var description: String { text }
+}
