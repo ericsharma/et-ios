@@ -13,6 +13,7 @@ BUILD=$(date -u +%Y%m%d%H%M)
 COMMIT=$(git rev-parse --short HEAD)
 git diff --quiet HEAD -- . || COMMIT="$COMMIT-dirty"
 ARCHIVE=../.build-app/ET-$BUILD.xcarchive
+mkdir -p ../.build-app
 AUTH="-allowProvisioningUpdates -authenticationKeyPath $ASC_KEY_PATH -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
 
 [ -d ../Vendor/etd/apple/EtLink/EtLinkFFI.xcframework ] \
