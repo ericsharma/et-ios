@@ -274,12 +274,14 @@ extension Push: UNUserNotificationCenterDelegate {
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        let fromPush = launchOptions?[.remoteNotification] as? [AnyHashable: Any]
+        let fromPush = launchOptions?[.remoteNotification] != nil
         MainActor.assumeIsolated {
-            Push.trace("launch fromNotification=\(fromPush != nil)")
+            Push.trace("launch fromNotification=\(fromPush)" + (application.applicationState == .background ? " background" : ""))
+            // A tap is delivered to `didReceive` (the delegate is set before
+            // launch finishes). The push in the launch options is not opened:
+            // each push has `content-available`, so it is also there when iOS
+            // starts the app in the background for it, with no tap (Board #173).
             Push.shared.becomeDelegate()
-            // Backup: some launches carry the tapped push only here.
-            if let fromPush { Push.shared.open(Push.request(from: fromPush)) }
         }
         return true
     }
