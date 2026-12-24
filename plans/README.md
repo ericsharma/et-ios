@@ -22,8 +22,6 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 
 ## Found, not planned yet
 
-- `SessionController.swift:883` and `:895`: text in a paste that contains the
-  end marker `ESC[201~` ends the paste early.
 - `SessionController.swift:638`: the chosen key row is saved by session name
   only, so two machines with a session of the same name share it.
 - The phone connects only through its hub. The other machines cannot stand in
