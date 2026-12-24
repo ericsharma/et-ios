@@ -1119,13 +1119,13 @@ final class SessionController {
     /// Pastes clipboard text into the window. When the program asked for
     /// bracketed paste (shells, Claude Code), the text is marked as a paste,
     /// so a multi-line paste arrives as one block instead of running line by
-    /// line.
+    /// line. Paste markers in the text are removed (Board #170).
     func paste(_ text: String, to page: WindowPage) {
         guard !text.isEmpty else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         if isReading(page) { return reader.write(text, to: page) }
         if page.terminal.terminal.bracketedPasteMode {
-            send(Array("\u{1b}[200~".utf8) + Array(text.utf8) + Array("\u{1b}[201~".utf8), to: page)
+            send(BracketedPaste.wrap(text), to: page)
         } else {
             send(Array(text.replacingOccurrences(of: "\n", with: "\r").utf8), to: page)
         }
@@ -1139,7 +1139,7 @@ final class SessionController {
     func sendComposed(_ text: String, to page: WindowPage, pressEnter: Bool) -> Bool {
         var bytes: [UInt8]
         if text.contains("\n") && preset(for: page).profile?.multiline == "bracketed-paste" {
-            bytes = Array("\u{1b}[200~".utf8) + Array(text.utf8) + Array("\u{1b}[201~".utf8)
+            bytes = BracketedPaste.wrap(text)
         } else {
             bytes = Array(text.replacingOccurrences(of: "\n", with: "\r").utf8)
         }

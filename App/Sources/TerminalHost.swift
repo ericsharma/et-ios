@@ -92,6 +92,16 @@ final class ETTerminalView: TerminalView, UIGestureRecognizerDelegate {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The edit menu's Paste and ⌘V. SwiftTerm puts the clipboard between
+    /// the paste markers as it is, so a marker in it would end the paste
+    /// early (Board #170); such text is sent without its markers. Other text
+    /// still goes through SwiftTerm, which also ends a selection drag.
+    override func paste(_ sender: Any?) {
+        guard getTerminal().bracketedPasteMode, let text = UIPasteboard.general.string,
+              BracketedPaste.clean(text) != text else { return super.paste(sender) }
+        send(BracketedPaste.wrap(text))
+    }
+
     /// SwiftTerm adds its selection and mouse pans lazily; keep them to one finger.
     override func addGestureRecognizer(_ gesture: UIGestureRecognizer) {
         if let pan = gesture as? UIPanGestureRecognizer, pan !== wheelPan, pan !== panGestureRecognizer {

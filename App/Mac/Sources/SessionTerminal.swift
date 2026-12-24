@@ -44,10 +44,18 @@ final class ETTerminalView: TerminalView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// SwiftTerm puts the clipboard between the paste markers as it is, so
+    /// a marker in it would end the paste early (Board #170); such text is
+    /// sent without its markers. Other text still goes through SwiftTerm.
     override func paste(_ sender: Any) {
         let board = NSPasteboard.general
-        if board.string(forType: .string) == nil, let png = Self.png(from: board) {
+        let text = board.string(forType: .string)
+        if text == nil, let png = Self.png(from: board) {
             onPasteImage?(png)
+            return
+        }
+        if let text, terminal.bracketedPasteMode, BracketedPaste.clean(text) != text {
+            send(BracketedPaste.wrap(text))
             return
         }
         super.paste(sender)
