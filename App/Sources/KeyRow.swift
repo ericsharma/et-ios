@@ -659,19 +659,25 @@ struct MicButton: View {
             page.terminal.dismissDictationPrompt()
             session.refreshVocabularyFromScreens()
             await voice.start(contextualStrings: Vocabulary.shared.contextualStrings,
-                              languageModel: Vocabulary.shared.languageModel)
-        case .listening:
-            let heard = await voice.stop()
-            let text = Vocabulary.shared.correct(heard, mention: session.preset(for: page).profile?.mention)
-            if text != heard { session.log.add("Dictation names fixed: \(heard) → \(text)") }
-            if session.copilotMode {
-                // Copilot is open: the words are its instruction, not a prompt.
-                session.copilotDictation = text
-            } else {
-                session.sendDictated(text, to: page)
+                              languageModel: Vocabulary.shared.languageModel) { heard in
+                send(heard, session: session, page: page)
             }
+        case .listening:
+            send(await voice.stop(), session: session, page: page)
         case .stopping:
             break
+        }
+    }
+
+    /// The words of a stop, tapped or at the time limit.
+    private static func send(_ heard: String, session: SessionController, page: WindowPage) {
+        let text = Vocabulary.shared.correct(heard, mention: session.preset(for: page).profile?.mention)
+        if text != heard { session.log.add("Dictation names fixed: \(heard) → \(text)") }
+        if session.copilotMode {
+            // Copilot is open: the words are its instruction, not a prompt.
+            session.copilotDictation = text
+        } else {
+            session.sendDictated(text, to: page)
         }
     }
 }

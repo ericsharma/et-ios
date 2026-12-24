@@ -516,27 +516,35 @@ struct VocabularyView: View {
         switch voice.state {
         case .idle:
             lastHeard = nil
-            await voice.start(contextualStrings: vocabulary.contextualStrings, languageModel: vocabulary.languageModel)
+            await voice.start(contextualStrings: vocabulary.contextualStrings,
+                              languageModel: vocabulary.languageModel) { heard in
+                add(heard)
+            }
         case .listening:
-            var heard = await voice.stop().lowercased()
-            while let c = heard.last, ".,!?".contains(c) { heard.removeLast() }
-            heard = heard.trimmingCharacters(in: .whitespaces)
-            guard !heard.isEmpty else {
-                lastHeard = "Didn't catch anything; try again."
-                return
-            }
-            let spelling = newText.trimmingCharacters(in: .whitespaces)
-            if spelling.isEmpty { newText = heard }
-            if !spelling.isEmpty, heard == spelling.lowercased() {
-                lastHeard = "Heard \"\(heard)\": already right."
-                return
-            }
-            var alikes = newSoundsLike.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            if !alikes.contains(heard) { alikes.append(heard) }
-            newSoundsLike = alikes.filter { !$0.isEmpty }.joined(separator: ", ")
-            lastHeard = "Heard \"\(heard)\""
+            add(await voice.stop())
         case .stopping:
             break
         }
+    }
+
+    /// The words of a stop, tapped or at the time limit.
+    private func add(_ said: String) {
+        var heard = said.lowercased()
+        while let c = heard.last, ".,!?".contains(c) { heard.removeLast() }
+        heard = heard.trimmingCharacters(in: .whitespaces)
+        guard !heard.isEmpty else {
+            lastHeard = "Didn't catch anything; try again."
+            return
+        }
+        let spelling = newText.trimmingCharacters(in: .whitespaces)
+        if spelling.isEmpty { newText = heard }
+        if !spelling.isEmpty, heard == spelling.lowercased() {
+            lastHeard = "Heard \"\(heard)\": already right."
+            return
+        }
+        var alikes = newSoundsLike.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        if !alikes.contains(heard) { alikes.append(heard) }
+        newSoundsLike = alikes.filter { !$0.isEmpty }.joined(separator: ", ")
+        lastHeard = "Heard \"\(heard)\""
     }
 }

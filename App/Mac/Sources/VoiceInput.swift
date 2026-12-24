@@ -40,7 +40,9 @@ final class VoiceInput {
     }
 
     /// `contextualStrings`: names the recognizer should prefer (sessions, machines).
-    func start(contextualStrings: [String]) async {
+    /// `atLimit`: gets the words when the time limit stops a forgotten mic;
+    /// hand them over as after a click on stop.
+    func start(contextualStrings: [String], atLimit: @escaping @MainActor (String) async -> Void) async {
         guard state == .idle else { return }
         error = nil
         text = ""
@@ -73,11 +75,11 @@ final class VoiceInput {
         state = .listening
         startRecognition()
 
-        // Cap a forgotten mic.
+        // Cap a forgotten mic. Its words still go to the owner.
         safetyStop = Task {
             try? await Task.sleep(for: .seconds(600))
-            guard !Task.isCancelled else { return }
-            _ = await self.stop()
+            guard !Task.isCancelled, self.state == .listening else { return }
+            await atLimit(await self.stop())
         }
     }
 

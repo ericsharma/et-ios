@@ -163,15 +163,21 @@ struct InputBar: View {
     static func toggle(terminal: SessionTerminal, voice: VoiceInput, fleet: Fleet) async {
         switch voice.state {
         case .idle:
-            await voice.start(contextualStrings: contextualStrings(fleet))
+            await voice.start(contextualStrings: contextualStrings(fleet)) { text in
+                typeDictated(text, terminal: terminal, fleet: fleet)
+            }
         case .listening:
-            let text = await voice.stop()
-            fleet.log.add("Dictated \(text.count) characters into \(terminal.ref.id)")
-            if !text.isEmpty { terminal.send(Array(text.utf8)) }
-            terminal.focus()
+            typeDictated(await voice.stop(), terminal: terminal, fleet: fleet)
         case .stopping:
             break
         }
+    }
+
+    /// The words of a stop, clicked or at the time limit.
+    private static func typeDictated(_ text: String, terminal: SessionTerminal, fleet: Fleet) {
+        fleet.log.add("Dictated \(text.count) characters into \(terminal.ref.id)")
+        if !text.isEmpty { terminal.send(Array(text.utf8)) }
+        terminal.focus()
     }
 
     private static func contextualStrings(_ fleet: Fleet) -> [String] {
