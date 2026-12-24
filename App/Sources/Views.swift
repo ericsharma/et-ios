@@ -7,7 +7,10 @@ struct RootView: View {
     var body: some View {
         Group {
             if let session = model.session {
+                // A new view for another server's session: its state (the
+                // Agents made in onAppear, the mic, sheets) is the old one's.
                 SessionView(session: session)
+                    .id(ObjectIdentifier(session))
             } else {
                 NavigationStack { ServerListView() }
             }
