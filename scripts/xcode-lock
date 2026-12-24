@@ -1,0 +1,16 @@
+# shellcheck shell=sh
+# Sourced first by the scripts that use Xcode, before hold-checkout: the
+# script runs again under `etd lock run xcode` (etd Board #143), so one agent
+# at a time uses Xcode on this machine (`<machine>/xcode` on the Board, like
+# mac-mini/xcode); the others wait in line instead of asking by message. A
+# script that another one runs holds it already (ETD_LOCKS). No etd, or one
+# without `etd lock`: the script runs as before. A Board that does not answer
+# never stops it.
+case " ${ETD_LOCKS:-} " in
+  *" xcode "*) ;;
+  *)
+    if command -v etd >/dev/null 2>&1 && etd lock help >/dev/null 2>&1; then
+      exec etd lock run xcode -- "$0" "$@"
+    fi
+    ;;
+esac

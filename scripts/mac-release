@@ -9,6 +9,7 @@
 # (scripts/unlock-signing unlocks it). Not TestFlight: a sandboxed app
 # cannot run etd.
 set -euo pipefail
+. "$(dirname "$0")/xcode-lock"
 . "$(dirname "$0")/hold-checkout"
 cd "$(dirname "$0")/.."
 

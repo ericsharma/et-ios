@@ -3,6 +3,7 @@
 # signing and upload use the App Store Connect API key (scripts/asc.env).
 # The build number is the UTC time, so every upload is unique.
 set -eu
+. "$(dirname "$0")/xcode-lock"
 . "$(dirname "$0")/hold-checkout"
 cd "$(dirname "$0")/../App"
 . ../scripts/asc.env
