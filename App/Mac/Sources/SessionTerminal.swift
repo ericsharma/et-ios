@@ -7,6 +7,7 @@ enum Theme {
     // Catppuccin Mocha, as on iOS.
     static let background = NSColor(hex: 0x181825)
     static let foreground = NSColor(hex: 0xCDD6F4)
+    static let surface = Color(nsColor: NSColor(hex: 0x1E1E2E))
     static let accent = Color(nsColor: NSColor(hex: 0x89B4FA))
     static let bell = Color(nsColor: NSColor(hex: 0xF38BA8))
     static let ansi: [UInt32] = [
@@ -29,11 +30,11 @@ final class ETTerminalView: TerminalView {
     var onPasteImage: ((Data) -> Void)?
     var onDropFiles: (([URL]) -> Void)?
     /// A horizontal swipe (two fingers on a trackpad, one on a Magic
-    /// Mouse): +1 when the fingers move left (next tab), -1 when right.
+    /// Mouse): +1 when the fingers move left (next session), -1 when right.
     var onSwipe: ((Int) -> Void)?
     private var swipeX: CGFloat = 0
     private var swipeY: CGFloat = 0
-    /// Set once this gesture switched tabs, or turned out to be a scroll.
+    /// Set once this gesture went to a session, or turned out to be a scroll.
     private var swipeDecided = false
     private var swipeIsHorizontal = false
 
@@ -61,9 +62,10 @@ final class ETTerminalView: TerminalView {
         super.paste(sender)
     }
 
-    /// Horizontal gestures switch tabs; everything else scrolls as usual.
-    /// SwiftTerm's `scrollWheel` can't be overridden, so a local event
-    /// monitor sees the events first and swallows a swipe's.
+    /// Horizontal gestures go to another session; everything else scrolls as
+    /// usual. SwiftTerm's `scrollWheel` can't be overridden, so a local event
+    /// monitor sees the events first and swallows a swipe's. It works over
+    /// the session's page too, which covers this view.
     private var scrollMonitor: Any?
 
     override func viewDidMoveToWindow() {
@@ -71,6 +73,9 @@ final class ETTerminalView: TerminalView {
         if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
         scrollMonitor = nil
         guard window != nil else { return }
+        // Not the rest of the swipe that brought it here.
+        swipeDecided = true
+        swipeIsHorizontal = false
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self, event.window === self.window, self.onSwipe != nil, event.hasPreciseScrollingDeltas,
                   self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
@@ -78,12 +83,19 @@ final class ETTerminalView: TerminalView {
         }
     }
 
-    /// True when the event is part of a tab swipe (then it doesn't scroll).
+    /// A wide table or code on the page: it scrolls sideways itself.
+    private func scrollsSideways(under event: NSEvent) -> Bool {
+        guard let scroller = window?.contentView?.hitTest(event.locationInWindow)?.enclosingScrollView,
+              let content = scroller.documentView else { return false }
+        return content.frame.width > scroller.contentView.bounds.width + 1
+    }
+
+    /// True when the event is part of a swipe (then it doesn't scroll).
     private func swipe(_ event: NSEvent) -> Bool {
         if event.phase.contains(.began) {
             swipeX = 0
             swipeY = 0
-            swipeDecided = false
+            swipeDecided = scrollsSideways(under: event)
             swipeIsHorizontal = false
         }
         // The momentum after a swipe belongs to it.
@@ -143,8 +155,10 @@ final class SessionTerminal: NSObject {
     private(set) var status: Status = .detached
     /// The session's size when it isn't the view's (another client is smaller).
     private(set) var sessionSize: (cols: Int, rows: Int)?
-    /// Set by the view hosting it; bells in a visible session don't notify.
-    var isVisible = false
+    /// Where it is on the screen: it has one view, so one window at a time.
+    weak var visit: SessionVisit?
+    /// Bells in a visible session don't notify.
+    var isVisible: Bool { visit != nil }
     @ObservationIgnored let view: ETTerminalView
     @ObservationIgnored private weak var fleet: Fleet?
     @ObservationIgnored private var handle: MmAttachHandle?
@@ -156,8 +170,13 @@ final class SessionTerminal: NSObject {
     /// The size the view has room for (the terminal may show the session's instead).
     @ObservationIgnored private var viewSize: (cols: Int, rows: Int)?
     @ObservationIgnored private var retries = 0
+    /// The owner typed something and no Return after it.
+    @ObservationIgnored private(set) var isWriting = false
 
     var isAttached: Bool { status == .attaching || status == .live }
+    /// The view has the session's own screen, not an older one.
+    var hasScreen: Bool { status == .live && !awaitingOutput }
+    var showsMenu: Bool { view.getTerminal().showsMenu }
 
     init(ref: SessionRef, fleet: Fleet) {
         self.ref = ref
@@ -274,9 +293,7 @@ final class SessionTerminal: NSObject {
         case .renamed(let name, let refused):
             if let name {
                 fleet?.log.add("Renamed \(ref.id) → \(name)")
-                let old = ref
-                ref.name = name
-                fleet?.renamed(old, to: name)
+                fleet?.renamed(ref, to: name)
             } else {
                 fleet?.flash("Rename refused: \(refused ?? "?")")
             }
@@ -336,6 +353,9 @@ final class SessionTerminal: NSObject {
         viewResized(cols: room.cols, rows: room.rows)
     }
 
+    /// It has this name now.
+    func renamed(to name: String) { ref.name = name }
+
     func rename(to name: String) {
         guard let handle else { return }
         Task {
@@ -347,6 +367,14 @@ final class SessionTerminal: NSObject {
         input?.yield(bytes)
     }
 
+    /// A message with Return. Several lines go as a paste: one message for
+    /// the agent, not one per line. False: not attached.
+    func type(_ text: String) -> Bool {
+        guard status == .live else { return false }
+        send((text.contains("\n") ? BracketedPaste.wrap(text) : Array(text.utf8)) + [0x0D])
+        return true
+    }
+
     /// Gives the keyboard back to the terminal (after a toolbar button).
     func focus() {
         view.window?.makeFirstResponder(view)
@@ -354,11 +382,14 @@ final class SessionTerminal: NSObject {
 
     // MARK: - Images and files
 
-    private func pasteImage(_ png: Data) {
+    func pasteImage(_ png: Data, sent: @escaping () -> Void = {}) {
         guard let handle else { return }
         fleet?.log.add("Pasting image (\(png.count) bytes) into \(ref.id)")
         Task {
-            do { try await handle.paste(kind: "png", bytes: png) } catch { fleet?.flash("Paste failed: \(Fleet.describe(error))") }
+            do {
+                try await handle.paste(kind: "png", bytes: png)
+                sent()
+            } catch { fleet?.flash("Paste failed: \(Fleet.describe(error))") }
         }
     }
 
@@ -366,10 +397,13 @@ final class SessionTerminal: NSObject {
     /// session's machine, and their paths typed (quoted, then a space, no
     /// Enter) unless etd typed them. Image data with no file (a drag from
     /// a browser) is pasted as before.
-    func sendFiles(_ urls: [URL]) {
+    func sendFiles(_ urls: [URL], sent: @escaping () -> Void = {}) {
         fleet?.send(urls, to: ref.machine, session: ref.name) { [weak self] delivered in
-            guard let self, !delivered.typed, !delivered.paths.isEmpty else { return }
-            send(Array((delivered.paths.map(Self.shellQuoted).joined(separator: " ") + " ").utf8))
+            guard let self else { return }
+            if !delivered.typed, !delivered.paths.isEmpty {
+                send(Array((delivered.paths.map(Self.shellQuoted).joined(separator: " ") + " ").utf8))
+            }
+            sent()
         }
     }
 
@@ -380,6 +414,12 @@ final class SessionTerminal: NSObject {
 
 extension SessionTerminal: @preconcurrency TerminalViewDelegate {
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        // Not the reports of the mouse and the terminal: they start with Esc.
+        if data.last == 0x0D || data.first == 0x03 {
+            isWriting = false
+        } else if data.first.map({ $0 >= 0x20 }) == true || data.starts(with: BracketedPaste.start) {
+            isWriting = true
+        }
         send(Array(data))
     }
 
@@ -412,20 +452,44 @@ extension SessionTerminal: @preconcurrency TerminalViewDelegate {
 
 /// Hosts a session's terminal view in SwiftUI.
 struct TerminalPane: NSViewRepresentable {
-    let terminal: SessionTerminal
+    let visit: SessionVisit
+    /// False: its page is over it, and the keys go there.
+    let takesKeys: Bool
 
-    func makeNSView(context: Context) -> NSView {
-        let container = NSView()
+    func makeNSView(context: Context) -> Container {
+        let container = Container()
+        container.takesKeys = takesKeys
         place(in: container)
         return container
     }
 
-    func updateNSView(_ container: NSView, context: Context) {
-        if terminal.view.superview !== container { place(in: container) }
+    func updateNSView(_ container: Container, context: Context) {
+        container.takesKeys = takesKeys
+        if visit.terminal.view.superview !== container { place(in: container) }
     }
 
-    private func place(in container: NSView) {
-        let view = terminal.view
+    final class Container: NSView {
+        var takesKeys = false
+
+        /// In a new window it is there before the window.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            giveKeys()
+        }
+
+        func giveKeys() {
+            guard takesKeys, window != nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let view = subviews.first else { return }
+                window?.makeFirstResponder(view)
+            }
+        }
+    }
+
+    private func place(in container: Container) {
+        // The window that loses it can update once more.
+        guard visit.hasTerminal else { return }
+        let view = visit.terminal.view
         view.removeFromSuperview()
         view.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(view)
@@ -435,6 +499,6 @@ struct TerminalPane: NSViewRepresentable {
             view.topAnchor.constraint(equalTo: container.topAnchor, constant: 4),
             view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
-        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        container.giveKeys()
     }
 }

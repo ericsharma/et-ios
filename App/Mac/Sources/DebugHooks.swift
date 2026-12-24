@@ -251,7 +251,8 @@ enum DebugHooks {
         } else if args.contains("--board"), let agents {
             NSHostingController(rootView: AnyView(BoardScene().environment(fleet).environment(agents)))
         } else {
-            NSHostingController(rootView: AnyView(root))
+            // It counts as the front window: it takes `requestedRef`.
+            NSHostingController(rootView: AnyView(root.environment(\.appearsActive, true)))
         }
         window.setFrame(frame, display: true)
         offscreenWindow = window

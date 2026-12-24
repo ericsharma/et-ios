@@ -36,41 +36,27 @@ struct BoardScene: View {
 }
 
 /// The sidebar's Board row (PLAN-ui-cleanup M1, U8): how many tasks wait
-/// on the owner, else how many agents run, and the fullest 5-hour limit.
-/// A click opens the Board window.
+/// on the owner, and the fullest 5-hour limit. A click opens the Board window.
 struct BoardRow: View {
     @Environment(Fleet.self) private var fleet
     @Environment(Agents.self) private var agents
     @Environment(\.openWindow) private var openWindow
-    /// Open tasks for you at the last read; nil: not read yet.
-    @State private var forYou: Int?
+
+    /// Open tasks for you, and changes that wait for Confirm.
+    private var forYou: Int { fleet.feed.forYou }
 
     var body: some View {
-        PlaceRow(title: "Board", systemImage: "checklist", caption: caption, alert: (forYou ?? 0) > 0) {
+        PlaceRow(title: "Board", systemImage: "checklist", caption: caption, alert: forYou > 0) {
             openWindow(id: "board")
         } trailing: {
             if let fullest { UsageMeter(limit: fullest, compact: true) }
         }
-        .help("Tasks for you, agents and their usage, messages (⌘⇧B)")
-        // The overview alone, once a minute: the Board window reads the rest.
-        .task(id: fleet.phase) {
-            guard fleet.phase == .ready else { return }
-            while !Task.isCancelled {
-                if let overview = try? await fleet.archiveHost()?.board(.overview) {
-                    // A change waiting for Confirm counts as for you.
-                    forYou = (overview.forYou?.count ?? 0) + (overview.confirms?.count ?? 0)
-                }
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
+        .help("Tasks for you, usage, messages (⌘⇧B)")
     }
 
     private var caption: String {
-        switch forYou {
-        case nil: "Tasks, agents, usage"
-        case 0: agents.running.isEmpty ? "Nothing waits on you" : "\(agents.running.count) running"
-        case let n?: "\(n) for you"
-        }
+        if !fleet.feed.loaded { return "Tasks, usage, messages" }
+        return forYou > 0 ? "\(forYou) for you" : "Nothing waits on you"
     }
 
     /// The most used 5-hour limit of all logins.

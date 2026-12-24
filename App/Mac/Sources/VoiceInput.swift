@@ -62,8 +62,14 @@ final class VoiceInput {
         let engine = AVAudioEngine()
         do {
             let input = engine.inputNode
-            input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0),
-                             block: Self.tapBlock(sink))
+            let format = input.outputFormat(forBus: 0)
+            // A Mac mini has no microphone. A tap on such an input ends the app.
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                error = "No microphone. Connect one, or choose one in System Settings → Sound."
+                cleanUp()
+                return
+            }
+            input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tapBlock(sink))
             engine.prepare()
             try engine.start()
         } catch {

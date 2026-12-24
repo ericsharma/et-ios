@@ -78,9 +78,6 @@ struct BoardView: View {
                         }
                     }
                 }
-                #if os(macOS)
-                BoardAgents(board: board, agents: agents) { machine, name in openSession(machine, name, false) }
-                #endif
                 if !board.repos.isEmpty {
                     ReposSection(board: board) { machine, name in openSession(machine, name, true) }
                 }

@@ -104,9 +104,9 @@ A link for a phone or tablet (not `--machine`) in the field: show "This link is 
 
 | iPad | Mac |
 |---|---|
-| Machines, sessions, new session (§5.0) | Same views; a sidebar of machines, a window per session or tabs |
+| Machines, sessions, new session (§5.0) | Home as the sidebar, an agent as a page (PLAN-focus D7, Dec 24); a window per session on request |
 | Network members, invites (§5.0) | Same; QR code for phones, copyable link for machines |
-| Two-finger swipe between windows (§5.1) | ⌘[ / ⌘], ⌘1–9, a tab bar |
+| Two-finger swipe between windows (§5.1) | The same on the trackpad; ⌘⇧[ / ⌘⇧], ⌘1–9 |
 | Key row, volume buttons (§5.3) | Not needed: the physical keyboard. Templates stay as a toolbar menu |
 | Dictation (§5.3), Copilot | Same code (`SFSpeechRecognizer` works on macOS) |
 | Select mode (§5.4) | Native mouse selection and ⌘C |

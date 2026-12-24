@@ -1,29 +1,23 @@
 import SwiftUI
 
-/// The sidebar's one Logbook row (PLAN-logbook-v2 D1): what needs the
-/// owner and what runs. A click opens the Logbook window.
+/// The sidebar's one Logbook row (PLAN-logbook-v2 D1): what runs. What needs
+/// the owner is in the list under it. A click opens the Logbook window.
 struct LogbookRow: View {
     @Environment(Logbook.self) private var logbook
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        PlaceRow(title: "Logbook", systemImage: "book.pages", caption: caption, alert: needYou > 0) {
+        PlaceRow(title: "Logbook", systemImage: "book.pages", caption: caption) {
             openWindow(id: "logbook")
         }
         .help("Every agent session, by project (⌘⇧L)")
     }
 
-    private var needYou: Int { logbook.sessions.filter { logbook.state($0) == "needs-you" }.count }
-
     private var caption: String {
         if let error = logbook.error, logbook.sessions.isEmpty { return error }
         let running = logbook.sessions.filter(\.isLive).count
         let busy = logbook.sessions.filter { $0.status == "busy" }.count
-        var parts: [String] = []
-        if needYou > 0 { parts.append("\(needYou) need\(needYou == 1 ? "s" : "") you") }
-        parts.append("\(running) running")
-        if busy > 0 { parts.append("\(busy) busy") }
-        return parts.joined(separator: " · ")
+        return "\(running) running" + (busy > 0 ? " · \(busy) busy" : "")
     }
 }
 
@@ -68,10 +62,10 @@ struct PlaceRow<Trailing: View>: View {
 /// Board and Logbook windows do to show a terminal.
 @MainActor
 func showInMainWindow(_ ref: SessionRef, fleet: Fleet, openWindow: OpenWindowAction) {
-    // The Board window takes the title of its page: a task is "#12".
-    let others = ["Board", "Usage", "Autopilot", "Logbook", "Debug Log", "Send Files"]
-    let main = NSApp.windows.first {
-        $0.isVisible && !others.contains($0.title) && !$0.title.hasPrefix("#") && $0.contentView != nil
+    // Each other scene's window has the scene's id. (Titles are free text.)
+    let others = ["board", "logbook", "log", "send", "com_apple_SwiftUI_Settings_window"]
+    let main = NSApp.orderedWindows.first {
+        $0.isVisible && $0.canBecomeMain && !others.contains($0.identifier?.rawValue ?? "")
     }
     if let main {
         fleet.requestedRef = ref
@@ -92,6 +86,7 @@ struct LogbookScene: View {
         LogbookWindow(logbook: logbook, machines: fleet.machines) { session in
             showInMainWindow(SessionRef(machine: session.key.machine, name: session.mmSession), fleet: fleet, openWindow: openWindow)
         }
+        .environment(\.rankedSessions, fleet.feed.picks)
         .frame(minWidth: 760, minHeight: 420)
         .task(id: fleet.phase) {
             guard fleet.phase == .ready else { return }

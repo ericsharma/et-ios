@@ -4,8 +4,8 @@ Dec 22, 2026 · design audit and plan for iPhone, then iPad and Mac.
 Status: P1 to P4 work (the owner tried them, Dec 22 and 23; P2 from the card on
 Home, the lock screen is not tried yet). P5 is on the iPhone (Dec 23): pushes
 wake its widget, as etd's log shows. D3 and D6 are built after it: an agent
-opens as a page, and there are no tabs. D7 is built for the iPad (Dec 23): the
-same, with Home as its sidebar. Open (§6): D7 for the Mac.
+opens as a page, and there are no tabs. D7 is built for the iPad (Dec 23) and
+for the Mac (Dec 24): the same, with Home as the sidebar.
 
 The owner's words: the main view should be the agents, from most to least
 active. By machine can be a toggle. "I often find myself uselessly swiping to
@@ -148,7 +148,7 @@ Each step is one app build. The owner tries it before the next one starts.
 | P2 | **Question and answer.** etd: `ask` fields, the answer request, the question in the push. App: Yes / Reply / mic on the cards, buttons on the push, the "Next" bar | F5 F6 | etd release, deploys, app | L | DONE |
 | P3 | **Read view.** Transcript as a page, Terminal one tap away, live while the agent writes | F9 | app only | L | DONE |
 | P4 | **Start and send by project.** + with a project and a first prompt, `cwd` in `mmSpawn`; the share sheet and "Type into…" show the ranked agents first | F8 F10 | app only | M | DONE |
-| P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | iPhone and iPad DONE, the tabs are gone; the Mac's sidebar waits for the owner |
+| P5 | **The rest.** Widget with who waits; iPad and Mac sidebars; the Agents section leaves the Board; decide if the iPhone tabs go | F11 F12 | app only | M | DONE on the iPhone, the iPad and the Mac; the tabs are gone |
 
 P1 comes first because it needs no etd release and it fixes the swiping. Until
 P2, Home cannot tell "asks" from "done": group 1 has only permission prompts
@@ -198,7 +198,7 @@ refresh has its own short connection. With the app's normal connection, every
 machine would hear "E.T. is open" and keep its next push to itself; that was so
 in the old refresh. The Board on the iPhone and the iPad has no agents any more.
 What only that list could do is now on a long press on Home: **Message…** and
-**Copy name**. The Mac keeps the list until it has the ranked sidebar.
+**Copy name**. The Mac's Board kept the list until D7 (Dec 24).
 
 **D3 and D6 as built, iPhone.** An agent opens as a page. The page button's
 choice is remembered for that session and ends with it, because the next session
@@ -227,6 +227,20 @@ places in the list. With a real keyboard, a page is as quick as the terminal
 was: the message field is ready when it opens, Return sends, ⇧Return makes a
 new line, Esc stops the agent.
 
+**D7 as built, Mac.** The sidebar has the Board and the Logbook at the top, then
+the groups of Home with the same cards, the quiet row and the files; or the list
+by machine (▤ in the toolbar, or View → Sessions by Machine). The rows and the
+pages are the iPhone's own code (`App/HomeUI`), so the order, the questions and
+the titles are the same everywhere. An agent opens as a page over its terminal;
+the button in the toolbar or ⌘R changes that, and E.T. remembers it for the
+session. **Refresh** is ⌥⌘R now. There are no tabs with the sidebar hidden: the
+"Next" bar, ⌘1 to ⌘9 and a two-finger swipe do that work. While the pointer
+moves over the list, and for 5 seconds after, nothing moves in it: a click on
+**Yes** is for the card that was there. The Board window has no list of agents
+any more. What only that list could do is on a right click on a session:
+**Message…**. The start sheet of P4 is not on the Mac yet: ⌘T is still machine,
+agent and name.
+
 ### How the owner tests each step
 
 - **P1:** open E.T. with several agents on more than one machine. The one to
@@ -244,6 +258,9 @@ new line, Esc stops the agent.
 - **D7, iPad:** open an agent from the sidebar, then answer another one with
   **Yes** in the sidebar: the page stays. Hide the sidebar: no tabs. With a
   keyboard: open an agent, type, press Return.
+- **D7, Mac:** open an agent, then answer another one with **Yes** in the
+  sidebar. Type a message on a page and press Return. Press ⌘R twice. Do a day
+  without the tabs.
 
 ## 6. Decisions for the owner
 
@@ -255,7 +272,7 @@ new line, Esc stops the agent.
 | D4 | Can the question be on the lock screen? It goes through Apple's push service, as the title does today | Yes, at most 160 characters |
 | D5 | Yes from the lock screen for every question? | Yes, with Face ID; never for permission prompts |
 | D6 | Do the tabs on the iPhone stay? | **No** (Dec 23). They were there in P1 to P5. Swipe, the "Next" bar and a tap on the title do the same work |
-| D7 | iPad and Mac in the same way? | iPad: **yes** (Dec 23). Mac: open. By machine stays there too: files are dropped on a machine's name |
+| D7 | iPad and Mac in the same way? | **Yes** (iPad Dec 23, Mac Dec 24). By machine stays there too: files are dropped on a machine's name |
 
 ## 7. What this changes in older plans
 

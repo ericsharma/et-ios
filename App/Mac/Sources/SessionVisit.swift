@@ -1,0 +1,149 @@
+import AppKit
+import ETCore
+import SwiftUI
+
+extension SessionRef: PageSession {
+    var pageID: String { id }
+}
+
+/// One visit of a session in a window: an agent's page over its terminal, or
+/// the terminal (docs/PLAN-focus.md D3).
+@MainActor @Observable
+final class SessionVisit: PageHost {
+    let desk: Fleet
+    let terminal: SessionTerminal
+    /// What the page shows; nil: a shell, or an agent that has written nothing.
+    private(set) var transcript: LogbookKey?
+    /// The terminal until the next visit: it waits at a menu there, or the
+    /// owner was writing in it when the page came.
+    private var terminalOnly = false
+    private var isOver = false
+
+    init(_ ref: SessionRef, desk: Fleet) {
+        self.desk = desk
+        terminal = desk.terminal(for: ref)
+        transcript = row?.transcript
+        terminalOnly = waitsAtMenu
+        terminal.visit = self
+    }
+
+    /// The window goes on to another session. Not if a second one has the
+    /// terminal now.
+    func end() {
+        isOver = true
+        if hasTerminal { terminal.visit = nil }
+        desk.left(page)
+    }
+
+    /// False: another window shows this session, and has its terminal.
+    var hasTerminal: Bool { terminal.visit === self }
+    /// The other window has left it.
+    var terminalIsFree: Bool { terminal.visit == nil }
+    func takeTerminal() { if !isOver { terminal.visit = self } }
+
+    var page: SessionRef { terminal.ref }
+    var connected: Bool { desk.phase == .ready }
+    var takesText: Bool { if case .ended = terminal.status { false } else { true } }
+    var showsMenu: Bool { terminal.showsMenu }
+    var isReading: Bool { transcript != nil && !terminalOnly && desk.reader.isOn(page) }
+
+    // MARK: - What it shows
+
+    /// The owner's choice, kept for this session.
+    func toggle() {
+        guard transcript != nil else { return }
+        let reading = !isReading
+        desk.reader.set(reading, page)
+        terminalOnly = false
+        if !reading { terminal.focus() }
+        desk.log.add("\(page.id): \(reading ? "page" : "terminal")")
+    }
+
+    func openTerminal() {
+        terminalOnly = true
+        terminal.focus()
+    }
+
+    /// At a menu or a permission prompt, which only the terminal has.
+    private var waitsAtMenu: Bool {
+        if terminal.hasScreen, terminal.showsMenu { return true }
+        guard let row else { return false }
+        return row.group == .asks && row.ask == nil
+    }
+
+    /// The feed's word on the transcript. When the first one comes during the
+    /// visit, the page takes the terminal's place, but not over a menu, and
+    /// not while the owner writes in the terminal.
+    func take(_ key: LogbookKey?) {
+        guard key != transcript else { return }
+        // Cleared on the page: it waits there for the new conversation.
+        if key == nil, isReading, desk.reader.isCleared(transcript) { return }
+        // Its machine does not answer now: the page stays, under the error.
+        if key == nil, let machine = desk.machines.first(where: { $0.name == page.machine }), machine.connecting || machine.error != nil { return }
+        if transcript == nil, waitsAtMenu || terminal.isWriting { terminalOnly = true }
+        withAnimation(.snappy) { transcript = key }
+    }
+
+    /// Runs while the session is on the screen.
+    func follow() async {
+        guard connected, await PageVisit.meetsMenu(while: { isReading }, hasScreen: { terminal.hasScreen }, atMenu: { waitsAtMenu })
+        else { return }
+        withAnimation(.snappy) { openTerminal() }
+    }
+
+    // MARK: - What the owner writes
+
+    func type(_ text: String) -> Bool { terminal.type(text) }
+    func stop() { terminal.send([0x1B]) }
+
+    /// It detaches while the Mac is idle (`holdOnlyWhileUsed`); the first key
+    /// brings it back, so the message can go.
+    func wake() {
+        if terminal.status == .detached, connected { desk.reattach(terminal) }
+    }
+
+    /// Dictated or pasted words: under the page, or at the terminal's prompt.
+    func write(_ text: String) {
+        guard !text.isEmpty else { return }
+        if isReading { desk.reader.write(text, to: page) } else { terminal.send(Array(text.utf8)) }
+    }
+
+    func pressReturn() {
+        if isReading, let transcript { enter(transcript) } else { terminal.send([0x0D]) }
+    }
+
+    /// The Paste button: words, or a picture.
+    func paste() {
+        guard isReading else { return terminal.view.paste(terminal.view) }
+        if let text = NSPasteboard.general.string(forType: .string) { write(text) } else { pastePicture() }
+    }
+
+    /// ⌘V on the page. Its field takes words itself, and no picture.
+    func pasteKey() {
+        if NSPasteboard.general.string(forType: .string) == nil {
+            pastePicture()
+        } else if !NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) {
+            paste()
+        }
+    }
+
+    private func pastePicture() {
+        guard let png = ETTerminalView.png(from: .general) else { return }
+        terminal.pasteImage(png) { [self] in sent("Picture") }
+    }
+
+    func send(_ files: [URL]) {
+        terminal.sendFiles(files) { [self] in sent(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items") }
+    }
+
+    /// It is at the terminal's prompt, which a page does not show.
+    private func sent(_ what: String) {
+        if isReading { desk.flash("\(what) sent. It goes with your next message") }
+    }
+
+    /// The keys go back to the terminal after a click on a button. A page's
+    /// field keeps them.
+    func focus() {
+        if !isReading { terminal.focus() }
+    }
+}

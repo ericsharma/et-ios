@@ -1,16 +1,17 @@
 import EtLink
 import ETCore
-import QuickLook
 import SwiftUI
 
-/// One window: every machine's sessions on the left, the selected session's
-/// terminal on the right.
+/// One window: the sessions on the left, ranked (docs/PLAN-focus.md D7), the
+/// selected one on the right: an agent as a page, or its terminal.
 struct MainWindow: View {
     @Environment(Fleet.self) private var fleet
     @Environment(Setup.self) private var setup
-    @Environment(\.openWindow) private var openWindow
+    /// It is the front window.
+    @Environment(\.appearsActive) private var inFront
     @State private var selection: SessionRef?
     @State private var showingNewSession = false
+    @State private var messaging: SessionRef?
     @State private var renaming: SessionRef?
     @State private var newName = ""
     @State private var ending: SessionRef?
@@ -18,6 +19,10 @@ struct MainWindow: View {
     @State private var nicknaming: NicknameTarget?
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var voice = VoiceInput()
+    /// ⌘⇧] goes through the list as it was at the first step: a session it
+    /// leaves is "Seen" then, and moves.
+    @State private var walk: (order: [SessionRef], at: SessionRef)?
+    @AppStorage(Sidebar.byMachineKey) private var byMachine = false
 
     init(initial: SessionRef?) {
         _selection = State(initialValue: initial)
@@ -25,33 +30,24 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            Sidebar(selection: $selection, rename: { nicknaming = $0 }, renameOnMachine: startRename,
-                    move: { moving = MoveTarget(machine: $0.machine, name: $0.name) }, end: { ending = $0 })
-                .navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 400)
+            Sidebar(selection: $selection, act: act, renameMachine: { nicknaming = .machine($0) })
+                .navigationSplitViewColumnWidth(min: 250, ideal: 310, max: 440)
         } detail: {
             detail
         }
         .navigationTitle(title)
-        .navigationSubtitle(selection.map { Nicknames.shared.machine($0.machine) } ?? "")
-        .toolbar {
-            // Board and Logbook are at the top of the sidebar.
-            ToolbarItem(placement: .primaryAction) {
-                Button { showingNewSession = true } label: { Label("New Session", systemImage: "plus") }
-                    .help("New Session (⌘T)")
-                    .disabled(fleet.phase != .ready)
-            }
-        }
+        .navigationSubtitle(subtitle)
         .sheet(isPresented: $showingNewSession) {
             NewSessionSheet(defaultMachine: selection?.machine) { ref in selection = ref }
         }
+        .sheet(item: $messaging) { ref in
+            BoardComposeSheet(title: "To \(fleet.feed.row(machine: ref.machine, name: ref.name)?.displayTitle ?? ref.name)") {
+                await fleet.message(machine: ref.machine, name: ref.name, $0)
+            }
+        }
         .alert("Rename on \(renaming?.machine ?? "machine")", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
-            Button("Rename") {
-                if let ref = renaming {
-                    fleet.rename(ref, to: newName)
-                    if selection == ref { selection?.name = newName }
-                }
-            }
+            Button("Rename") { if let ref = renaming { fleet.rename(ref, to: newName) } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Every device sees the new name.")
@@ -72,34 +68,34 @@ struct MainWindow: View {
                 Text(notice)
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.regularMaterial, in: Capsule())
-                    .padding(.bottom, 16)
+                    // Over the message field and the buttons.
+                    .padding(.bottom, selection == nil ? 16 : 130)
                     .transition(.opacity)
             }
         }
         .animation(.default, value: fleet.notice)
-        .onChange(of: fleet.requestedRef) { _, ref in
-            guard let ref else { return }
-            selection = ref
-            fleet.requestedRef = nil
-        }
+        .onChange(of: fleet.requestedRef, initial: true) { takeRequest() }
+        .onChange(of: inFront) { takeRequest() }
         .focusedSceneValue(\.windowActions, WindowActions(
             selection: selection,
             newSession: { showingNewSession = true },
-            rename: { if let ref = selection { nicknaming = .session(ref) } },
+            act: { if let ref = selection { act($0, ref) } },
             renameMachine: { if let ref = selection { nicknaming = .machine(ref.machine) } },
-            renameOnMachine: { if let ref = selection { startRename(ref) } },
-            end: { ending = selection },
-            select: { selection = $0 },
-            step: step
+            step: step,
+            open: { selection = $0 }
         ))
     }
 
+    private var row: AgentFeed.Row? { selection.flatMap { fleet.feed.row(machine: $0.machine, name: $0.name) } }
 
     private var title: String {
         guard let selection else { return "E.T." }
-        if let nickname = Nicknames.shared.nickname(for: .session(selection)) { return nickname }
-        let info = fleet.info(for: selection)
-        return info.map { $0.title.isEmpty ? $0.name : $0.title } ?? selection.name
+        return row?.displayTitle ?? Nicknames.shared.session(machine: selection.machine, name: selection.name)
+    }
+
+    private var subtitle: String {
+        guard let selection else { return fleet.phase == .ready ? fleet.feed.headline : "" }
+        return row?.place ?? Nicknames.shared.machine(selection.machine)
     }
 
     @ViewBuilder private var detail: some View {
@@ -107,228 +103,84 @@ struct MainWindow: View {
             SetupView()
         } else {
             VStack(spacing: 0) {
-                // The sidebar lists the same sessions: tabs only without it
-                // (PLAN-ui-cleanup M2), as on the iPad.
-                if columns == .detailOnly {
-                    SessionTabs(selection: $selection, newSession: { showingNewSession = true },
-                                rename: { nicknaming = .session($0) }, renameOnMachine: startRename, end: { ending = $0 })
-                    Divider()
+                if let next = nextAsking {
+                    NextBar(row: next) { selection = SessionRef(next) }
                 }
-                if let selection {
-                    TerminalScreen(selection: $selection, voice: voice, step: step)
+                if selection != nil {
+                    TerminalScreen(selection: $selection, voice: voice, step: step) { newSession }
                         .id(selection)
                 } else {
-                    Placeholder()
+                    Placeholder().toolbar { ToolbarItem(placement: .primaryAction) { newSession } }
                 }
             }
+            .animation(.snappy, value: nextAsking?.id)
         }
     }
 
-    private func startRename(_ ref: SessionRef) {
-        newName = ref.name
-        renaming = ref
+    private var newSession: some View {
+        Button { showingNewSession = true } label: { Label("New Session", systemImage: "plus") }
+            .help("New Session (⌘T)")
+            .disabled(fleet.phase != .ready)
     }
 
-    /// Next / previous session across every machine (⌘⇧] / ⌘⇧[), wrapping.
+    /// The agent that waits, where the sidebar does not have its question.
+    private var nextAsking: AgentFeed.Row? {
+        guard columns == .detailOnly || byMachine else { return nil }
+        return fleet.feed.rows.first { $0.group == .asks && SessionRef($0) != selection }
+    }
+
+    private func act(_ action: SessionAction, _ ref: SessionRef) {
+        switch action {
+        case .page: withAnimation(.snappy) { fleet.terminals[ref]?.visit?.toggle() }
+        case .message: messaging = ref
+        case .rename: nicknaming = .session(ref)
+        case .renameOnMachine:
+            newName = ref.name
+            renaming = ref
+        case .move: moving = MoveTarget(machine: ref.machine, name: ref.name)
+        case .end: ending = ref
+        }
+    }
+
+    /// Only the front window, also when it comes to the front a moment later.
+    private func takeRequest() {
+        guard inFront, let ref = fleet.requestedRef else { return }
+        selection = ref
+        fleet.requestedRef = nil
+    }
+
+    /// Next / previous session (⌘⇧] / ⌘⇧[, a swipe), wrapping.
     private func step(_ by: Int) {
-        let all = fleet.machines.flatMap { m in m.sessions.map { SessionRef(machine: m.name, name: $0.name) } }
+        let order = (walk?.at == selection ? walk?.order : nil)
+            ?? fleet.feed.listed(by: byMachine ? fleet.machines : nil).map(SessionRef.init)
+        let all = order.filter { fleet.info(for: $0) != nil }
         guard !all.isEmpty else { return }
         let i = selection.flatMap { all.firstIndex(of: $0) } ?? (by > 0 ? -1 : 0)
-        selection = all[(i + by + all.count) % all.count]
+        let next = all[(i + by + all.count) % all.count]
+        walk = (all, next)
+        selection = next
     }
 }
+
+/// What the menu of a session asks its window for.
+enum SessionAction { case page, message, rename, renameOnMachine, move, end }
 
 /// What the menus act on: the front window's selection and sheets.
 struct WindowActions {
     var selection: SessionRef?
     var newSession: () -> Void
-    var rename: () -> Void
+    /// On the selection.
+    var act: (SessionAction) -> Void
     var renameMachine: () -> Void
-    var renameOnMachine: () -> Void
-    var end: () -> Void
-    var select: (SessionRef) -> Void
     var step: (Int) -> Void
+    var open: (SessionRef) -> Void
 }
 
 extension FocusedValues {
     @Entry var windowActions: WindowActions?
 }
 
-// MARK: - Sidebar
-
-struct Sidebar: View {
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.openWindow) private var openWindow
-    @Binding var selection: SessionRef?
-    let rename: (NicknameTarget) -> Void
-    let renameOnMachine: (SessionRef) -> Void
-    let move: (SessionRef) -> Void
-    let end: (SessionRef) -> Void
-    /// The machine a drag of files is over.
-    @State private var dropTarget: String?
-    @Environment(SharedFiles.self) private var files
-    @Environment(Logbook.self) private var logbook
-    @Environment(Agents.self) private var agents
-    @State private var picking: SharedFilePick?
-    /// Files is closed until opened (PLAN-ui-cleanup M4); remembered.
-    @AppStorage("filesExpanded") private var filesExpanded = false
-
-    var body: some View {
-        List(selection: $selection) {
-            // Places first, then machines (PLAN-ui-cleanup M1).
-            Section {
-                BoardRow()
-                LogbookRow()
-            }
-            ForEach(fleet.machines) { machine in
-                // A machine with no sessions is just its header: still a
-                // place to drop files.
-                Section {
-                    if machine.connecting {
-                        Text("Connecting…").font(.caption).foregroundStyle(.secondary)
-                    } else if let error = machine.error {
-                        Text(error).font(.caption).foregroundStyle(.red).lineLimit(3)
-                    }
-                    ForEach(machine.sessions) { info in
-                        let ref = SessionRef(machine: machine.name, name: info.name)
-                        SessionRow(info: info, nickname: Nicknames.shared.nickname(for: .session(ref)))
-                            .tag(ref)
-                            .dropDestination(for: URL.self) { urls, _ in drop(urls, on: machine.name) }
-                            .contextMenu {
-                                Button("Open in New Window") { openWindow(value: ref) }
-                                Button("Rename…") { rename(.session(ref)) }
-                                Button("Rename on Machine…") { renameOnMachine(ref) }
-                                if fleet.machines.count > 1 { Button("Move to…") { move(ref) } }
-                                Divider()
-                                Button("End Session…", role: .destructive) { end(ref) }
-                            }
-                    }
-                    ForEach(fleet.sends(to: machine.name, session: nil)) { send in
-                        MachineSendRow(send: send)
-                    }
-                } header: {
-                    // Files dropped on a machine go to its ~/etd-downloads.
-                    Text(Nicknames.shared.machine(machine.name))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4).padding(.vertical, 2)
-                        .background(dropTarget == machine.name ? Theme.accent.opacity(0.3) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 5))
-                        .dropDestination(for: URL.self) { urls, _ in
-                            drop(urls, on: machine.name)
-                        } isTargeted: { over in
-                            if over { dropTarget = machine.name } else if dropTarget == machine.name { dropTarget = nil }
-                        }
-                        .help("Drop files here to send them to \(machine.name)")
-                        .contextMenu {
-                            Button("Rename Machine…") { rename(.machine(machine.name)) }
-                        }
-                }
-            }
-            filesSection
-        }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) { StatusLine() }
-        .refreshable { await fleet.refreshMachines() }
-        .quickLookPreview(Binding(get: { files.preview }, set: { files.preview = $0 }))
-        .sheet(item: $picking) { pick in
-            SharedFilePicker(pick: pick, files: files, machines: fleet.machines)
-        }
-        // The list again every 30 s, when connected, and after each send.
-        .task(id: fleet.phase) {
-            guard fleet.phase == .ready else { return }
-            while !Task.isCancelled {
-                files.reload()
-                try? await Task.sleep(for: .seconds(30))
-            }
-        }
-        .onChange(of: fleet.sends.count) { old, new in if new < old { files.reload() } }
-        .onChange(of: files.notice) { _, notice in
-            guard let notice else { return }
-            fleet.flash(notice)
-            files.notice = nil
-        }
-        // On the List, not the Logbook section: a List may not build a
-        // section that is scrolled out of view.
-        .task(id: fleet.phase) {
-            guard fleet.phase == .ready else { return }
-            await logbook.watch()
-        }
-        // Agents too: the strip over a terminal needs it running.
-        .task { await agents.watch() }
-        .onChange(of: logbook.notice) { _, notice in
-            guard let notice else { return }
-            fleet.flash(notice)
-            logbook.notice = nil
-        }
-    }
-
-    /// Every file sent to any machine (PLAN-files §4.7): click for Quick
-    /// Look, right-click for the rest.
-    @ViewBuilder private var filesSection: some View {
-        Section(isExpanded: $filesExpanded) {
-            if files.items.isEmpty {
-                Text(files.loading ? "Loading…" : "No files yet. Drop one on a machine or a terminal.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(files.items) { item in
-                SharedFileRow(item: item, progress: files.busy[item.id])
-                    .contentShape(Rectangle())
-                    .onTapGesture { files.open(item) }
-                    .contextMenu {
-                        SharedFileActions(item: item, files: files, machines: fleet.machines, picking: $picking)
-                    }
-                    .help(item.machine + ":" + item.path)
-            }
-            if !files.unanswered.isEmpty {
-                Text("Not answering: \(files.unanswered.joined(separator: ", "))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        } header: {
-            HStack {
-                Text("Files")
-                Spacer()
-                if files.loading { ProgressView().controlSize(.mini) }
-                Button { files.reload() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless)
-                    .help("Refresh the file list")
-            }
-        }
-    }
-
-    private func drop(_ urls: [URL], on machine: String) -> Bool {
-        let files = urls.filter(\.isFileURL)
-        guard !files.isEmpty else { return false }
-        fleet.send(files, to: machine, session: nil)
-        return true
-    }
-}
-
-/// Nickname or title, then name · idle · attached; a red dot for a bell.
-struct SessionRow: View {
-    let info: MmSessionInfo
-    var nickname: String?
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Circle().fill(info.bells > 0 ? Theme.bell : Color.clear).frame(width: 7, height: 7)
-            if let agent = AgentProfile.matching(command: info.command, name: info.name, title: info.title) {
-                AgentMark(profile: agent)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(nickname ?? (info.title.isEmpty ? info.name : info.title)).lineLimit(1)
-                HStack(spacing: 5) {
-                    Text(info.name).font(.caption.monospaced())
-                    Text("· \(Manymux.idleLabel(seconds: info.idleSecs))").font(.caption).monospacedDigit()
-                    if info.attached > 0 {
-                        Label("\(info.attached)", systemImage: "person.fill").font(.caption).labelStyle(.titleAndIcon)
-                    }
-                }
-                .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-}
+// MARK: - Connection
 
 /// The connection's state, under the sidebar.
 struct StatusLine: View {
@@ -385,62 +237,96 @@ struct Placeholder: View {
 
 // MARK: - Terminal
 
-/// The selected session: attached while shown.
-struct TerminalScreen: View {
+/// The selected session: attached while shown. An agent's page lies over its
+/// terminal (docs/PLAN-focus.md §3.3).
+struct TerminalScreen<NewSession: View>: View {
     @Environment(Fleet.self) private var fleet
     @Binding var selection: SessionRef?
     let voice: VoiceInput
-    /// Next / previous tab, for a horizontal swipe on the terminal.
+    /// Next / previous session, for a horizontal swipe.
     let step: (Int) -> Void
-    @State private var terminal: SessionTerminal?
+    /// The window's + button. It is here so that it stays the last one: the
+    /// page's button comes and goes.
+    @ViewBuilder let newSession: NewSession
+    @State private var visit: SessionVisit?
 
     var body: some View {
+        let reading = visit?.isReading ?? false
         VStack(spacing: 0) {
             if let selection { TerminalAgentStrip(ref: selection) }
             ZStack {
                 Color(nsColor: Theme.background)
-                if let terminal {
-                    TerminalPane(terminal: terminal)
-                        // Another terminal needs its own container.
-                        .id(ObjectIdentifier(terminal))
-                    overlay(for: terminal)
-                    TerminalSends(ref: terminal.ref)
-                    ListeningBubble(terminal: terminal, voice: voice)
+                if let visit {
+                    // It stays under the page: attached, and at the right size.
+                    if visit.hasTerminal {
+                        TerminalPane(visit: visit, takesKeys: !reading)
+                            // Another terminal needs its own container.
+                            .id(ObjectIdentifier(visit.terminal))
+                    }
+                    if reading, let key = visit.transcript {
+                        ReadView(host: visit, key: key).id(key)
+                            .background { PasteKey(visit: visit) }
+                            .dropDestination(for: URL.self) { urls, _ in
+                                let files = urls.filter(\.isFileURL)
+                                if !files.isEmpty { visit.send(files) }
+                                return !files.isEmpty
+                            }
+                            .transition(.opacity)
+                    }
+                    if visit.hasTerminal {
+                        overlay(for: visit.terminal, reading: reading)
+                    } else if !reading {
+                        Banner(text: "Another window shows this terminal", button: "Show Here") { visit.takeTerminal() }
+                    }
+                    TerminalSends(ref: visit.page)
+                    ListeningBubble(visit: visit, voice: voice)
                 }
             }
-            if let terminal {
-                InputBar(terminal: terminal, voice: voice)
+            .environment(\.colorScheme, .dark)
+            if let visit { InputBar(visit: visit, voice: voice) }
+        }
+        .toolbar {
+            if let visit, visit.transcript != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { withAnimation(.snappy) { visit.toggle() } } label: {
+                        Label(reading ? "Show Terminal" : "Show Page", systemImage: reading ? "terminal" : "doc.plaintext")
+                    }
+                    .help(reading ? "Show the terminal (⌘R)" : "Show as a page (⌘R)")
+                }
             }
+            ToolbarItem(placement: .primaryAction) { newSession }
         }
         .onAppear { show() }
-        .onDisappear { terminal?.isVisible = false }
+        .onDisappear { visit?.end() }
+        .onChange(of: visit?.row?.transcript) { _, key in visit?.take(key) }
+        .onChange(of: visit?.draft) { visit?.wake() }
+        .onChange(of: visit?.terminalIsFree) { _, free in if free == true { visit?.takeTerminal() } }
+        .task(id: [visit.map(ObjectIdentifier.init), visit?.transcript, fleet.phase == .ready] as [AnyHashable]) { await visit?.follow() }
         // `exit`, then a new session of the same name: the selection stays the
         // same, so nothing else replaces the ended terminal.
         .onChange(of: selection.flatMap { fleet.info(for: $0)?.started }) { _, started in
-            if started != nil, case .ended? = terminal?.status { show() }
+            if started != nil, case .ended? = visit?.terminal.status { show() }
         }
         // A rename from the menu or another client: keep showing it.
-        .onChange(of: terminal?.ref) { _, ref in
+        .onChange(of: visit?.page) { _, ref in
             if let ref, ref != selection { selection = ref }
         }
         .onChange(of: fleet.phase) { _, phase in
-            if phase == .ready, let terminal, !terminal.isAttached, terminal.status != .ended(0) { fleet.reattach(terminal) }
+            if phase == .ready, let terminal = visit?.terminal, !terminal.isAttached, terminal.status != .ended(0) { fleet.reattach(terminal) }
         }
     }
 
     private func show() {
         guard let selection else { return }
-        terminal?.isVisible = false
-        let t = fleet.terminal(for: selection)
-        t.isVisible = true
-        t.view.onSwipe = step
-        terminal = t
+        let new = SessionVisit(selection, desk: fleet)
+        new.terminal.view.onSwipe = step
+        visit = new
     }
 
-    @ViewBuilder private func overlay(for terminal: SessionTerminal) -> some View {
+    @ViewBuilder private func overlay(for terminal: SessionTerminal, reading: Bool) -> some View {
         switch terminal.status {
         case .live:
-            if let size = terminal.sessionSize {
+            if let size = terminal.sessionSize, !reading {
                 VStack {
                     Spacer()
                     HStack {
@@ -462,6 +348,18 @@ struct TerminalScreen: View {
         case .ended(let code):
             Banner(text: "\(terminal.ref.name) ended\(code == 0 ? "" : " (exit \(code))")", button: nil) {}
         }
+    }
+}
+
+/// ⌘V over a page, also for a picture.
+private struct PasteKey: View {
+    let visit: SessionVisit
+
+    var body: some View {
+        Button("Paste") { visit.pasteKey() }
+            .keyboardShortcut("v")
+            .opacity(0)
+            .accessibilityHidden(true)
     }
 }
 
@@ -549,6 +447,7 @@ struct ETCommands: Commands {
     let fleet: Fleet
     @FocusedValue(\.windowActions) private var actions
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(Sidebar.byMachineKey) private var byMachine = false
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -567,30 +466,51 @@ struct ETCommands: Commands {
                 .keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Session") { actions?.step(-1) }
                 .keyboardShortcut("[", modifiers: [.command, .shift])
+            // As in the sidebar.
+            Menu("Go To") {
+                let rows = fleet.feed.listed(by: byMachine ? fleet.machines : nil).prefix(9)
+                ForEach(Array(zip(1..., rows)), id: \.1.id) { n, row in
+                    Button(row.displayTitle) { actions?.open(SessionRef(row)) }
+                        .keyboardShortcut(KeyEquivalent(Character("\(n)")))
+                }
+            }
+            .disabled(actions == nil)
             Divider()
+            let visit = actions?.selection.flatMap { fleet.terminals[$0]?.visit }
+            Button(visit?.isReading == true ? "Show Terminal" : "Show Page") { actions?.act(.page) }
+                .keyboardShortcut("r")
+                .disabled(visit?.transcript == nil)
             Button("Open in New Window") { if let ref = actions?.selection { openWindow(value: ref) } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(actions?.selection == nil)
-            Button("Rename…") { actions?.rename() }
+            Button("Message…") { actions?.act(.message) }
+                .disabled(actions?.selection.map { !fleet.feed.isOnBoard(machine: $0.machine, name: $0.name) } ?? true)
+            Button("Rename…") { actions?.act(.rename) }
                 .disabled(actions?.selection == nil)
             Button("Rename Machine…") { actions?.renameMachine() }
                 .disabled(actions?.selection == nil)
-            Button("Rename on Machine…") { actions?.renameOnMachine() }
+            Button("Rename on Machine…") { actions?.act(.renameOnMachine) }
                 .disabled(actions?.selection == nil)
             Button("Fit to Window") {
                 if let ref = actions?.selection { fleet.terminals[ref]?.fitToWindow() }
             }
             .disabled(actions?.selection == nil)
             Divider()
-            Button("End Session…") { actions?.end() }
+            Button("End Session…") { actions?.act(.end) }
                 .disabled(actions?.selection == nil)
             Divider()
-            Button("Refresh") { Task { await fleet.refreshMachines() } }
-                .keyboardShortcut("r")
+            Button("Refresh") {
+                Task {
+                    await fleet.refreshMachines()
+                    await fleet.newsInSession()
+                }
+            }
+            .keyboardShortcut("r", modifiers: [.command, .option])
             Button("Reconnect") { fleet.connect() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
         }
         CommandGroup(after: .toolbar) {
+            Toggle("Sessions by Machine", isOn: $byMachine)
             Button("Bigger") { resizeFont(by: 1) }.keyboardShortcut("+")
             Button("Smaller") { resizeFont(by: -1) }.keyboardShortcut("-")
             Button("Actual Size") { setFont(13) }.keyboardShortcut("0")

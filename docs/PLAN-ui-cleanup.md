@@ -39,8 +39,8 @@ terminal.
 2. **Destinations vs actions.** Places you go (Board, Agents, Logbook, Files, Browser) are grouped; settings live in Settings; the session's own actions stay by the session.
 3. **Dev info out of the chrome.** Build label and connection path go to the menu footer.
 4. **One toast at a time**, one style, highest priority wins: connection > bell > summary > upload > notice.
-5. **Same layout on iPad and Mac**: sidebar open → no tabs; sidebar hidden → tabs.
-6. **One list of agents**: the Board (U8). Since PLAN-focus P1 (Dec 22, 2026) it is Home; the Board's list goes in P5.
+5. **Same layout on iPad and Mac**: Home as the sidebar, no tabs (PLAN-focus D7, Dec 24, 2026). Before that, tabs with the sidebar hidden.
+6. **One list of agents**: Home (PLAN-focus P1, Dec 22, 2026). Before that, the Board (U8); its list is gone on the Mac too since D7.
 
 ## 3. Changes
 
@@ -54,7 +54,7 @@ terminal.
 | U6 | Machines screen: machines with no sessions on one line; the tmux row moves to ⋯ | DONE |
 | U7 | Titles without Claude's status glyph (`Manymux.cleanTitle`), iOS and Mac | DONE |
 | M1 | Mac sidebar: Board, Agents and Logbook rows at the top, with their counts; no toolbar icons for them | DONE |
-| M2 | Mac: tab row only with the sidebar hidden | DONE |
+| M2 | Mac: tab row only with the sidebar hidden | DONE; gone since PLAN-focus D7 |
 | M3 | Mac: Agents in its own window (⌘⇧A), like Board and Logbook | DONE |
 | M4 | Mac: Files section collapsible, closed by default; no "No sessions" rows | DONE |
 | U8 | Board takes in Agents (owner's yes): agent rows get model and context, agents with no Board hook are listed too, a Usage section has each login's 5h and weekly meters; Board → Usage has resets, machines, what works. The Agents screen, ⋯ → Agents, the Mac's Agents row and window (⌘⇧A) are gone; the Mac's Board row has the fullest 5h meter | DONE |

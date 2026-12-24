@@ -5,10 +5,14 @@ import Observation
 import UserNotifications
 
 /// A session on a machine, as windows and the sidebar address it.
-struct SessionRef: Hashable, Codable, Sendable {
+struct SessionRef: Hashable, Codable, Sendable, Identifiable {
     var machine: String
     var name: String
     var id: String { machine + "/" + name }
+}
+
+extension SessionRef {
+    init(_ row: AgentFeed.Row) { self.init(machine: row.machine, name: row.name) }
 }
 
 extension NicknameTarget {
@@ -16,14 +20,13 @@ extension NicknameTarget {
 }
 
 /// App-wide state: the paired hub, every machine's sessions, and the
-/// attached terminals. The manymux half of the iOS app's SessionController,
-/// without tmux (PLAN-mac §3).
+/// attached terminals: what SessionController is on iOS (PLAN-mac §3).
 ///
 /// Routing is the same as on iOS: the hub and the network's machines answer
 /// for themselves (`machine: nil` on their own connection); machines the hub
 /// reaches by ssh go through the hub by name.
 @MainActor @Observable
-final class Fleet {
+final class Fleet: AgentDesk {
     enum Phase: Equatable {
         case unpaired
         case connecting(String)
@@ -33,12 +36,30 @@ final class Fleet {
 
     private(set) var hub: ServerConfig?
     private(set) var phase: Phase = .unpaired
-    private(set) var machines: [MmMachine] = []
+    private(set) var machines: [MmMachine] = [] {
+        didSet {
+            for machine in machines where machine.error == nil && !machine.connecting {
+                reader.keep(machine.sessions.map(\.name), on: machine.name)
+            }
+            rerank()
+        }
+    }
+    /// Every session, ranked by who needs the owner: the sidebar.
+    @ObservationIgnored private(set) lazy var feed = AgentFeed(logbook: logbook, archive: { [weak self] in self?.archiveHost() },
+                                                               log: { [weak self] in self?.log.add($0) })
+    @ObservationIgnored private(set) lazy var logbook = Logbook(
+        archive: { [weak self] in self?.archiveHost() }, hosts: { [weak self] in self?.directHosts() ?? [:] },
+        log: { [weak self] in self?.log.add($0) })
+    /// Which sessions show as a page, and the messages being written there.
+    let reader = Reader()
+    /// The first news of the agents is here, or late: the list can show.
+    @ObservationIgnored private var ranked = false
     private(set) var network: NetInfo?
     private(set) var hubName: String?
     /// A short message at the bottom of the window (spawn failed, bell…).
     private(set) var notice: String?
-    /// A session to show (a tapped notification); the front window takes it.
+    /// A session to show (a tapped notification, an agent that has moved on);
+    /// the front window takes it.
     var requestedRef: SessionRef?
     /// File sends in progress, and finished machine sends still showing
     /// their paths (PLAN-files F5).
@@ -88,7 +109,18 @@ final class Fleet {
             MainActor.assumeIsolated { self?.wokeUp() }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.holdOnlyWhileUsed() }
+            MainActor.assumeIsolated {
+                self?.holdOnlyWhileUsed()
+                Task { await self?.newsInSession() }
+            }
+        }
+        for name in [NSApplication.didResignActiveNotification, NSApplication.willTerminateNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    for terminal in self.terminals.values { if let visit = terminal.visit { self.left(visit.page) } }
+                }
+            }
         }
         if hub != nil { connect() }
     }
@@ -194,8 +226,15 @@ final class Fleet {
         // Give the network machines a moment, so the first list has them; a
         // late one joins it when it connects (scheduleRefresh).
         await waitForMachines()
+        // The list opens in the right order: up to a second for the first
+        // news of the agents.
+        let asked = Date()
+        Task { await newsInSession() }
         await refreshMachines()
+        while !feed.loaded, Date().timeIntervalSince(asked) < 1 { try? await Task.sleep(for: .milliseconds(50)) }
         guard hubHost === host else { return }
+        ranked = true
+        rerank()
         phase = .ready
         reconnectAttempt = 0
         tasks.append(Task { [weak self] in
@@ -208,6 +247,14 @@ final class Fleet {
                 try? await Task.sleep(for: .seconds(30))
                 guard let self, !Task.isCancelled, self.hubHost === host else { return }
                 await self.refreshMachines()
+            }
+        })
+        // The agents' news, while a window is on the screen.
+        tasks.append(Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, !Task.isCancelled, self.hubHost === host else { return }
+                if self.isOnScreen { await self.newsInSession() }
             }
         })
         // While E.T. is the front app and in use, the machines send no
@@ -276,6 +323,12 @@ final class Fleet {
     /// meanwhile.
     private func isFirstConnect(_ machine: String) -> Bool {
         mmConnecting.contains(machine) && mmHostErrors[machine] == nil
+    }
+
+    func direct(_ machine: String) throws -> IrohHost {
+        let (host, hop) = try route(machine)
+        guard hop == nil else { throw HostError.other("\(machine) is not in the etd network") }
+        return host
     }
 
     /// Every machine with its own connection (hub and network machines),
@@ -430,6 +483,9 @@ final class Fleet {
                     self.mmHostNames[name] = hostName
                     self.mmHostErrors[name] = nil
                     self.startEvents(host, machine: name)
+                    for terminal in self.terminals.values where terminal.ref.machine == name && terminal.isVisible && !terminal.isAttached {
+                        self.reattach(terminal)
+                    }
                     self.tasks.append(Task { [weak self] in
                         let error = await host.waitClosed()
                         guard let self, self.mmHosts[name] === host else { return }
@@ -628,11 +684,11 @@ final class Fleet {
     /// is in the background, a notice while it's in front.
     private func notify(_ ref: SessionRef, title: String) {
         if NSApp.isActive {
-            flash("\(ref.id) needs you")
+            flash("\(feed.row(machine: ref.machine, name: ref.name)?.displayTitle ?? ref.id) needs you")
             return
         }
         let content = UNMutableNotificationContent()
-        content.title = ref.id
+        content.title = feed.row(machine: ref.machine, name: ref.name)?.displayTitle ?? ref.id
         content.body = title.isEmpty ? "Needs you" : title
         content.userInfo = ["machine": ref.machine, "session": ref.name]
         content.sound = .default
@@ -648,6 +704,43 @@ final class Fleet {
         }
     }
 
+    // MARK: - The list (docs/PLAN-focus.md §3.1)
+
+    private var isOnScreen: Bool {
+        #if DEBUG
+        if DebugHooks.offscreenWindow != nil { return true }
+        #endif
+        return NSApp.occlusionState.contains(.visible)
+    }
+
+    func rerank() {
+        if ranked { feed.update(machines) }
+    }
+
+    func newsInSession() async {
+        await feed.refresh()
+        rerank()
+    }
+
+    /// The session leaves the screen: what it said so far is read.
+    func left(_ ref: SessionRef) {
+        feed.markOpened(machine: ref.machine, name: ref.name)
+        rerank()
+    }
+
+    /// In the front window.
+    func show(machine: String, name: String) { requestedRef = SessionRef(machine: machine, name: name) }
+
+    /// Who else has it open: not this app.
+    func others(_ row: AgentFeed.Row) -> Int {
+        max(0, row.attached - (terminals[SessionRef(row)]?.isAttached == true ? 1 : 0))
+    }
+
+    /// Names that dictation should know.
+    var spokenNames: [String] {
+        Array(Set(["claude", "tmux", "git", "ssh"] + machines.flatMap { [$0.name] + $0.sessions.map(\.name) }))
+    }
+
     // MARK: - Terminals
 
     /// The terminal for a session, attached. Older terminals beyond
@@ -660,9 +753,9 @@ final class Fleet {
         }()
         recent.removeAll { $0 == ref }
         recent.append(ref)
-        while recent.count > Self.keepAttached {
-            let old = recent.removeFirst()
-            if let t = terminals[old], !t.isVisible { t.detach() }
+        // One on the screen stays, also when it is the oldest.
+        while recent.count > Self.keepAttached, let i = recent.firstIndex(where: { $0 != ref && terminals[$0]?.isVisible != true }) {
+            terminals[recent.remove(at: i)]?.detach()
         }
         if !terminal.isAttached, phase == .ready { reattach(terminal) }
         return terminal
@@ -717,9 +810,11 @@ final class Fleet {
     }
 
     func renamed(_ ref: SessionRef, to name: String) {
+        reader.renamed(ref.name, to: name, on: ref.machine)
         guard let terminal = terminals.removeValue(forKey: ref) else { return }
         var new = ref
         new.name = name
+        terminal.renamed(to: name)
         terminals[new] = terminal
         recent = recent.map { $0 == ref ? new : $0 }
         scheduleRefresh(ref.machine)
@@ -743,7 +838,7 @@ final class Fleet {
     }
 
     func rename(_ ref: SessionRef, to newName: String) {
-        let newName = newName.trimmingCharacters(in: .whitespaces)
+        let newName = Manymux.sessionName(newName)
         guard !newName.isEmpty, newName != ref.name else { return }
         if let terminal = terminals[ref], terminal.isAttached {
             terminal.rename(to: newName)
@@ -753,6 +848,7 @@ final class Fleet {
             do {
                 let (host, api) = try route(ref.machine)
                 try await host.mmRename(machine: api, name: ref.name, to: newName)
+                renamed(ref, to: newName)
             } catch {
                 flash("Rename failed: \(Self.describe(error))")
             }

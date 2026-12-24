@@ -197,11 +197,6 @@ final class Agents {
 
     // MARK: - Lookups
 
-    /// Every live agent that has a terminal.
-    var running: [Agent] {
-        machines.flatMap(\.agents).filter { !$0.isOrphan }
-    }
-
     /// The logins shown: all but the hidden ones.
     var accounts: [AccountUsage] {
         allAccounts.filter { !hidden.contains($0.id) }

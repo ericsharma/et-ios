@@ -10,6 +10,7 @@ struct ETMacApp: App {
     @State private var files: SharedFiles
     @State private var logbook: Logbook
     @State private var agents: Agents
+    @Environment(\.openWindow) private var openWindow
 
     init() {
         let fleet = Fleet()
@@ -21,7 +22,7 @@ struct ETMacApp: App {
         AppDelegate.setup = setup
         let files = SharedFiles(hosts: { fleet.directHosts() }, log: { fleet.log.add($0) })
         _files = State(initialValue: files)
-        let logbook = Logbook(archive: { fleet.archiveHost() }, hosts: { fleet.directHosts() }, log: { fleet.log.add($0) })
+        let logbook = fleet.logbook
         _logbook = State(initialValue: logbook)
         let agents = Agents(hosts: { fleet.directHosts() }, log: { fleet.log.add($0) })
         _agents = State(initialValue: agents)
@@ -107,6 +108,7 @@ struct ETMacApp: App {
 
     private func started() {
         AppDelegate.fleet = fleet
+        AppDelegate.openWindow = openWindow
         if !AppDelegate.setupStarted {
             AppDelegate.setupStarted = true
             setup.start()
@@ -118,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     @MainActor static weak var fleet: Fleet?
     @MainActor static var setupStarted = false
     @MainActor static weak var setup: Setup?
+    @MainActor static var openWindow: OpenWindowAction?
 
     /// Dock drops, Finder Open With and et:// links. Several files come in
     /// one call (onOpenURL would see only the first).
@@ -148,7 +151,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let ref = SessionRef(machine: machine, name: session)
         await MainActor.run {
             NSApp.activate()
-            AppDelegate.fleet?.requestedRef = ref
+            guard let fleet = AppDelegate.fleet else { return }
+            // None yet: the tap has started the app, and its first window
+            // takes the request.
+            guard let openWindow = AppDelegate.openWindow else { return fleet.requestedRef = ref }
+            showInMainWindow(ref, fleet: fleet, openWindow: openWindow)
         }
     }
 }
