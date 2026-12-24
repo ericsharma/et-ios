@@ -30,12 +30,6 @@ struct ReadView<Host: PageHost>: View {
 
     private var row: AgentFeed.Row? { host.row }
 
-    /// What the screen shows of the page.
-    private struct Place: Equatable {
-        var top: CGFloat
-        var isEnd: Bool
-    }
-
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -56,13 +50,11 @@ struct ReadView<Host: PageHost>: View {
             }
             .contentMargins(.top, 14, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Place.self) { geometry in
-                Place(top: geometry.visibleRect.minY, isEnd: geometry.visibleRect.maxY >= geometry.contentSize.height - 80)
+            .onScrollGeometryChange(for: ScrollPlace.self) { geometry in
+                ScrollPlace(top: geometry.visibleRect.minY, bottom: geometry.visibleRect.maxY, height: geometry.contentSize.height)
             } action: { old, new in
                 if atEnd != new.isEnd { atEnd = new.isEnd }
-                // Only the reader goes up. New text moves the end, and the
-                // keyboard moves the lower side.
-                if new.isEnd { follows = true } else if new.top < old.top { follows = false }
+                follows = new.follows(follows, from: old)
             }
             #if os(iOS)
             .gesture(TwoFingerSwipe { host.swipe(next: $0) })

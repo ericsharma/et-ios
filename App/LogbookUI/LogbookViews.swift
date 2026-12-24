@@ -207,11 +207,14 @@ struct LogbookTranscriptView: View {
                         .id(turn.id)
                     }
                     Color.clear.frame(height: 1).id("end")
-                        .onAppear { atBottom = true }
-                        .onDisappear { atBottom = false }
                 }
                 .padding(14)
                 .padding(.trailing, signals.isEmpty ? 0 : 8)
+            }
+            .onScrollGeometryChange(for: ScrollPlace.self) { geometry in
+                ScrollPlace(top: geometry.visibleRect.minY, bottom: geometry.visibleRect.maxY, height: geometry.contentSize.height)
+            } action: { old, new in
+                atBottom = new.follows(atBottom, from: old)
             }
             .overlay(alignment: .trailing) {
                 LogbookFrictionStrip(turns: transcript.turns.map(\.id), signals: signals) { jump = $0 }
