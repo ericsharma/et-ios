@@ -12,6 +12,9 @@ struct ReadView: View {
     /// The terminal under it shows a menu.
     @State private var menu = false
     @State private var atEnd = true
+    /// The page moves with what comes: it is at the end, or was there until
+    /// new text came.
+    @State private var follows = true
     @State private var placed = false
     @FocusState private var writing: Bool
 
@@ -23,6 +26,12 @@ struct ReadView: View {
     }
 
     private var row: AgentFeed.Row? { session.row(for: page) }
+
+    /// What the screen shows of the page.
+    private struct Place: Equatable {
+        var top: CGFloat
+        var isEnd: Bool
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -42,13 +51,21 @@ struct ReadView: View {
             }
             .contentMargins(.top, 14, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.visibleRect.maxY >= geometry.contentSize.height - 80
-            } action: { _, end in atEnd = end }
+            .onScrollGeometryChange(for: Place.self) { geometry in
+                Place(top: geometry.visibleRect.minY, isEnd: geometry.visibleRect.maxY >= geometry.contentSize.height - 80)
+            } action: { old, new in
+                if atEnd != new.isEnd { atEnd = new.isEnd }
+                // Only the reader goes up. New text moves the end, and the
+                // keyboard moves the lower side.
+                if new.isEnd { follows = true } else if new.top < old.top { follows = false }
+            }
             .gesture(TwoFingerSwipe { session.switchWindow(next: $0) })
             .overlay(alignment: .bottom) {
                 if !atEnd {
-                    Button { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } label: {
+                    Button {
+                        follows = true
+                        withAnimation { proxy.scrollTo("end", anchor: .bottom) }
+                    } label: {
                         Image(systemName: "arrow.down").font(.body.weight(.semibold))
                             .frame(width: 40, height: 40)
                             .background(.ultraThinMaterial, in: Circle())
@@ -65,10 +82,10 @@ struct ReadView: View {
                 placed = true
                 show(proxy, animated: false)
             }
-            // News: follow it only if the reader is at the end. A finished
+            // News: follow it only if the reader was at the end. A finished
             // answer moves once.
             .onChange(of: read.turns.last) { old, new in
-                guard let old, atEnd, !(old.id == new?.id && old.ended) else { return }
+                guard let old, follows, !(old.id == new?.id && old.ended) else { return }
                 show(proxy, animated: true)
             }
             .onChange(of: read.pending) { _, text in if text != nil { show(proxy, animated: true) } }
@@ -108,12 +125,10 @@ struct ReadView: View {
         Task { @MainActor in
             // After the layout.
             try? await Task.sleep(for: .milliseconds(30))
+            let start = turn?.ended == true && read.pending == nil ? text : nil
+            follows = start == nil || atEnd
             withAnimation(animated ? .snappy : nil) {
-                if turn?.ended == true, read.pending == nil, let text {
-                    proxy.scrollTo(text, anchor: .top)
-                } else {
-                    proxy.scrollTo("end", anchor: .bottom)
-                }
+                if let start { proxy.scrollTo(start, anchor: .top) } else { proxy.scrollTo("end", anchor: .bottom) }
             }
         }
     }
@@ -407,7 +422,11 @@ struct TwoFingerSwipe: UIGestureRecognizerRepresentable {
     let action: (Bool) -> Void
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        /// With the scroll view's, but not with a button's: a swipe that
+        /// crosses "Yes" must not press it.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer
+        }
     }
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }

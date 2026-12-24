@@ -154,12 +154,13 @@ final class AgentFeed {
     /// Ranks the sessions the machines list now.
     func update(_ machines: [MmMachine], now: Date = .now) {
         guard !hold else { return }
-        // One live transcript per session: the newest (an ended agent can
-        // leave one behind under the same name).
-        var live: [String: LogbookSession] = [:]
-        for session in logbook.sessions where session.isLive && !session.mmSession.isEmpty {
+        // The newest transcript under a session's name decides, also if it
+        // has ended: an older one can still say "idle".
+        var newest: [String: LogbookSession] = [:]
+        for session in logbook.sessions where !session.mmSession.isEmpty {
             let id = session.key.machine + "/" + session.mmSession
-            if live[id].map({ $0.last < session.last }) ?? true { live[id] = session }
+            if let known = newest[id], (known.last, known.isLive ? 1 : 0) >= (session.last, session.isLive ? 1 : 0) { continue }
+            newest[id] = session
         }
         var facts: [AgentFacts] = []
         var made: [String: Row] = [:]
@@ -168,7 +169,11 @@ final class AgentFeed {
             for info in machine.sessions {
                 let id = machine.name + "/" + info.name
                 guard made[id] == nil else { continue }
-                let session = live[id], agent = boardAgents[id]
+                let started = info.started > 0 ? Date(timeIntervalSince1970: Double(info.started)) : nil
+                let session = newest[id].flatMap {
+                    $0.isLive && SessionTranscript.belongs(last: $0.last, started: started, command: info.command) ? $0 : nil
+                }
+                let agent = boardAgents[id]
                 let profile = AgentProfile.matching(command: info.command, name: info.name, title: info.title)
                 let active: Date
                 if let session {
