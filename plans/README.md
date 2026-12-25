@@ -11,6 +11,13 @@ they run on the Mac mini.
 |------|-------|----------|--------|------------|--------|
 | 001 | [E.T. is ready at once, also when a machine is asleep](001-start-without-sleeping-machines.md) | P1 | S | — | DONE |
 | 002 | [A composed message is sent, or it stays on the screen](002-keep-composed-text.md) | P1 | S | 001 | DONE |
+| 003 | [Unified deep-link graph across Home, Board, Logbook, Terminal, Push, and Mac](003-unified-deep-link-graph.md) | P1 | M | #304 (Board #308) | TODO |
+| 004 | [Universal agent plumbing (finish PLAN-multi-agent M2)](004-universal-agent-plumbing.md) | P1 | L | #304, etd #289 (Board #309) | TODO |
+| 005 | [Autopilot Control Plane 2.0 & peer hub failover](005-autopilot-control-plane-2.md) | P2 | L | #304, 003/#308 (Board #312) | TODO |
+| 006 | [Bidirectional context & file flow (Files Phase 2 + URL/text share)](006-bidirectional-context-and-files-phase-2.md) | P2 | M–L | #304, etd #288 (Board #310) | TODO |
+| 007 | [Mac command-center parity (MenuBarExtra, Sparkle, revoke/relay UI & missing tools)](007-mac-command-center-parity.md) | P2 | L | #304, 004/#309 (Board #313) | TODO |
+| 008 | [Reading, search & terminal essentials (Find, font size, iPad split, App Store-safe Select Mode)](008-reading-search-and-terminal-essentials.md) | P2 | L | #304 (Board #311) | TODO |
+| 009 | [Logbook full-text search, bug fixes & friction-to-action flywheel](009-logbook-search-and-flywheel.md) | P2 | M–L | #304, 003/#308, etd #286 (Board #314) | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line reason)
 
@@ -19,13 +26,21 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - 002 comes after 001: both change `App/Sources/SessionController.swift`.
 - Make one app release for both, together with the `Vendor/etd` update to
   v0.0.36 (Board #83).
+- 003–009 were added on 2026-12-25 (against `7affb90`) for work **after the
+  next release** (`#304` TestFlight build 202612251251 rollout; update `--after`
+  if held for a later release tag).
+- 005 and 009 build on 003's `AppRoute` deep links.
+- 007 shares 004's Logbook-backed `Copilot`.
+- 004 Phase B waits on `etd` `#289`, 006 waits on `etd` `#288` (Phase B also
+  needs `etd` Files Phase 2 G1), and 009 Phase B waits on `etd` `#286`.
 
 ## Found, not planned yet
 
 - `SessionController.swift:638`: the chosen key row is saved by session name
-  only, so two machines with a session of the same name share it.
+  only, so two machines with a session of the same name share it. (Fixed in
+  `PresetChoices.swift`, Board #197.)
 - The phone connects only through its hub. The other machines cannot stand in
-  when the hub is off.
+  when the hub is off. (Planned in 005.)
 
 ## Findings considered and rejected
 
