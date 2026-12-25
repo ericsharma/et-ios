@@ -17,4 +17,10 @@ public struct PresetChoices<Preset> {
     public mutating func choose(_ preset: Preset, machine: String, name: String) {
         chosen[machine + "/" + name] = preset
     }
+
+    /// The session keeps the row it had, also one chosen by its old name alone.
+    public mutating func rename(machine: String, from name: String, to new: String) {
+        chosen[machine + "/" + new] = preset(machine: machine, name: name)
+        chosen[machine + "/" + name] = nil
+    }
 }

@@ -849,6 +849,16 @@ final class SessionController {
     func setPreset(_ preset: KeyPreset, for page: WindowPage) {
         guard let link = page.mm else { return }
         presetChoices.choose(preset, machine: link.machine, name: page.name)
+        savePresets()
+    }
+
+    /// A renamed session keeps its key row.
+    private func presetRenamed(_ name: String, to new: String, on machine: String) {
+        presetChoices.rename(machine: machine, from: name, to: new)
+        savePresets()
+    }
+
+    private func savePresets() {
         UserDefaults.standard.set(presetChoices.chosen.mapValues(\.rawValue), forKey: presetKey)
     }
 
@@ -1859,6 +1869,7 @@ extension SessionController {
             if let name {
                 log.add("Renamed \(link.name) → \(name)")
                 reader.renamed(link.name, to: name, on: link.machine)
+                presetRenamed(link.name, to: name, on: link.machine)
                 mmPages[link.machine + "/" + link.name] = nil
                 link.name = name
                 page.name = name
@@ -2022,6 +2033,7 @@ extension SessionController {
                 let (host, api) = try route(machine)
                 try await host.mmRename(machine: api, name: name, to: newName)
                 reader.renamed(name, to: newName, on: machine)
+                presetRenamed(name, to: newName, on: machine)
             } catch {
                 flash("Rename failed: \(Self.describeMm(error))")
             }
