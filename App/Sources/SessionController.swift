@@ -925,7 +925,7 @@ final class SessionController {
             if let discard = payload.discard { _ = try? await connection.run(discard) }
             throw error
         }
-        var script = payload.setup + "set --; k=; m=; "
+        var script = payload.setup + "k=; m=; "
         if SummarySettings.isConfigured {
             // Set in the app.
             script += "u=\(Shell.quote(SummarySettings.url)); "
@@ -947,10 +947,10 @@ final class SessionController {
                 "[ -n \"$k\" ] || { echo ET_KEY_CMD_FAILED; \"$c\" 2>&1 | tail -n 3; exit 4; }; fi; "
         }
         // Model names are plain [A-Za-z0-9._-], safe inside sed.
-        script += "[ -n \"$k\" ] && set -- -H \"Authorization: Bearer $k\"; " +
+        script += Shell.bearerFile +
             "\(payload.feed) | " +
             "sed \"s/__ET_MODEL__/$m/\" | " +
-            "curl -sS -m 120 -H 'Content-Type: application/json' \"$@\" -d @- \"$u\""
+            "curl -sS -m 120 -H 'Content-Type: application/json' -H \"@$h\" -d @- \"$u\"; c=$?; rm -f \"$h\"; exit $c"
         let started = Date()
         let (output, code) = try await connection.run(script)
         try Task.checkCancellation()
@@ -1033,14 +1033,14 @@ final class SessionController {
             "voice": VoiceSettings.voice, "response_format": "mp3",
         ]
         let payload = try JSONSerialization.data(withJSONObject: body).base64EncodedString()
-        let script = "set --; u=; k=; for f in \"${XDG_CONFIG_HOME:-$HOME/.config}/et/summary.env\" /run/secrets/rendered/et-summary.env; do " +
+        let script = "u=; k=; for f in \"${XDG_CONFIG_HOME:-$HOME/.config}/et/summary.env\" /run/secrets/rendered/et-summary.env; do " +
             "[ -r \"$f\" ] || continue; u=$(sed -n 's/^ET_TTS_URL=//p' \"$f\" | head -1); " +
             "k=$(sed -n 's/^ET_TTS_KEY=//p' \"$f\" | head -1); [ -n \"$k\" ] || k=$(sed -n 's/^ET_SUMMARY_KEY=//p' \"$f\" | head -1); " +
             "[ -n \"$u\" ] && break; done; " +
             "[ -n \"$u\" ] || { echo ET_NO_TTS_CONFIG; exit 3; }; " +
-            "[ -n \"$k\" ] && set -- -H \"Authorization: Bearer $k\"; t=$(mktemp) || exit 4; " +
-            "printf %s \(Shell.quote(payload)) | base64 -d | curl -sSf -m 60 -H 'Content-Type: application/json' \"$@\" -d @- -o \"$t\" \"$u\" " +
-            "&& base64 < \"$t\"; c=$?; rm -f \"$t\"; exit $c"
+            Shell.bearerFile + "t=$(mktemp) || exit 4; " +
+            "printf %s \(Shell.quote(payload)) | base64 -d | curl -sSf -m 60 -H 'Content-Type: application/json' -H \"@$h\" -d @- -o \"$t\" \"$u\" " +
+            "&& base64 < \"$t\"; c=$?; rm -f \"$t\" \"$h\"; exit $c"
         let started = Date()
         let (output, code) = try await connection.run(script)
         try Task.checkCancellation()

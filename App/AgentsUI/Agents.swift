@@ -575,7 +575,10 @@ final class Agents {
     if [ -n "$token" ] && [ -n "$SKIP_CLAUDE_USAGE" ]; then
       usage='{}'
     elif [ -n "$token" ]; then
-      usage=$(curl -s -m 8 https://api.anthropic.com/api/oauth/usage -H "Authorization: Bearer $token" -H "anthropic-beta: oauth-2025-04-20" |
+      # Tokens go to curl on standard input: in its arguments ps shows them
+      # to every account on the machine (Board #207).
+      usage=$(printf 'Authorization: Bearer %s\n' "$token" |
+        curl -s -m 8 https://api.anthropic.com/api/oauth/usage -H @- -H "anthropic-beta: oauth-2025-04-20" |
         jq -c 'if type == "object" and has("five_hour") then {limits: [to_entries[] | select((.key | test("^(five_hour|seven_day)")) and (.value | type) == "object" and .value.utilization != null) | {name: .key, percent: .value.utilization, resets: .value.resets_at}]} else {error: (.error.message? // "no usage answer"), rateLimited: (.error.type? == "rate_limit_error")} end' 2>/dev/null)
       [ -n "$usage" ] || usage='{"error":"usage request failed"}'
     fi
@@ -612,8 +615,9 @@ final class Agents {
       elif [ -z "$SKIP_AGY_QUOTA" ]; then
         t=$(jq -r '.token.access_token // empty' "$f" 2>/dev/null)
         project=$(cat ~/.gemini/antigravity-cli/cache/default_project_id.txt 2>/dev/null)
-        quota=$(curl -s -m 8 -X POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary \
-          -H "Authorization: Bearer $t" -H "Content-Type: application/json" \
+        quota=$(printf 'Authorization: Bearer %s\n' "$t" |
+          curl -s -m 8 -X POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary \
+          -H @- -H "Content-Type: application/json" \
           -H "User-Agent: antigravity/hub/2.9.1 $(uname -s | tr A-Z a-z)/$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" \
           -d "{\"project\":\"${project:-default-cli-project}\"}" |
           jq -c '(.response // .) as $r | if ($r.groups | type) == "array" then {limits: [$r.groups[].buckets[] | select(.remainingFraction != null) | {name: .bucketId, percent: ((1 - .remainingFraction) * 100), resets: .resetTime}]} elif .error.code? == 401 then {error: "Antigravity CLI login expired: open agy here to renew it"} else {error: (.error.message? // "no quota answer"), rateLimited: (.error.code? == 429)} end' 2>/dev/null)
@@ -645,13 +649,13 @@ final class Agents {
       quota='{}'
       if [ -z "$SKIP_GROK_USAGE" ]; then
         t=$(jq -r 'to_entries[0].value.key // empty' ~/.grok/auth.json 2>/dev/null)
-        quota=$(curl -s -m 8 "https://cli-chat-proxy.grok.com/v1/billing?format=credits" -H "Authorization: Bearer $t" \
+        quota=$(printf 'Authorization: Bearer %s\n' "$t" | curl -s -m 8 "https://cli-chat-proxy.grok.com/v1/billing?format=credits" -H @- \
           -H "x-xai-token-auth: xai-grok-cli" -H "accept: application/json" -w '\n%{http_code}' |
           jq -R -s -c 'split("\n") as $p | ($p[-1] | tonumber? // 0) as $code | ($p[:-1] | join("\n") | fromjson? // {}) as $b |
             if $b.config.currentPeriod.type? == "USAGE_PERIOD_TYPE_WEEKLY" then {limits: [{name: "grok-weekly", percent: ($b.config.creditUsagePercent // 0), resets: $b.config.billingPeriodEnd}]}
             elif $code == 401 then {error: "Grok login expired: open grok here to renew it"}
             else {error: ($b.error.message? // $b.message? // "no usage answer (HTTP \($code))"), rateLimited: ($code == 429)} end' 2>/dev/null)
-        gplan=$(curl -s -m 8 "https://cli-chat-proxy.grok.com/v1/settings" -H "Authorization: Bearer $t" -H "x-xai-token-auth: xai-grok-cli" |
+        gplan=$(printf 'Authorization: Bearer %s\n' "$t" | curl -s -m 8 "https://cli-chat-proxy.grok.com/v1/settings" -H @- -H "x-xai-token-auth: xai-grok-cli" |
           jq -r '.subscription_tier_display // empty' 2>/dev/null)
         unset t
         [ -n "$quota" ] || quota='{"error":"usage request failed"}'

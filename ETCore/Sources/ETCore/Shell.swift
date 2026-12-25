@@ -12,4 +12,11 @@ public enum Shell {
         guard path.hasPrefix("~/") else { return quote(path) }
         return "\"$HOME\"/" + quote(String(path.dropFirst(2)))
     }
+
+    /// For a script with a key in `$k`: writes `Authorization: Bearer $k` to
+    /// a new file only the owner reads, `"$h"`, for curl's `-H "@$h"` (an
+    /// empty file without a key). In curl's arguments the key is in the
+    /// process list, where every account on the machine reads it (Board
+    /// #207). The script deletes `"$h"` after curl.
+    public static let bearerFile = "h=$(mktemp) || exit 1; [ -z \"$k\" ] || printf 'Authorization: Bearer %s\\n' \"$k\" > \"$h\"; "
 }
