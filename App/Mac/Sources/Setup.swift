@@ -136,7 +136,13 @@ final class Setup {
     private func install(_ cli: EtdCLI) async {
         stage = .working("Making this Mac a machine…")
         await ensureAgent()
-        guard Self.agent.status == .enabled else { return }
+        guard Self.agent.status == .enabled else {
+            // needsApproval: waitForApproval goes on. Else registering failed.
+            if stage != .needsApproval {
+                stage = .failed("macOS didn't turn on E.T.'s login item (\(Self.describe(Self.agent.status))). Open System Settings → General → Login Items, turn E.T. on, then Try Again.")
+            }
+            return
+        }
         guard await startEtd(cli) else {
             // needsApproval: the other login item asked; waitForApproval goes on.
             if stage != .needsApproval {
@@ -290,7 +296,13 @@ final class Setup {
 
     /// The network, then the app's own pairing.
     private func afterEtd(_ cli: EtdCLI) async {
-        guard let status = try? await Self.offMain({ try cli.status() }) else { return }
+        let status: EtdStatus
+        do {
+            status = try await Self.offMain { try cli.status() }
+        } catch {
+            stage = .failed("Couldn't ask etd: \(error)")
+            return
+        }
         self.status = status
         if status.isAlone && manager == .app {
             stage = .chooseNetwork
@@ -329,7 +341,13 @@ final class Setup {
         guard let cli else { return }
         Task {
             stage = .working("Creating the network…")
-            guard let status = try? await Self.offMain({ try cli.status() }) else { return }
+            let status: EtdStatus
+            do {
+                status = try await Self.offMain { try cli.status() }
+            } catch {
+                stage = .failed("Couldn't ask etd: \(error)")
+                return
+            }
             await pairApp(cli, status: status)
             if case .failed = stage { return }
             phoneInvite = try? await Self.offMain { try cli.invite(machine: false) }
