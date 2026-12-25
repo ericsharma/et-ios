@@ -19,5 +19,6 @@ let package = Package(
             dependencies: ["ETCore"],
             resources: [.copy("Fixtures")]
         ),
+        .testTarget(name: "ETOnboardingTests", dependencies: ["ETOnboarding"]),
     ]
 )

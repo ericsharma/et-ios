@@ -253,20 +253,22 @@ public enum Onboarding {
         "\(machine) app"
     }
 
-    /// etd's error from a failed join, in plain words (§4.3).
+    /// etd's error from a failed join, in plain words (§4.3). etd's own
+    /// phrases; "reach the inviting machine" first, as its "Caused by:" lines
+    /// may hold any words.
     public static func explainJoinFailure(_ output: String) -> String {
         let text = output.lowercased()
-        if text.contains("phone or tablet") {
+        if text.contains("reach the inviting machine") {
+            return "The machine that made the link didn't answer. Is it on?"
+        }
+        if text.contains("for a phone or tablet") {
             return "This link is for a phone. Make one with `etd invite --machine`."
         }
-        if text.contains("expired") {
-            return "The link expired (links last 10 minutes). Make a new one."
+        if text.contains("wrong, used, or expired") {
+            return "The link is wrong, already used, or expired (links last 10 minutes). Make a new one."
         }
-        if text.contains("used") || text.contains("unknown invite") || text.contains("refused") {
-            return "The link was already used. Make a new one."
-        }
-        if text.contains("unreachable") || text.contains("timed out") || text.contains("connect") {
-            return "The machine that made the link didn't answer. Is it on?"
+        if text.contains("too many tries") {
+            return "Too many tries. Wait a minute, then try again."
         }
         return output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
