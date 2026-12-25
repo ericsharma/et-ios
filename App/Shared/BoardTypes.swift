@@ -30,6 +30,17 @@ struct BoardNote: Decodable, Hashable, Sendable {
     var by: BoardWho
     var at: UInt64
     var text: String
+    /// From a shell on this machine, not confirmed in the app (Board #236).
+    var shell: String? = nil
+
+    var saidBy: String { boardSaidBy(by, shell: shell) }
+}
+
+/// Who wrote a note or message, in words (etd `said_by`, Board #236). By
+/// `you` from a shell, it is no approval: an agent can do that too.
+func boardSaidBy(_ who: BoardWho, shell: String?) -> String {
+    guard let shell, !shell.isEmpty else { return who }
+    return "a shell on \(shell), not confirmed"
 }
 
 /// Who started a child agent (Board #119, etd `et-proto/src/children.rs`).
@@ -93,6 +104,10 @@ struct BoardMessage: Decodable, Identifiable, Hashable, Sendable {
     var text: String
     var at: UInt64
     var read: UInt64?
+    /// As `BoardNote.shell`.
+    var shell: String? = nil
+
+    var saidBy: String { boardSaidBy(from, shell: shell) }
 }
 
 struct BoardAgent: Decodable, Identifiable, Hashable, Sendable {
@@ -191,8 +206,13 @@ struct AutopilotSummary: Decodable, Hashable, Sendable {
 /// the app (PLAN-autopilot §4.1, etd 079d3cd). Expires after 10 minutes.
 struct BoardConfirm: Decodable, Hashable, Sendable, Identifiable {
     var id: UInt32
-    /// "start #12 on trigkey (from a shell on mac-mini)".
+    /// "start #12 on trigkey (from a shell on mac-mini)": one line; a long
+    /// text in it is cut to 80 characters and "(+N more chars)".
     var what: String
+    /// The whole text of a message, revision, reason or note, with its
+    /// lines, when `what` cuts it (etd 40441d7, Board #237). Absent: `what`
+    /// has all of it.
+    var text: String? = nil
     /// Seconds since 1970.
     var asked: UInt64
 }

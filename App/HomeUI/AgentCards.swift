@@ -243,7 +243,8 @@ struct ConfirmCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             CardHead(title: "Confirm a change", age: boardAgo(confirm.asked))
-            Text(confirm.what).font(.headline).foregroundStyle(.primary)
+            Text(confirm.what).font(.headline).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            if let text = confirm.text, !text.isEmpty { ConfirmText(text: text) }
             CardButtons(main: "Confirm", other: "Deny", onMain: { await answer(.confirm(confirm.id, yes: true)) },
                         onOther: { await answer(.confirm(confirm.id, yes: false)) })
         }

@@ -713,8 +713,8 @@ private struct TaskPage: View {
 
     /// Notes and messages, oldest first.
     private func thread(_ task: BoardTask) -> [Line] {
-        let notes = (task.notes ?? []).map { Line(by: $0.by, at: $0.at, text: $0.text) }
-        let said = messages.map { Line(by: "\($0.from) → \($0.to)", at: $0.at, text: $0.text) }
+        let notes = (task.notes ?? []).map { Line(by: $0.saidBy, at: $0.at, text: $0.text) }
+        let said = messages.map { Line(by: "\($0.saidBy) → \($0.to)", at: $0.at, text: $0.text) }
         return (notes + said).sorted { $0.at < $1.at }
     }
 }
@@ -1015,7 +1015,8 @@ private struct CheckoutRow: View {
 
 // MARK: - Rows
 
-/// A change a shell asked for: what, how long ago, Deny and Confirm.
+/// A change a shell asked for: what, its whole text, how long ago, Deny and
+/// Confirm.
 private struct ConfirmRow: View {
     let confirm: BoardConfirm
     let answer: (Bool) async -> Void
@@ -1023,7 +1024,8 @@ private struct ConfirmRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(confirm.what).lineLimit(3)
+            Text(confirm.what).fixedSize(horizontal: false, vertical: true)
+            if let text = confirm.text, !text.isEmpty { ConfirmText(text: text) }
             HStack {
                 Text("asked \(boardAgo(confirm.asked))").font(.caption).foregroundStyle(.secondary)
                 Spacer()
@@ -1087,7 +1089,7 @@ private struct MessageRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(message.from)\(message.task.map { " · #\($0)" } ?? "") · \(boardAgo(message.at))")
+            Text("\(message.saidBy)\(message.task.map { " · #\($0)" } ?? "") · \(boardAgo(message.at))")
                 .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             BoardText(text: message.text)
         }
