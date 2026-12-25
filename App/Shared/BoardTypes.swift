@@ -36,7 +36,7 @@ struct BoardNote: Decodable, Hashable, Sendable {
     var saidBy: String { boardSaidBy(by, shell: shell) }
 }
 
-/// Who wrote a note or message, in words (etd `said_by`, Board #236). By
+/// Who wrote a note or message, or added a task, in words (etd `said_by`, Board #236). By
 /// `you` from a shell, it is no approval: an agent can do that too.
 func boardSaidBy(_ who: BoardWho, shell: String?) -> String {
     guard let shell, !shell.isEmpty else { return who }
@@ -79,11 +79,15 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     var needs: [String]? = nil
     /// Set on a child agent's task.
     var parent: BoardParent? = nil
+    /// As `BoardNote.shell`: a shell added it (Board #300).
+    var shell: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs, parent
+        case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs, parent, shell
         case forWho = "for"
     }
+
+    var saidBy: String { boardSaidBy(by, shell: shell) }
 
     var parentTask: UInt32? { parent?.task }
     /// A child whose parent is still there: its answer is the parent's.

@@ -701,7 +701,7 @@ private struct TaskPage: View {
         parts.append("for \(task.forWho)")
         if let project = task.project, !project.isEmpty { parts.append(project) }
         if let needs = task.needs, !needs.isEmpty { parts.append("needs " + needs.joined(separator: ", ")) }
-        parts.append("from \(task.by), \(boardAgo(task.created))")
+        parts.append("from \(task.saidBy), \(boardAgo(task.created))")
         return parts.joined(separator: " · ")
     }
 
