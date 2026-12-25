@@ -34,7 +34,9 @@ printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sf -X POST -H @- -H 'Conten
 python3 -c "import json,sys,base64; d=json.load(open(sys.argv[1])); open(sys.argv[2],'wb').write(base64.b64decode(d['data']['attributes']['certificateContent'])); print('Certificate:', d['data']['attributes']['name'], d['data']['id'])" "$WORK/cert.json" "$WORK/cert.cer"
 
 openssl x509 -inform der -in "$WORK/cert.cer" -out "$WORK/cert.pem"
-openssl pkcs12 -export -legacy -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -out "$WORK/id.p12" -passout "file:$PASS_FILE"
+# OpenSSL 3 needs -legacy for a .p12 the keychain reads; LibreSSL has no such flag.
+LEGACY=$(openssl pkcs12 -help 2>&1 | grep -q -- -legacy && echo -legacy || true)
+openssl pkcs12 -export $LEGACY -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -out "$WORK/id.p12" -passout "file:$PASS_FILE"
 
 sec create-keychain -p "$PASS" "$KC"
 security set-keychain-settings "$KC"   # no auto-lock timeout
