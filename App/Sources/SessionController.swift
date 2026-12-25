@@ -2068,7 +2068,8 @@ extension SessionController {
             if machine.name == hubName {
                 endpoint = (hubId, server.irohRelayURL)
             } else if let member = networkMachines.first(where: { $0.name == machine.name }) {
-                endpoint = (member.endpointId, nil)
+                // The relay the app connects it with (connectMember), Board #195.
+                endpoint = (member.endpointId, member.relayUrls.first)
             } else {
                 return nil // reached by ssh through the hub: no sendFiles there
             }
