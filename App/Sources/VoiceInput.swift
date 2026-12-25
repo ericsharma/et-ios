@@ -1,4 +1,5 @@
 import AVFoundation
+import ETCore
 import Observation
 import Speech
 import UIKit
@@ -43,6 +44,7 @@ final class VoiceInput {
     @ObservationIgnored private var task: SFSpeechRecognitionTask?
     /// Bumped per recognition task, so late callbacks from an old task are ignored.
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var restarts = RecognitionRestarts()
     @ObservationIgnored private var finalResult: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var safetyStop: Task<Void, Never>?
     /// The owner's hand-over, from `start`, for a stop without a tap.
@@ -65,6 +67,7 @@ final class VoiceInput {
         text = ""
         committed = ""
         current = ""
+        restarts = RecognitionRestarts()
         guard await Self.requestPermissions() else {
             error = "E.T. needs Microphone and Speech Recognition access. Turn them on in Settings → E.T."
             return
@@ -172,16 +175,19 @@ final class VoiceInput {
         sink.set(request)
         generation += 1
         let generation = generation
-        task = recognizer.recognitionTask(with: request, resultHandler: Self.resultHandler { [weak self] transcript, isFinal, ended in
+        restarts.start(at: Date())
+        task = recognizer.recognitionTask(with: request, resultHandler: Self.resultHandler { [weak self] transcript, isFinal, failure in
             Task { @MainActor in
-                self?.update(generation: generation, transcript: transcript, isFinal: isFinal, ended: ended)
+                self?.update(generation: generation, transcript: transcript, isFinal: isFinal, failure: failure)
             }
         })
     }
 
-    private func update(generation: Int, transcript: String?, isFinal: Bool, ended: Bool) {
+    /// `failure`: the recognition ended with this error.
+    private func update(generation: Int, transcript: String?, isFinal: Bool, failure: String?) {
         guard generation == self.generation else { return }
         if let transcript {
+            if !transcript.isEmpty { restarts.heard() }
             // The recognizer sometimes starts over within one task after a
             // pause; keep what it had instead of letting it vanish.
             if !current.isEmpty, transcript.count < current.count / 2,
@@ -193,18 +199,26 @@ final class VoiceInput {
         if isFinal { commit() }
         text = [committed, current].filter { !$0.isEmpty }.joined(separator: " ")
 
-        guard ended else { return }
+        guard isFinal || failure != nil else { return }
         switch state {
         case .listening:
             // Ended by a pause or the length limit; keep listening.
             commit()
-            startRecognition()
+            if restarts.ended(at: Date()) { return startRecognition() }
+            gaveUp(failure)
         case .stopping:
             finalResult?.resume()
             finalResult = nil
         case .idle:
             break
         }
+    }
+
+    /// Each recognition ends at once with no words (RecognitionRestarts):
+    /// stop with the words heard so far, and say why.
+    private func gaveUp(_ failure: String?) {
+        error = "Dictation stopped: speech recognition doesn't work now" + (failure.map { " (\($0))" } ?? "") + ". Try again later."
+        Task { await finish() }
     }
 
     private func commit() {
@@ -271,11 +285,10 @@ final class VoiceInput {
     }
 
     nonisolated private static func resultHandler(
-        _ update: @escaping @Sendable (_ transcript: String?, _ isFinal: Bool, _ ended: Bool) -> Void
+        _ update: @escaping @Sendable (_ transcript: String?, _ isFinal: Bool, _ failure: String?) -> Void
     ) -> (SFSpeechRecognitionResult?, (any Error)?) -> Void {
         { result, error in
-            let isFinal = result?.isFinal == true
-            update(result?.bestTranscription.formattedString, isFinal, isFinal || error != nil)
+            update(result?.bestTranscription.formattedString, result?.isFinal == true, error?.localizedDescription)
         }
     }
 
