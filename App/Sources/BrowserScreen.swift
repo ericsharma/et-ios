@@ -329,7 +329,7 @@ final class LanBrowser {
             let port = try await proxy.start()
             guard current?.name == machine.name else { proxy.stop(); return }
             self.proxy = proxy
-            webView = makeWebView(machine: machine.name, port: port)
+            webView = makeWebView(machine: machine.name, port: port, login: proxy.login)
             log("Browser: \(machine.name) through 127.0.0.1:\(port)")
             if let page {
                 showingPages = false
@@ -340,10 +340,12 @@ final class LanBrowser {
         }
     }
 
-    private func makeWebView(machine: String, port: UInt16) -> WKWebView {
+    private func makeWebView(machine: String, port: UInt16, login: ProxyLogin) -> WKWebView {
         let store = WKWebsiteDataStore(forIdentifier: Self.storeID(machine))
         if let port = NWEndpoint.Port(rawValue: port) {
-            store.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: .hostPort(host: .ipv4(.loopback), port: port))]
+            let proxy = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: .ipv4(.loopback), port: port))
+            proxy.applyCredential(username: login.user, password: login.password)
+            store.proxyConfigurations = [proxy]
         }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store

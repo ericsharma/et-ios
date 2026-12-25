@@ -1,3 +1,4 @@
+import ETCore
 import Foundation
 import Network
 import Synchronization
@@ -8,10 +9,13 @@ import Synchronization
 /// from image.tmdb.org, …) go out directly from the phone, as in any
 /// browser. `CONNECT host:port` becomes a tunnel; a plain
 /// `GET http://host/…` is sent on with its path only and
-/// `Connection: close`, one request per connection.
+/// `Connection: close`, one request per connection. A request without
+/// `login` gets a 407 (Board #208).
 final class LanProxy: Sendable {
     typealias Open = @Sendable (_ host: String, _ port: UInt16) async throws -> LanPipe
 
+    /// For the web view's ProxyConfiguration; new for each proxy.
+    let login = ProxyLogin()
     private let listener: NWListener
     private let open: Open
     private let log: @Sendable (String) -> Void
@@ -90,6 +94,11 @@ final class LanProxy: Sendable {
         while ProxyRequest.headEnd(head) == nil {
             guard head.count < 64 * 1024, let chunk = try await connection.receiveChunk() else { return }
             head.append(chunk)
+        }
+        // Another app on the phone has no login.
+        guard let end = ProxyRequest.headEnd(head), login.accepts(head[..<end.lowerBound]) else {
+            try await connection.sendData(ProxyLogin.challenge)
+            return
         }
         guard let request = ProxyRequest(head) else {
             try await connection.sendData(ProxyRequest.answer(400, "E.T. cannot read this request."))
@@ -261,7 +270,8 @@ struct ProxyRequest: Equatable {
         let upgrade = lines.contains { $0.lowercased().hasPrefix("upgrade:") }
         var headers = lines.filter {
             let name = $0.lowercased()
-            return !name.hasPrefix("proxy-connection:") && (upgrade || !name.hasPrefix("connection:"))
+            return !name.hasPrefix("proxy-connection:") && !name.hasPrefix("proxy-authorization:")
+                && (upgrade || !name.hasPrefix("connection:"))
         }
         if !upgrade { headers.append("Connection: close") }
         let rewritten = ([method + " " + path + " " + version] + headers).joined(separator: "\r\n") + "\r\n\r\n"
