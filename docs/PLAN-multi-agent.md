@@ -148,7 +148,7 @@ Agents                 trigkey     gmktec     mac-mini
 Tap a "·": what is missing and how to turn it on (Copy).
 ```
 
-**Session page** — the header shows the mark next to the title. Key wheel set, bracketed paste and `@path` dictation follow the profile. Long-press ⋯ still changes the key set (remembered per session name, as today).
+**Session page** — the header shows the mark next to the title. Key wheel set, bracketed paste and `@path` dictation follow the profile. Long-press ⋯ still changes the key set (remembered per session: machine and name, Board #197).
 
 **Logbook** — filter chips at the top (All · Claude · Codex · Gemini · Grok, only agents that have sessions). Each session shows its mark. Report cards mix agents: "Codex on trigkey migrates the store; Claude on mac-mini updates the app."
 

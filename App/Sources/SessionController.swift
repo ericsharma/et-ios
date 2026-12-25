@@ -173,8 +173,8 @@ final class SessionController {
     private(set) var bellBanner: WindowPage?
     /// True between an unexpected disconnect and the next successful attach.
     private(set) var isReconnecting = false
-    /// Key-row presets the user picked, by window name (SPEC §5.4).
-    private var presetChoices: [String: KeyPreset] = [:]
+    /// Key-row presets the user picked, by machine and session (SPEC §5.4).
+    private var presetChoices = PresetChoices<KeyPreset>()
 
     @ObservationIgnored let log: DebugLog
     /// The hub: the etd this server names.
@@ -257,7 +257,7 @@ final class SessionController {
         self.log = log
         self.pairedAt = pairedAt
         if let saved = UserDefaults.standard.dictionary(forKey: presetKey) as? [String: String] {
-            presetChoices = saved.compactMapValues(KeyPreset.init(rawValue:))
+            presetChoices = PresetChoices(saved.compactMapValues(KeyPreset.init(rawValue:)))
         }
     }
 
@@ -829,7 +829,9 @@ final class SessionController {
     /// The chosen key set, else the profile of the agent that runs there
     /// (PLAN-multi-agent): its keys, paste, `@path` and prompts.
     func preset(for page: WindowPage) -> KeyPreset {
-        if let chosen = presetChoices[page.name] { return chosen }
+        if let link = page.mm, let chosen = presetChoices.preset(machine: link.machine, name: page.name) {
+            return chosen
+        }
         return agent(for: page).map(KeyPreset.init(profile:)) ?? .shell
     }
 
@@ -845,8 +847,9 @@ final class SessionController {
     }
 
     func setPreset(_ preset: KeyPreset, for page: WindowPage) {
-        presetChoices[page.name] = preset
-        UserDefaults.standard.set(presetChoices.mapValues(\.rawValue), forKey: presetKey)
+        guard let link = page.mm else { return }
+        presetChoices.choose(preset, machine: link.machine, name: page.name)
+        UserDefaults.standard.set(presetChoices.chosen.mapValues(\.rawValue), forKey: presetKey)
     }
 
     // MARK: - Input and size
