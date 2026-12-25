@@ -32,6 +32,32 @@ struct BoardText: View {
     }
 }
 
+/// The whole text of a change that waits for Confirm (`BoardConfirm.text`),
+/// to read before Confirm. Plain, not Markdown: a link shows where it goes,
+/// and nothing hides. A long one opens with "Show all".
+struct ConfirmText: View {
+    let text: String
+    @State private var all = false
+
+    private var long: Bool { text.count > 400 || text.split(separator: "\n", omittingEmptySubsequences: false).count > 8 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: text).font(.callout).lineLimit(all || !long ? nil : 8)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            if long {
+                // Borderless: in a List row it takes only its own taps.
+                Button(all ? "Show less" : "Show all \(text.count) characters") { all.toggle() }
+                    .font(.caption).buttonStyle(.borderless)
+            }
+        }
+    }
+}
+
 enum BoardBlock: Equatable {
     case prose(String)
     case code(String)
