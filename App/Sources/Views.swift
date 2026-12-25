@@ -257,7 +257,7 @@ struct SessionView: View {
         }
         .sheet(item: $session.composeRequest) { request in
             ComposeSheet(session: session, page: request.page, text: request.text,
-                         dictated: request.dictated ? request.text : nil)
+                         dictated: request.dictated ? request.text : nil, fromDraft: request.fromDraft)
         }
         .sheet(item: Binding(get: { session.state == .connected ? model.incomingFile : nil },
                              set: { if $0 == nil { model.incomingFile = nil } })) { file in
@@ -811,7 +811,7 @@ struct ShortcutKeys: View {
             }
             Button("New session") { session.showNewWindow = true }.keyboardShortcut("t", modifiers: .command)
             Button("Compose") {
-                if let page = session.currentWindow { session.composeRequest = ComposeRequest(page: page, text: "") }
+                if let page = session.currentWindow { session.composeRequest = .draft(of: page, in: session) }
             }.keyboardShortcut("k", modifiers: .command)
             Button("Page or terminal") {
                 if let page = session.currentWindow, page.transcript != nil { session.setReading(!session.isReading(page), page) }

@@ -13,6 +13,14 @@ struct ComposeRequest: Identifiable {
     /// The text came from dictation (the editor offers to learn names
     /// the user corrects).
     var dictated = false
+    /// The text is the page's draft: a send clears it, page or terminal.
+    var fromDraft = false
+
+    /// The page's draft, in both modes (Board #213): a reply kept after the
+    /// agent moved on is there when the session opens at its terminal.
+    @MainActor static func draft(of page: WindowPage, in session: SessionController) -> ComposeRequest {
+        ComposeRequest(page: page, text: session.reader.draft(of: page), fromDraft: true)
+    }
 }
 
 /// One manymux session shown as a page.

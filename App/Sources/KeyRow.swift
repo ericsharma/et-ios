@@ -181,7 +181,7 @@ struct KeyRow: View {
             HStack(spacing: 8) {
             barButton(systemName: "square.and.pencil", active: false) {
                 session.keyWheelOpen = false
-                session.composeRequest = ComposeRequest(page: page, text: session.isReading(page) ? session.reader.draft(of: page) : "")
+                session.composeRequest = .draft(of: page, in: session)
             }
             barButton(systemName: "text.cursor", active: false) {
                 session.enterSelectMode(page, initial: nil)
@@ -413,6 +413,8 @@ struct ComposeSheet: View {
     @State var text: String
     /// The dictated text as it arrived, to learn names the user fixes.
     var dictated: String? = nil
+    /// The text is the page's draft.
+    var fromDraft = false
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
     @State private var suggestions: [VocabTerm] = []
@@ -592,7 +594,11 @@ struct ComposeSheet: View {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             return
         }
-        if session.isReading(page) { session.reader.sent(text, from: page, transcript: pressEnter ? page.transcript : nil) }
+        if session.isReading(page) {
+            session.reader.sent(text, from: page, transcript: pressEnter ? page.transcript : nil)
+        } else if fromDraft {
+            session.reader.sent(text, from: page, transcript: nil)
+        }
         dismiss()
     }
 }
