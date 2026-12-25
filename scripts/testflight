@@ -8,6 +8,8 @@ set -eu
 cd "$(dirname "$0")/../App"
 . ../scripts/asc.env
 ../scripts/unlock-signing
+# xcodegen is Homebrew's; an agent's shell may not have it on PATH.
+export PATH="/opt/homebrew/bin:$PATH"
 
 BUILD=$(date -u +%Y%m%d%H%M)
 # Shown in the app's header; "-dirty" if built with uncommitted changes.
