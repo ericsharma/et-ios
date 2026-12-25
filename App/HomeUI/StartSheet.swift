@@ -29,7 +29,7 @@ struct StartSheet: View {
     @FocusState private var typing: Bool
     /// The agent of the last start.
     @AppStorage(StartSheet.agentKey) private var agent = "claude"
-    @AppStorage(SkipPermissionsToggle.key) private var skipping = ""
+    @AppStorage(SkipPermissionsToggle.key) private var asking = ""
 
     static let agentKey = "start.agent"
     /// So many projects before "more".
@@ -259,7 +259,7 @@ struct StartSheet: View {
         await prompt.finish()
         do {
             let command = AgentLaunch.command(agent: profile.id, launch: profile.launch, prompt: prompt.text,
-                                              skipPermissions: SkipPermissionsToggle.skips(profile.id, in: skipping))
+                                              skipPermissions: SkipPermissionsToggle.skips(profile.id, asking: asking))
             let name = try await desk.start(on: place.machine, folder: place.folder, command: command, name: nil)
             opened(place.machine, name)
             store.didStart(project, on: place.machine)
@@ -299,12 +299,12 @@ struct SpawnSheet: View {
     @State private var error: String?
     @FocusState private var typing: Bool
     @AppStorage(StartSheet.agentKey) private var agent = "claude"
-    @AppStorage(SkipPermissionsToggle.key) private var skipping = ""
+    @AppStorage(SkipPermissionsToggle.key) private var asking = ""
 
     private var arguments: [String] {
         guard case .agent(let id) = choice else { return choice.launch ?? Manymux.splitCommand(command) }
         return AgentLaunch.command(agent: id, launch: choice.launch ?? [], prompt: prompt.text,
-                                   skipPermissions: SkipPermissionsToggle.skips(id, in: skipping))
+                                   skipPermissions: SkipPermissionsToggle.skips(id, asking: asking))
     }
 
     var body: some View {
@@ -406,23 +406,24 @@ struct SpawnSheet: View {
 }
 
 /// For an agent that can run every tool without asking (Antigravity CLI's
-/// `--dangerously-skip-permissions`). This device keeps it for each agent.
+/// `--dangerously-skip-permissions`): on, until it is turned off here. This
+/// device keeps it for each agent.
 struct SkipPermissionsToggle: View {
     let agent: String
-    /// The agents that skip, with a space between them.
-    @AppStorage(Self.key) private var skipping = ""
+    /// The agents where it is off, with a space between them.
+    @AppStorage(Self.key) private var asking = ""
 
-    static let key = "start.skipPermissions"
+    static let key = "start.askPermissions"
 
-    static func skips(_ agent: String, in skipping: String) -> Bool {
-        skipping.split(separator: " ").contains { $0 == agent }
+    static func skips(_ agent: String, asking: String) -> Bool {
+        !asking.split(separator: " ").contains { $0 == agent }
     }
 
     var body: some View {
         if AgentLaunch.canSkipPermissions(agent: agent) {
-            Toggle(isOn: Binding(get: { Self.skips(agent, in: skipping) }, set: { on in
-                let others = skipping.split(separator: " ").map(String.init).filter { $0 != agent }
-                skipping = (others + (on ? [agent] : [])).joined(separator: " ")
+            Toggle(isOn: Binding(get: { Self.skips(agent, asking: asking) }, set: { on in
+                let others = asking.split(separator: " ").map(String.init).filter { $0 != agent }
+                asking = (others + (on ? [] : [agent])).joined(separator: " ")
             })) {
                 Text("Skip permissions")
                 Text("It runs every tool without asking.")
