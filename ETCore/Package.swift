@@ -20,5 +20,8 @@ let package = Package(
             resources: [.copy("Fixtures")]
         ),
         .testTarget(name: "ETOnboardingTests", dependencies: ["ETOnboarding"]),
+        /// The app's types for etd's JSON (links to App/Shared) read etd's own
+        /// examples (Vendor/etd, Board #307).
+        .testTarget(name: "AppTypesTests"),
     ]
 )

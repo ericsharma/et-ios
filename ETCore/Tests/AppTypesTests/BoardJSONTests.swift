@@ -1,0 +1,121 @@
+import Foundation
+import Testing
+
+/// Values, not only that it decodes: most fields are optional, so a wrong
+/// name gives nil and no error.
+@Suite struct BoardJSONTests {
+    private func reply(_ kind: String) throws -> BoardReply {
+        let replies = try JSONDecoder().decode([BoardReply].self, from: Data(EtdJSON.text("board").utf8))
+        return try #require(replies.first { $0.reply == kind }, "no \(kind) in board.json")
+    }
+
+    /// Task 7 of the examples has every field.
+    private func check(_ task: BoardTask) {
+        #expect(task.id == 7)
+        #expect(task.title == "Fix the build")
+        #expect(task.body == "It fails on **main**.")
+        #expect(task.project == "etd")
+        #expect(task.forWho == "anyone")
+        #expect(task.status.state == "doing")
+        #expect(task.status.by == "hub/task-7")
+        #expect(task.status.since == 1_766_650_005)
+        #expect(task.by == "you")
+        #expect(task.created == 1_766_650_000)
+        #expect(task.updated == 1_766_650_060)
+        #expect(task.refs == ["docs/PLAN.md#M1"])
+        #expect(task.notes == [BoardNote(by: "hub/task-7", at: 1_766_650_009, text: "Found it.", shell: "laptop")])
+        #expect(task.auto == true)
+        #expect(task.priority == true)
+        #expect(task.branch == "task/7")
+        #expect(task.needs == ["macos", "xcode"])
+        #expect(task.parent == BoardParent(by: "hub/main", task: 3, ended: true))
+        #expect(task.shell == "laptop")
+        #expect(task.saidBy == "a shell on laptop, not confirmed")
+    }
+
+    private func check(_ messages: [BoardMessage]?) {
+        #expect(messages == [BoardMessage(id: 4, from: "you", to: "hub/task-7", task: 7, text: "Use Rust 1.99.",
+                                          at: 1_766_650_000, read: 1_766_650_001, shell: "laptop")])
+    }
+
+    @Test func overview() throws {
+        let reply = try reply("overview")
+        let mine = try #require(reply.forYou?.first)
+        #expect(mine.id == 1)
+        // The app added it: no shell.
+        #expect(mine.saidBy == "you")
+        let review = try #require(reply.review?.first)
+        #expect(review.id == 2)
+        #expect(review.status.delivery == "Branch task/7, tests pass.")
+        #expect(review.status.at == 1_766_650_000)
+        #expect(reply.confirms == [BoardConfirm(id: 1, what: "Autopilot on (from a shell on laptop)",
+                                                text: "Every line of it.", asked: 1_766_650_000)])
+        #expect(reply.autopilot == AutopilotSummary(on: true, running: 1, free: 2))
+        #expect(reply.open == 5)
+        #expect(reply.unread == 2)
+        let agent = try #require(reply.agents?.first)
+        #expect(agent.name == "hub/task-7")
+        #expect(agent.machine == "hub")
+        #expect(agent.session == "task-7")
+        #expect(agent.project == "etd")
+        #expect(agent.seen == 1_766_650_000)
+        #expect(agent.state == "working")
+        #expect(agent.doing.map(\.id) == [7])
+        #expect(agent.doing.map(\.title) == ["Fix the build"])
+    }
+
+    @Test func autopilot() throws {
+        let reply = try reply("autopilot")
+        #expect(reply.on == true)
+        #expect(reply.machines == [AutopilotMachine(
+            machine: "hub", slots: 2, running: [7],
+            fiveHour: BoardUsage(used: 41.5, resets: 1_766_653_600), weekly: BoardUsage(used: 80, resets: 1_766_653_600),
+            pausedUntil: 1_766_653_600, why: "weekly limit", abilitiesText: "macOS, arm64")])
+        #expect(reply.approvals == [AutopilotApproval(id: 3, project: "etd", forWho: "anyone", perDay: 4,
+                                                      until: 1_766_736_400, usedToday: 1)])
+        #expect(reply.next == 8)
+        #expect(reply.nextWhy == "#8 needs xcode")
+    }
+
+    @Test func everyStatus() throws {
+        let tasks = try #require(try reply("tasks").tasks)
+        let byState = Dictionary(uniqueKeysWithValues: tasks.map { ($0.status.state, $0.status) })
+        // A state that etd adds shows here first.
+        #expect(Set(byState.keys) == ["open", "starting", "waiting", "doing", "review", "blocked", "done", "dropped"])
+        #expect(Set(byState.values.filter(\.closed).map(\.state)) == ["done", "dropped"])
+        #expect(Set(byState.values.filter(\.held).map(\.state)) == ["doing", "starting"])
+        #expect(byState["waiting"]?.waits == "starts when laptop is back")
+        #expect(byState["blocked"]?.why == "needs a login")
+        #expect(byState["starting"]?.by == "hub/task-7")
+    }
+
+    @Test func oneTask() throws {
+        let reply = try reply("task")
+        check(try #require(reply.task))
+        check(reply.messages)
+        #expect(reply.children == [BoardChild(id: 9, title: "Look at the log", state: "working")])
+    }
+
+    @Test func answersToAChange() throws {
+        check(try #require(try reply("changed").task))
+        check(try reply("inbox").messages)
+        #expect(try reply("told").wake == "typed into hub/task-7")
+        let started = try reply("started")
+        #expect(started.machine == "hub")
+        #expect(started.session == "task-7")
+        #expect(started.with == [8, 9])
+        #expect(try reply("error").error == "no task #99")
+    }
+
+    @Test func repositories() throws {
+        let repo = try #require(try reply("repos").repos?.first)
+        #expect(repo.name == "etd")
+        #expect(repo.origin == "github.com/me/etd")
+        #expect(repo.checkouts.map(\.state) == ["split", "unpushed", "changed", "off_origin", "blind", "behind", "level"])
+        #expect(repo.checkouts.first == BoardCheckout(
+            machine: "hub", name: "etd", state: "split", text: "what it is", why: "why not", seen: 1_766_650_000,
+            since: 1_766_649_940, agents: ["hub/task-7"], task: 7, fix: true))
+        #expect(repo.checkouts.filter(\.level).count == 1)
+        #expect(repo.checkouts.filter(\.blind).count == 1)
+    }
+}

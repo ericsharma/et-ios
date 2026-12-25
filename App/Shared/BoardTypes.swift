@@ -2,7 +2,9 @@ import Foundation
 
 /// The Board's JSON (etd `crates/et-proto/src/board.rs`, PLAN-board §6).
 /// Every field the app does not need is left out, and every optional field
-/// is optional here, so etd can add fields with no app change.
+/// is optional here, so etd can add fields with no app change. A wrong name
+/// gives nil and no error: ETCore's AppTypesTests read etd's own examples with
+/// these types, so this file imports only Foundation.
 
 /// `you`, `anyone`, or an agent `<machine>/<session>`.
 typealias BoardWho = String
@@ -399,16 +401,6 @@ enum BoardChange: Sendable {
         case .auto(let on): ["do": "auto", "on": on]
         case .priority(let on): ["do": "priority", "on": on]
         }
-    }
-}
-
-extension IrohHost {
-    /// One Board op; an `error` reply throws.
-    func board(_ op: BoardOp) async throws -> BoardReply {
-        let json = try await board(op.json)
-        let reply = try JSONDecoder().decode(BoardReply.self, from: Data(json.utf8))
-        if reply.reply == "error" { throw BoardError(message: reply.error ?? "The Board said no") }
-        return reply
     }
 }
 

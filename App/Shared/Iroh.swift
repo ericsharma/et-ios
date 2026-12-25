@@ -267,6 +267,14 @@ final class IrohHost: @unchecked Sendable {
         try await mapped { try await host.board(json: json) }
     }
 
+    /// One Board op; an `error` reply throws.
+    func board(_ op: BoardOp) async throws -> BoardReply {
+        let json = try await board(op.json)
+        let reply = try JSONDecoder().decode(BoardReply.self, from: Data(json.utf8))
+        if reply.reply == "error" { throw BoardError(message: reply.error ?? "The Board said no") }
+        return reply
+    }
+
     /// Types the owner's answer into an agent's session on this machine and
     /// sends it. False: the agent has moved on from the question `askID`,
     /// and nothing was typed.

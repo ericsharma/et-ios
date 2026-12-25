@@ -1,6 +1,8 @@
 import Foundation
 
 // The Logbook's app types (PLAN-logbook §4.5), so the views don't see EtLink.
+// ETCore's AppTypesTests read etd's own examples with them, so this file
+// imports only Foundation.
 
 /// A Claude transcript: its machine and Claude session id.
 struct LogbookKey: Hashable, Sendable, Codable {
