@@ -175,3 +175,17 @@ struct TranscriptTests {
         #expect(turns[1].reply == "Yes.")
     }
 }
+
+/// Where a followed transcript starts (Board #193).
+struct TranscriptStartTests {
+    @Test func wholeLinesEndAtTheOffset() {
+        #expect(Transcript.start(of: ["{}", "{\"a\":1}"], end: 111) == 100)
+    }
+
+    /// The file starts with one bad byte: 1 byte on disk, 3 once decoded.
+    @Test func aBrokenByteAtTheStartIsNoCrash() {
+        let decoded = String(decoding: [0xFF] + Array("{}".utf8), as: UTF8.self)
+        #expect(decoded.utf8.count == 5)
+        #expect(Transcript.start(of: [decoded], end: 4) == 0)
+    }
+}

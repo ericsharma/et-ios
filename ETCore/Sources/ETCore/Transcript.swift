@@ -86,6 +86,14 @@ public enum Transcript {
         return (path, text.split(separator: "\n").map(String.init))
     }
 
+    /// Where the first of `lines` starts in the file, from `end`, the byte
+    /// after the last. The archive decodes a broken byte as U+FFFD (3 bytes),
+    /// so near the start of the file the sum can pass `end`: 0 then.
+    public static func start(of lines: [String], end: UInt64) -> UInt64 {
+        let size = UInt64(lines.reduce(0) { $0 + $1.utf8.count + 1 })
+        return end > size ? end - size : 0
+    }
+
     /// The id of the turn `parse(lines:leading: true)` makes for replies
     /// whose prompt is before the first line.
     public static let leadingTurnID = "leading"

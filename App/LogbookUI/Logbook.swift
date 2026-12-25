@@ -485,7 +485,7 @@ final class LogbookTranscript {
                     guard !Task.isCancelled else { return }
                     // The archive starts at the next whole line: its offset is the real start.
                     if lines.isEmpty, chunk.lines.first != nil, chunk.offset >= startOffset {
-                        startOffset = chunk.offset - UInt64(chunk.lines.reduce(0) { $0 + $1.utf8.count + 1 })
+                        startOffset = Transcript.start(of: chunk.lines, end: chunk.offset)
                     }
                     lines += chunk.lines
                     next = chunk.offset
