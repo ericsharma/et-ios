@@ -22,7 +22,8 @@ openssl genrsa -out "$WORK/key.pem" 2048 2>/dev/null
 openssl req -new -key "$WORK/key.pem" -subj "/CN=E.T. mac-mini signing/O=Eric Sharma" -out "$WORK/csr.pem"
 CSR=$(sed '/-----/d' "$WORK/csr.pem" | tr -d '\n')
 TOKEN=$("$(dirname "$0")/asc-token")
-curl -sf -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+# The header on standard input: in curl's arguments ps shows the token.
+printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sf -X POST -H @- -H 'Content-Type: application/json' \
   https://api.appstoreconnect.apple.com/v1/certificates \
   -d "{\"data\":{\"type\":\"certificates\",\"attributes\":{\"certificateType\":\"DEVELOPMENT\",\"csrContent\":\"$CSR\"}}}" \
   > "$WORK/cert.json"
