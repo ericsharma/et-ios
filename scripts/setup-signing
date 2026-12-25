@@ -14,6 +14,10 @@ if [ -f "$KC" ]; then echo "Signing keychain exists: $KC"; exit 0; fi
 umask 077
 openssl rand -hex 24 > "$PASS_FILE"
 PASS=$(cat "$PASS_FILE")
+# security with the arguments on standard input (security -i reads its
+# commands there): in its arguments ps shows the keychain password to
+# every account on the Mac (et-ios Board #207).
+sec() { { printf '"%s" ' "$@"; echo; } | security -i; }
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -30,13 +34,13 @@ printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sf -X POST -H @- -H 'Conten
 python3 -c "import json,sys,base64; d=json.load(open(sys.argv[1])); open(sys.argv[2],'wb').write(base64.b64decode(d['data']['attributes']['certificateContent'])); print('Certificate:', d['data']['attributes']['name'], d['data']['id'])" "$WORK/cert.json" "$WORK/cert.cer"
 
 openssl x509 -inform der -in "$WORK/cert.cer" -out "$WORK/cert.pem"
-openssl pkcs12 -export -legacy -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -out "$WORK/id.p12" -passout "pass:$PASS"
+openssl pkcs12 -export -legacy -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -out "$WORK/id.p12" -passout "file:$PASS_FILE"
 
-security create-keychain -p "$PASS" "$KC"
+sec create-keychain -p "$PASS" "$KC"
 security set-keychain-settings "$KC"   # no auto-lock timeout
-security unlock-keychain -p "$PASS" "$KC"
-security import "$WORK/id.p12" -k "$KC" -P "$PASS" -T /usr/bin/codesign -T /usr/bin/security
-security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASS" "$KC" >/dev/null
+sec unlock-keychain -p "$PASS" "$KC"
+sec import "$WORK/id.p12" -k "$KC" -P "$PASS" -T /usr/bin/codesign -T /usr/bin/security
+sec set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASS" "$KC" >/dev/null
 curl -sf -o "$WORK/wwdr.cer" https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer
 security import "$WORK/wwdr.cer" -k "$KC" >/dev/null || true
 

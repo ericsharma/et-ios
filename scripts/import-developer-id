@@ -8,6 +8,10 @@ CER=$1
 DIR="$HOME/.appstoreconnect"
 KC="$HOME/Library/Keychains/et-signing.keychain-db"
 PASS=$(cat "$DIR/et-signing.pass")
+# security with the arguments on standard input (security -i reads its
+# commands there): in its arguments ps shows the keychain password to
+# every account on the Mac (et-ios Board #207).
+sec() { { printf '"%s" ' "$@"; echo; } | security -i; }
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 openssl x509 -inform der -in "$CER" -out "$WORK/cert.pem" 2>/dev/null || cp "$CER" "$WORK/cert.pem"
@@ -16,10 +20,10 @@ openssl x509 -inform der -in "$CER" -out "$WORK/cert.pem" 2>/dev/null || cp "$CE
   || { echo "This certificate wasn't made from ~/.appstoreconnect/devid's request." >&2; exit 1; }
 # OpenSSL 3 needs -legacy for a .p12 the keychain reads; LibreSSL has no such flag.
 LEGACY=$(openssl pkcs12 -help 2>&1 | grep -q -- -legacy && echo -legacy || true)
-openssl pkcs12 -export $LEGACY -inkey "$DIR/devid/key.pem" -in "$WORK/cert.pem" -out "$WORK/id.p12" -passout "pass:$PASS"
-security unlock-keychain -p "$PASS" "$KC"
-security import "$WORK/id.p12" -k "$KC" -P "$PASS" -T /usr/bin/codesign -T /usr/bin/security
-security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASS" "$KC" >/dev/null
+openssl pkcs12 -export $LEGACY -inkey "$DIR/devid/key.pem" -in "$WORK/cert.pem" -out "$WORK/id.p12" -passout "file:$DIR/et-signing.pass"
+sec unlock-keychain -p "$PASS" "$KC"
+sec import "$WORK/id.p12" -k "$KC" -P "$PASS" -T /usr/bin/codesign -T /usr/bin/security
+sec set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASS" "$KC" >/dev/null
 # Developer ID's intermediate (G2).
 curl -fsSL -o "$WORK/devid-g2.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
 security import "$WORK/devid-g2.cer" -k "$KC" >/dev/null 2>&1 || true

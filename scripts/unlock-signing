@@ -1,3 +1,6 @@
 #!/bin/sh
-# Unlocks the dedicated signing keychain before a headless build.
-security unlock-keychain -p "$(cat "$HOME/.appstoreconnect/et-signing.pass")" "$HOME/Library/Keychains/et-signing.keychain-db"
+# Unlocks the dedicated signing keychain before a headless build. The
+# password goes to security -i on standard input: in security's arguments
+# ps shows it to every account on the Mac (et-ios Board #207).
+printf 'unlock-keychain -p "%s" "%s"\n' "$(cat "$HOME/.appstoreconnect/et-signing.pass")" \
+  "$HOME/Library/Keychains/et-signing.keychain-db" | security -i
