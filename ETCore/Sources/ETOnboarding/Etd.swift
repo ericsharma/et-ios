@@ -36,8 +36,14 @@ public struct EtdCLI: Sendable {
         }
     }
 
+    /// After the time limit's SIGTERM: SIGKILL if etd still runs.
+    static let killWait: TimeInterval = 2
+    /// After etd ends: the end of its output, unless a child it left keeps
+    /// the pipe open.
+    static let readWait: TimeInterval = 2
+
     /// Runs `etd <arguments>`; stdout and stderr together. Throws on a
-    /// non-zero exit, with etd's own words.
+    /// non-zero exit, with etd's own words, and when `timeout` ends it.
     @discardableResult
     public func run(_ arguments: [String], timeout: TimeInterval = 60) throws -> String {
         let process = Process()
@@ -55,26 +61,45 @@ public struct EtdCLI: Sendable {
         process.standardError = pipe
         // Read while it runs: a full pipe would block etd.
         let collected = OutputBuffer()
+        let ended = DispatchSemaphore(value: 0)
         pipe.fileHandleForReading.readabilityHandler = { handle in
-            collected.append(handle.availableData)
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                // End of file: etd and all its children closed the pipe.
+                handle.readabilityHandler = nil
+                ended.signal()
+            } else {
+                collected.append(chunk)
+            }
         }
         try process.run()
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning {
-            if Date() > deadline {
-                process.terminate()
-                break
+        let timedOut = !Self.wait(for: process, until: Date().addingTimeInterval(timeout))
+        if timedOut {
+            process.terminate()
+            if !Self.wait(for: process, until: Date().addingTimeInterval(Self.killWait)) {
+                kill(process.processIdentifier, SIGKILL)
             }
-            Thread.sleep(forTimeInterval: 0.05)
         }
         process.waitUntilExit()
+        _ = ended.wait(timeout: .now() + Self.readWait)
         pipe.fileHandleForReading.readabilityHandler = nil
-        collected.append(pipe.fileHandleForReading.readDataToEndOfFile())
-        let output = collected.text
-        guard process.terminationStatus == 0 else {
+        var output = collected.text
+        if timedOut {
+            output += "etd \(arguments.first ?? "") didn't finish in \(Int(timeout)) s, so E.T. stopped it.\n"
+        }
+        guard !timedOut, process.terminationStatus == 0 else {
             throw Failure(command: "etd " + arguments.joined(separator: " "), status: process.terminationStatus, output: output)
         }
         return output
+    }
+
+    /// False if `process` still runs at `deadline`.
+    private static func wait(for process: Process, until deadline: Date) -> Bool {
+        while process.isRunning {
+            if Date() > deadline { return false }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return true
     }
 
     /// `etd status --json`.
