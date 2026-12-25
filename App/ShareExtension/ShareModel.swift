@@ -1,3 +1,4 @@
+import ETCore
 import Foundation
 import Observation
 import UniformTypeIdentifiers
@@ -47,8 +48,7 @@ final class ShareModel {
     private(set) var gone: String?
     private(set) var fraction: Double?
 
-    @ObservationIgnored private var host: IrohHost?
-    @ObservationIgnored private var hostFor: String?
+    @ObservationIgnored private var link = ReusedConnection<IrohHost>()
     /// `sessions` is the machine's answer, not the cache.
     @ObservationIgnored private var listed = false
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -168,8 +168,7 @@ final class ShareModel {
             do {
                 let host = try await IrohLink.shared.connect(endpointId: machine.endpointId, relayURL: machine.relayURL)
                 guard self.machine == machine else { return await host.close() }
-                self.host = host
-                hostFor = machine.name
+                link.keep(host, for: machine.name)
                 let live = try await host.mmList(machine: nil)
                 guard self.machine == machine else { return }
                 sessions = live.map { ShareStore.Session(name: $0.name, title: $0.title) }
@@ -200,13 +199,15 @@ final class ShareModel {
         let session = session
         let paths = files.map(\.path)
         task = Task {
+            var used: IrohHost?
             do {
                 let host: IrohHost
-                if let current = self.host, hostFor == machine.name {
+                if let current = link.reuse(for: machine.name) {
                     host = current
                 } else {
                     host = try await IrohLink.shared.connect(endpointId: machine.endpointId, relayURL: machine.relayURL)
                 }
+                used = host
                 let sent = try await host.sendFiles(paths, session: session) { done, total in
                     guard total > 0 else { return }
                     let fraction = Double(done) / Double(total)
@@ -217,6 +218,11 @@ final class ShareModel {
                 try? await Task.sleep(for: .seconds(1.5))
                 close()
             } catch {
+                // Try Again connects anew: this connection may be closed.
+                if let used {
+                    link.failed(used)
+                    await used.close()
+                }
                 guard !Task.isCancelled else { return }
                 phase = .failed(Self.describe(error))
             }
@@ -228,7 +234,7 @@ final class ShareModel {
     func close() {
         guard phase != .cancelling else { return }
         let task = task
-        let host = host
+        let host = link.host
         if case .sending = phase { phase = .cancelling }
         task?.cancel()
         Task {
