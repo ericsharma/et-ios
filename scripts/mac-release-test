@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# scripts/mac-release --publish-only against stand-ins: a temporary git
+# repository with a copy of the script, a zip with only an Info.plist, and
+# `etd` / `etd-ssh` that write down what they are asked. Never trigkey,
+# never GitHub: the `gh release create` line is only read back.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/mac-release-test.XXXX")
+trap 'rm -rf "$T"' EXIT
+export T
+
+mkdir -p "$T/repo/scripts" "$T/bin"
+cp scripts/mac-release scripts/xcode-lock scripts/hold-checkout "$T/repo/scripts/"
+cat > "$T/bin/etd" <<'EOF'
+#!/bin/sh
+[ "$1" = status ] || exit 1
+echo '{"id":"me","network":{"members":[{"id":"me","name":"mac-mini"}]}}'
+EOF
+cat > "$T/bin/etd-ssh" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$T/ssh.log"
+case "$*" in *sha256sum*) shasum -a 256 "$FAKE_ZIP" ;; esac
+EOF
+chmod +x "$T/bin/etd" "$T/bin/etd-ssh"
+
+# The zip is built at commit A; commit B lands before the publish.
+git() { command git -C "$T/repo" -c user.name=test -c user.email=test@example.com "$@"; }
+git init -q
+git add -A && git commit -qm A
+A=$(git rev-parse HEAD)
+echo b > "$T/repo/b" && git add b && git commit -qm B
+
+# A zip like mac-release makes, with only ETGitCommit in its Info.plist
+# ("" = no ETGitCommit).
+zip_with() {
+  local app="$T/build/E.T..app" zip="$T/E.T.-0.1-202612240000.zip"
+  rm -rf "$T/build" "$zip" && mkdir -p "$app/Contents"
+  /usr/libexec/PlistBuddy -c "Add CFBundleShortVersionString string 0.1" "$app/Contents/Info.plist" >/dev/null
+  [ -z "$1" ] || /usr/libexec/PlistBuddy -c "Add ETGitCommit string $1" "$app/Contents/Info.plist" >/dev/null
+  ditto -c -k --keepParent "$app" "$zip"
+  echo "$zip"
+}
+publish() {
+  rm -f "$T/ssh.log" && touch "$T/ssh.log"
+  FAKE_ZIP=$1 PATH="$T/bin:$PATH" "$T/repo/scripts/mac-release" --publish-only "$1" > "$T/out" 2>&1
+}
+
+fails=0
+check() {
+  if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; sed 's/^/      /' "$T/out"; fails=$((fails + 1)); fi
+}
+
+publish "$(zip_with "${A:0:7}")" || true
+check "the release points at the zip's commit, not HEAD" \
+  'grep -q -- "gh release create mac-202612240000 .* --target $A " "$T/ssh.log"'
+check "the notes name the zip's commit" \
+  'grep -q -- "(commit ${A:0:7})" "$T/ssh.log"'
+
+for bad in "${A:0:7}-dirty" dev "" 0000000; do
+  if publish "$(zip_with "$bad")"; then st=0; else st=$?; fi
+  check "a zip with ETGitCommit '$bad' is refused before trigkey" '[ "$st" != 0 ] && [ ! -s "$T/ssh.log" ]'
+done
+
+[ "$fails" = 0 ] && echo PASS || { echo "FAIL ($fails)"; exit 1; }
