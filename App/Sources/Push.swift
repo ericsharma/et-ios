@@ -137,6 +137,12 @@ final class Push: NSObject {
         let content = UNMutableNotificationContent()
         content.title = "\(action.what) failed"
         content.body = why
+        // The typed note is not lost (Board #214): it is said here, and the
+        // task page's reply field starts with it.
+        if case .change(let task, .revise(let note)) = action.op {
+            KeptReply.keep(note, task: task)
+            content.body += "\n\nYour note is kept on task #\(task): \(note)"
+        }
         // A tap opens the Board.
         content.userInfo = ["kind": "board"]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))

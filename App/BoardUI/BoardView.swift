@@ -457,6 +457,31 @@ final class BoardModel {
 
 // MARK: - Task page
 
+/// A Revise typed in a push that could not be sent (Board #214): the task
+/// page's reply field starts with it, until a reply from that page is sent.
+enum KeptReply {
+    private static let key = "board.keptReplies"
+
+    static func keep(_ text: String, task: UInt32) {
+        var kept = all
+        // A second failed Revise goes after the first.
+        kept[String(task)] = kept[String(task)].map { $0 + "\n\n" + text } ?? text
+        UserDefaults.standard.set(kept, forKey: key)
+    }
+
+    static func text(task: UInt32) -> String? { all[String(task)] }
+
+    static func clear(task: UInt32) {
+        var kept = all
+        guard kept.removeValue(forKey: String(task)) != nil else { return }
+        UserDefaults.standard.set(kept, forKey: key)
+    }
+
+    private static var all: [String: String] {
+        UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+    }
+}
+
 private struct TaskPage: View {
     let board: BoardModel
     let id: UInt32
@@ -599,7 +624,10 @@ private struct TaskPage: View {
                 }
             }
         }
-        .task { await load() }
+        .task {
+            if reply.isEmpty, let kept = KeptReply.text(task: id) { reply = kept }
+            await load()
+        }
         .refreshable { await load() }
     }
 
@@ -649,6 +677,7 @@ private struct TaskPage: View {
         sending = true
         Task {
             let ok = await request(ReplyDraft.outgoing(field))
+            if ok { KeptReply.clear(task: id) }
             reply = ReplyDraft.after(sending: field, ok: ok, now: reply)
             await load()
             sending = false
