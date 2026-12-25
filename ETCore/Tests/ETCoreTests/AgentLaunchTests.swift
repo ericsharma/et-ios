@@ -16,6 +16,19 @@ import Testing
         #expect(AgentLaunch.command(agent: "mine", launch: ["mine", "--fast"], prompt: "a b") == ["mine", "--fast", "a b"])
     }
 
+    @Test func antigravityCanSkipItsPermissionPrompts() {
+        func command(_ agent: String, _ program: String, _ prompt: String, skip: Bool) -> [String] {
+            AgentLaunch.command(agent: agent, launch: [program], prompt: prompt, skipPermissions: skip)
+        }
+        #expect(AgentLaunch.canSkipPermissions(agent: "antigravity"))
+        #expect(!AgentLaunch.canSkipPermissions(agent: "claude"))
+        #expect(command("antigravity", "agy", "fix it now", skip: true) == ["agy", "--dangerously-skip-permissions", "-i", "fix it now"])
+        #expect(command("antigravity", "agy", "", skip: true) == ["agy", "--dangerously-skip-permissions"])
+        #expect(command("antigravity", "agy", "fix it now", skip: false) == ["agy", "-i", "fix it now"])
+        // The others have no switch.
+        #expect(command("claude", "claude", "fix it now", skip: true) == ["claude", "fix it now"])
+    }
+
     @Test func aPromptIsNoSubcommandAndNoOption() {
         #expect(AgentLaunch.command(agent: "claude", launch: ["claude"], prompt: "update") == ["claude", " update"])
         #expect(AgentLaunch.command(agent: "claude", launch: ["claude"], prompt: "--version is wrong") == ["claude", " --version is wrong"])
@@ -24,6 +37,9 @@ import Testing
 
     @Test func aCommandLineSaysWhatItMustDo() {
         #expect(AgentLaunch.prompt(in: "agy -i fix the wake\n\ncheck", launch: ["agy"]) == "fix the wake check")
+        #expect(AgentLaunch.prompt(in: "agy --dangerously-skip-permissions -i fix the wake", launch: ["agy"]) == "fix the wake")
+        #expect(AgentLaunch.prompt(in: "agy --dangerously-skip-permissions", launch: ["agy"]) == nil)
+        #expect(AgentLaunch.prompt(in: "agy --dangerously-skip-permissions --continue", launch: ["agy"]) == nil)
         #expect(AgentLaunch.prompt(in: "/usr/bin/codex it's \"late\"", launch: ["codex"]) == "it's \"late\"")
         #expect(AgentLaunch.prompt(in: "claude  update", launch: ["claude"]) == "update")
         #expect(AgentLaunch.prompt(in: "claude  - a list", launch: ["claude"]) == "- a list")

@@ -29,6 +29,7 @@ struct StartSheet: View {
     @FocusState private var typing: Bool
     /// The agent of the last start.
     @AppStorage(StartSheet.agentKey) private var agent = "claude"
+    @AppStorage(SkipPermissionsToggle.key) private var skipPermissions = true
 
     static let agentKey = "start.agent"
     /// So many projects before "more".
@@ -227,6 +228,7 @@ struct StartSheet: View {
                     AgentMark(profile: profile)
                 }
             }
+            SkipPermissionsToggle(agent: profile.id)
         } else if let place {
             Text("\(Nicknames.shared.machine(place.machine)) has no agent.").foregroundStyle(.secondary)
         }
@@ -256,7 +258,8 @@ struct StartSheet: View {
         prompt.mention = profile.mention
         await prompt.finish()
         do {
-            let command = AgentLaunch.command(agent: profile.id, launch: profile.launch, prompt: prompt.text)
+            let command = AgentLaunch.command(agent: profile.id, launch: profile.launch, prompt: prompt.text,
+                                              skipPermissions: skipPermissions)
             let name = try await desk.start(on: place.machine, folder: place.folder, command: command, name: nil)
             opened(place.machine, name)
             store.didStart(project, on: place.machine)
@@ -296,10 +299,12 @@ struct SpawnSheet: View {
     @State private var error: String?
     @FocusState private var typing: Bool
     @AppStorage(StartSheet.agentKey) private var agent = "claude"
+    @AppStorage(SkipPermissionsToggle.key) private var skipPermissions = true
 
     private var arguments: [String] {
         guard case .agent(let id) = choice else { return choice.launch ?? Manymux.splitCommand(command) }
-        return AgentLaunch.command(agent: id, launch: choice.launch ?? [], prompt: prompt.text)
+        return AgentLaunch.command(agent: id, launch: choice.launch ?? [], prompt: prompt.text,
+                                   skipPermissions: skipPermissions)
     }
 
     var body: some View {
@@ -309,9 +314,10 @@ struct SpawnSheet: View {
                 SpawnChoices(agents: agents, machine: machine, choice: $choice)
                 if choice == .command { line("Command", "e.g. htop", $command) }
             }
-            if case .agent = choice {
+            if case .agent(let id) = choice {
                 Section("What should it do?") {
                     DictationField(dictation: prompt, placeholder: "Say it or type it", typing: $typing) { Task { await start() } }
+                    SkipPermissionsToggle(agent: id)
                 }
             }
             #if os(iOS)
@@ -395,6 +401,29 @@ struct SpawnSheet: View {
             close()
         } catch {
             self.error = desk.startFailed(error, prompt)
+        }
+    }
+}
+
+/// For an agent that can start with every tool allowed (Antigravity's
+/// `--dangerously-skip-permissions`): on, until it is turned off here. The
+/// choice stays for the next start on this device.
+struct SkipPermissionsToggle: View {
+    /// The profile's id.
+    let agent: String
+    @AppStorage(Self.key) private var on = true
+
+    static let key = "start.skipPermissions"
+
+    var body: some View {
+        if AgentLaunch.canSkipPermissions(agent: agent) {
+            Toggle(isOn: $on) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Skip permission prompts")
+                    Text(on ? "It runs commands and changes files without asking." : "It asks before it uses a tool.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }
