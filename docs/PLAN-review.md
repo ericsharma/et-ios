@@ -1,6 +1,6 @@
 # Plan: Review the changes and the checks of a delivery (Board #350)
 
-Status: 2026-12-26. Owner's idea, highest product priority. Work split: **A** = the etd agent (etd repository), **B** = the app agent (this repository), **C** = the owner.
+Status: 2026-12-26. Owner's idea, highest product priority. App part built (R4, R5); etd part in progress (Board #354). Work split: **A** = the etd agent (etd repository), **B** = the app agent (this repository), **C** = the owner.
 
 ## 1. Goal
 
@@ -101,7 +101,7 @@ Read-only; any caller. The task must have a branch and an agent that has it (`st
 | R1 | etd: `etd check`, notes on trees; rules text | A | todo |
 | R2 | etd: `status.tip`, `task.reviewed`, `tip` on Deliver/Accept/Revise, Accept refuses a moved branch | A | todo |
 | R3 | etd: op `changes`, `etd task changes`, fixture, PROTOCOL.md | A | todo |
-| R4 | app: types, `UnifiedDiff` parser + quoting, tests | B | todo |
-| R5 | app: changes page, card row, Since my review, moved banner, Accept/Revise with tip | B | todo |
+| R4 | app: types, `UnifiedDiff` parser + quoting, tests | B | BUILT (f6362f6, d4d6494) |
+| R5 | app: changes page, card row, Since my review, moved banner, Accept/Revise with tip | B | BUILT (d4d6494, f22c24d); seen in the iPhone 17 simulator with a real diff |
 | R6 | etd release with R1–R3, the Board machine runs it | C | todo |
 | R7 | iPhone: a task with two revisions, each revised from the card | C | todo |
