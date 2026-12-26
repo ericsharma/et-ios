@@ -19,7 +19,12 @@ final class LogbookTranscript {
     let key: LogbookKey
     /// Whose lines: an agent profile's id; nil: as they look.
     let agent: String?
-    private(set) var turns: [Transcript.Turn] = []
+    private(set) var turns: [Transcript.Turn] = [] {
+        didSet { if turns != oldValue { revision += 1 } }
+    }
+    /// Changes when anything in `turns` does: also a text that the agent
+    /// wrote anew under the same id, and a tool that ended.
+    private(set) var revision = 0
     /// A /compact summary's uuid → the turn it is folded into. etd's
     /// signals name the summary as their turn (Transcript.parse does).
     private(set) var aliases: [String: String] = [:]
