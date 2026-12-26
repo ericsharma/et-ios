@@ -51,7 +51,7 @@ struct LostMessage: Equatable {
 extension View {
     /// `isFront`: false in a window behind another one.
     func lostMessageAlert(_ reader: Reader, isFront: Bool = true) -> some View {
-        alert(reader.lost.map { $0.message.unsure ? "Did \($0.session) get your message?" : "Not sent to \($0.session)" } ?? "",
+        alert(reader.lost.map { $0.message.unsure ? "Did “\($0.session)” get your message?" : "Not sent to “\($0.session)”" } ?? "",
               isPresented: Binding(get: { isFront && reader.lost != nil }, set: { if !$0 { reader.lost = nil } }),
               presenting: reader.lost) { lost in
             Button("Copy the text") { Clipboard.copy(lost.message.text) }
