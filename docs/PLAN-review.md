@@ -1,6 +1,6 @@
 # Plan: Review the changes and the checks of a delivery (Board #350)
 
-Status: 2026-12-26. Owner's idea, highest product priority. App part built (R4, R5); etd part in progress (Board #354). Work split: **A** = the etd agent (etd repository), **B** = the app agent (this repository), **C** = the owner.
+Status: 2026-12-26. Owner's idea, highest product priority. R1–R5 BUILT (etd df6c531..751901e on main, app f6362f6..f22c24d); live after an etd release on trigkey (R6). Work split: **A** = the etd agent (etd repository), **B** = the app agent (this repository), **C** = the owner.
 
 ## 1. Goal
 
@@ -98,9 +98,9 @@ Read-only; any caller. The task must have a branch and an agent that has it (`st
 
 | Step | What | Who | Status |
 |---|---|---|---|
-| R1 | etd: `etd check`, notes on trees; rules text | A | todo |
-| R2 | etd: `status.tip`, `task.reviewed`, `tip` on Deliver/Accept/Revise, Accept refuses a moved branch | A | todo |
-| R3 | etd: op `changes`, `etd task changes`, fixture, PROTOCOL.md | A | todo |
+| R1 | etd: `etd check`, notes on trees; rules text | A | BUILT (etd ce8cbac, Board #354) |
+| R2 | etd: `status.tip`, `task.reviewed`, `tip` on Deliver/Accept/Revise, Accept refuses a moved branch | A | BUILT (etd df6c531): a tip is hex or empty; `reviewed` keeps its value when Revise and the review have no tip |
+| R3 | etd: op `changes`, `etd task changes`, fixture, PROTOCOL.md | A | BUILT (etd 751901e): every field always present; errors for a task on main, a gone branch, a machine that is off |
 | R4 | app: types, `UnifiedDiff` parser + quoting, tests | B | BUILT (f6362f6, d4d6494) |
 | R5 | app: changes page, card row, Since my review, moved banner, Accept/Revise with tip | B | BUILT (d4d6494, f22c24d); seen in the iPhone 17 simulator with a real diff |
 | R6 | etd release with R1–R3, the Board machine runs it | C | todo |
