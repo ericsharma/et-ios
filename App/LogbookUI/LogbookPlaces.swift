@@ -19,6 +19,17 @@ extension Logbook {
         overview[session.id]
     }
 
+    /// The agent that wrote it: the overview's word, else Claude (an etd
+    /// before 0.0.46 records no other).
+    func agent(_ session: LogbookSession) -> String {
+        entry(session)?.agent ?? "claude"
+    }
+
+    /// The agents of the recorded sessions, Claude first (the filter chips).
+    var agents: [String] {
+        Set(sessions.map(agent)).sorted { a, b in a == "claude" || (b != "claude" && a < b) }
+    }
+
     /// The overview's headline (digest, title or first prompt), else Claude's title.
     func headline(_ session: LogbookSession) -> String {
         entry(session)?.headline ?? session.title ?? session.label
@@ -54,8 +65,15 @@ extension Logbook {
         report?.projects.first { $0.id == id }
     }
 
-    /// The cards of a place, in order.
+    /// The cards of a place, in order: of `agentFilter`'s agent only, while
+    /// it has a chip.
     func cards(_ place: LogbookPlace, search: String = "") -> [LogbookSession] {
+        let cards = allCards(place, search: search)
+        guard let only = agentFilter, agents.count > 1, agents.contains(only) else { return cards }
+        return cards.filter { agent($0) == only }
+    }
+
+    private func allCards(_ place: LogbookPlace, search: String) -> [LogbookSession] {
         switch place {
         case .now:
             return sessions.filter(\.isLive).sorted { a, b in
@@ -98,7 +116,6 @@ extension Logbook {
     func count(_ place: LogbookPlace) -> Int {
         switch place {
         case .findings: findings.shown.count
-        case .archive: sessions.count
         default: cards(place).count
         }
     }

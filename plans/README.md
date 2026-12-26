@@ -12,7 +12,7 @@ they run on the Mac mini.
 | 001 | [E.T. is ready at once, also when a machine is asleep](001-start-without-sleeping-machines.md) | P1 | S | — | DONE |
 | 002 | [A composed message is sent, or it stays on the screen](002-keep-composed-text.md) | P1 | S | 001 | DONE |
 | 003 | [Unified deep-link graph across Home, Board, Logbook, Terminal, Push, and Mac](003-unified-deep-link-graph.md) | P1 | M | #304 (Board #308) | DONE |
-| 004 | [Universal agent plumbing (finish PLAN-multi-agent M2)](004-universal-agent-plumbing.md) | P1 | L | #304, etd #289 (Board #309) | TODO |
+| 004 | [Universal agent plumbing (finish PLAN-multi-agent M2)](004-universal-agent-plumbing.md) | P1 | L | #304, etd #289 (Board #309) | BLOCKED (Phase A DONE; Phase B: etd has no API for logins, limits and processes yet, since #289 shipped Logbook readers only. Non-Claude transcript lines need Board #326) |
 | 005 | [Autopilot Control Plane 2.0 & peer hub failover](005-autopilot-control-plane-2.md) | P2 | L | #304, 003/#308 (Board #312) | TODO |
 | 006 | [Bidirectional context & file flow (Files Phase 2 + URL/text share)](006-bidirectional-context-and-files-phase-2.md) | P2 | M–L | #304, etd #288 (Board #310) | TODO |
 | 007 | [Mac command-center parity (MenuBarExtra, Sparkle, revoke/relay UI & missing tools)](007-mac-command-center-parity.md) | P2 | L | #304, 004/#309 (Board #313) | TODO |
@@ -41,6 +41,10 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
   `PresetChoices.swift`, Board #197.)
 - The phone connects only through its hub. The other machines cannot stand in
   when the hub is off. (Planned in 005.)
+- Antigravity CLI 1.4.10 keeps its macOS login in the Keychain (zalando
+  go-keyring). Its service name is not in the binary's strings, and the Mac
+  mini has no agy login to look at, so the Agents page says "No usage report"
+  there (Plan 004 step 3, Board #309).
 
 ## Findings considered and rejected
 

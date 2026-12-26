@@ -186,14 +186,15 @@ public enum Transcript {
 
     /// The selected turns as text for a model, newest kept whole: older
     /// replies are shortened in the middle to fit `budget` characters.
-    public static func render(_ turns: [Turn], budget: Int) -> String {
+    /// `agent`: who replies ("Claude", "Grok"…).
+    public static func render(_ turns: [Turn], budget: Int, agent: String = "Agent") -> String {
         func block(_ i: Int, _ turn: Turn, replyLimit: Int) -> String {
             var reply = turn.reply
             if reply.count > replyLimit {
                 let half = max(replyLimit / 2, 1)
                 reply = reply.prefix(half) + "\n[…]\n" + reply.suffix(half)
             }
-            return "### Exchange \(i + 1)\nDeveloper:\n\(turn.prompt)\n\nClaude:\n\(reply.isEmpty ? "(no reply yet)" : reply)"
+            return "### Exchange \(i + 1)\nDeveloper:\n\(turn.prompt)\n\n\(agent):\n\(reply.isEmpty ? "(no reply yet)" : reply)"
         }
         var limit = Int.max
         while true {

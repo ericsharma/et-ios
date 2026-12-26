@@ -1,4 +1,5 @@
 import ETCore
+import EtLink
 import SwiftUI
 
 /// The Logbook window (PLAN-logbook-v2 §4.1): places → cards → transcript.
@@ -139,6 +140,7 @@ struct LogbookWindow: View {
                                      edit: { editing = LogbookEdit(project: project, session: nil) })
                     .listRowSeparator(.hidden)
             }
+            agentChips
             ForEach(shown) { session in
                 LogbookCard(session: session, logbook: logbook)
                     .tag(session.key)
@@ -160,6 +162,40 @@ struct LogbookWindow: View {
         }
         #endif
         .modifier(ArchiveSearch(on: logbook.place == .archive, text: $search))
+    }
+
+    /// All, or one agent's sessions: only when more than one agent wrote
+    /// them.
+    @ViewBuilder private var agentChips: some View {
+        let agents = logbook.agents
+        if agents.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    chip("All", profile: nil, on: logbook.agentFilter == nil || !agents.contains(logbook.agentFilter ?? "")) {
+                        logbook.agentFilter = nil
+                    }
+                    ForEach(agents, id: \.self) { id in
+                        chip(AgentProfile.shortName(id: id), profile: AgentProfile.profile(id: id), on: logbook.agentFilter == id) {
+                            logbook.agentFilter = logbook.agentFilter == id ? nil : id
+                        }
+                    }
+                }
+            }
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    private func chip(_ title: String, profile: AgentProfile?, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let profile { AgentMark(profile: profile, size: 14) }
+                Text(title).font(.caption.weight(.medium))
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(on ? AnyShapeStyle(Color.accentColor.opacity(0.25)) : AnyShapeStyle(.quaternary), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     @ViewBuilder private func menu(_ session: LogbookSession) -> some View {
@@ -245,10 +281,12 @@ struct LogbookCard: View {
     var body: some View {
         let entry = logbook.entry(session)
         let state = logbook.state(session)
+        let agent = logbook.agent(session)
         HStack(alignment: .top, spacing: 8) {
             LogbookStatusDot(status: state).padding(.top, 5)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
+                    if let profile = AgentProfile.profile(id: agent) { AgentMark(profile: profile, size: 14) }
                     Text(logbook.headline(session)).fontWeight(.medium).lineLimit(1)
                     if session.paused {
                         Image(systemName: "pause.circle.fill").foregroundStyle(.orange).font(.caption).help("Do not record")
@@ -264,7 +302,7 @@ struct LogbookCard: View {
                     line("You", asked)
                 }
                 if let said = entry?.said, !said.isEmpty {
-                    line((entry?.agent ?? "claude").capitalized, said)
+                    line(AgentProfile.shortName(id: agent), said)
                 }
                 HStack(spacing: 8) {
                     Text(stateText(state)).foregroundStyle(state == "needs-you" ? .orange : .secondary)
@@ -382,6 +420,13 @@ struct LogbookInspector: View {
     var body: some View {
         Form {
             Section("Session") {
+                let agent = entry?.agent ?? "claude"
+                LabeledContent("Agent") {
+                    HStack(spacing: 6) {
+                        if let profile = AgentProfile.profile(id: agent) { AgentMark(profile: profile, size: 14) }
+                        Text(AgentProfile.profile(id: agent)?.name ?? agent.capitalized)
+                    }
+                }
                 LabeledContent("Machine", value: session.key.machine)
                 if !session.mmSession.isEmpty { LabeledContent("manymux", value: session.mmSession) }
                 LabeledContent("State", value: session.status)

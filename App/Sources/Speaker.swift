@@ -21,6 +21,14 @@ enum NextStep {
         return spoken(paragraph)
     }
 
+    /// The same from a reply's exact text (a transcript, any agent): the
+    /// paragraph runs until a blank line.
+    static func extract(fromReply text: String) -> String? {
+        let paragraphs = text.components(separatedBy: "\n\n")
+        guard let last = paragraphs.last(where: { isNextLine($0) }) else { return nil }
+        return spoken(last.split(whereSeparator: \.isNewline).map { stripped(String($0)) }.joined(separator: " "))
+    }
+
     private static func isNextLine(_ line: String) -> Bool {
         stripped(line).hasPrefix("Next:")
     }
@@ -295,7 +303,9 @@ enum SummarySettings {
 }
 
 enum SummaryError: LocalizedError {
-    case notConfigured, notConnected, noReply
+    case notConfigured, notConnected
+    /// The agent's short name ("Claude", "Grok", "Agent").
+    case noReply(String)
     case failed(String)
 
     var errorDescription: String? {
@@ -304,7 +314,7 @@ enum SummaryError: LocalizedError {
             ? "Grok isn't set up on the server (ET_GROK_URL in summary.env)"
             : "No summary model set up: see ⋯ → Read aloud"
         case .notConnected: "Not connected"
-        case .noReply: "No Claude reply found in this window"
+        case .noReply(let agent): "No \(agent) reply found in this window"
         case .failed(let message): message
         }
     }
@@ -325,8 +335,8 @@ struct ReadAloudSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Label("Tap the speaker: reads Claude's last \u{201C}Next:\u{201D} line.", systemImage: "hand.tap")
-                Label("Hold the speaker: summarizes Claude's whole last reply, then reads the summary.", systemImage: "hand.point.up.left")
+                Label("Tap the speaker: reads the agent's last \u{201C}Next:\u{201D} line.", systemImage: "hand.tap")
+                Label("Hold the speaker: summarizes the agent's whole last reply, then reads the summary.", systemImage: "hand.point.up.left")
             }
             Section {
                 Picker("Model", selection: $provider) {
@@ -335,7 +345,7 @@ struct ReadAloudSettingsView: View {
             } header: {
                 Text("Summary model")
             } footer: {
-                Text("Mac mini and Grok use the connected machine's own settings: ~/.config/et/summary.env or /run/secrets/rendered/et-summary.env, with ET_SUMMARY_URL/ET_SUMMARY_KEY and ET_GROK_URL/ET_GROK_MODEL/ET_GROK_KEY_CMD lines. E.T. calls the model with curl on that machine, so keys never leave it.")
+                Text("Mac mini and Grok use the hub's own settings: ~/.config/et/summary.env or /run/secrets/rendered/et-summary.env, with ET_SUMMARY_URL/ET_SUMMARY_KEY and ET_GROK_URL/ET_GROK_MODEL/ET_GROK_KEY_CMD lines. E.T. calls the model with curl on the hub, so keys never leave it.")
             }
             if provider == SummarySettings.Provider.custom.rawValue {
                 Section {
@@ -366,7 +376,7 @@ struct ReadAloudSettingsView: View {
             } header: {
                 Text("Voice")
             } footer: {
-                Text("Natural voice uses the speech model at ET_TTS_URL in the connected machine's summary.env (Kokoro on the Mac mini; the key is ET_TTS_KEY, else ET_SUMMARY_KEY). Without one, or if it fails, E.T. uses the phone's best installed voice.")
+                Text("Natural voice uses the speech model at ET_TTS_URL in the hub's summary.env (ET_TTS_MODEL, else Kokoro; the key is ET_TTS_KEY, else ET_SUMMARY_KEY). Without one, or if it fails, E.T. uses the phone's best installed voice.")
             }
             if let session {
                 Section {

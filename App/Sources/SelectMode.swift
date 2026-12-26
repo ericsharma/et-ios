@@ -14,12 +14,12 @@ struct SelectModeRequest: Identifiable {
 struct TerminalText {
     var text: String
     /// UTF-16 offset where the visible screen begins (for a transcript:
-    /// where Claude's last reply begins).
+    /// where the agent's last reply begins).
     var screenStart: Int
     /// The user's prompts, drawn in the accent color (transcripts only).
     var prompts: [NSRange] = []
 
-    /// Claude's transcript as one text: each prompt, then Claude's reply,
+    /// An agent's transcript as one text: each prompt, then the reply,
     /// with a blank line between them. Exact text, nothing cut off by the
     /// screen's width or scrollback.
     init(turns: [Transcript.Turn]) {
@@ -49,8 +49,8 @@ struct TerminalText {
     }
 }
 
-/// What select mode shows: the terminal's text, or (Claude windows) the
-/// whole Claude transcript.
+/// What select mode shows: the terminal's text, or (sessions the Logbook
+/// records) the whole transcript.
 enum SelectSource: Hashable { case transcript, screen }
 
 extension TerminalHost {
@@ -167,18 +167,21 @@ struct SelectModeView: View {
     @State private var transcript: TerminalText?
     @State private var transcriptStatus: String?
 
-    /// The transcript is Claude's only until PLAN-multi-agent M2 (the
-    /// Logbook's transcript, for every agent).
-    private var isClaude: Bool { session.preset(for: request.page).profile?.id == "claude" }
+    /// The Logbook has the session's transcript, or will once its agent
+    /// is asked something. One set to Do not record falls back to the
+    /// screen (`loadTranscript`).
+    private var hasTranscript: Bool {
+        request.page.transcript != nil || session.copilotAgent(for: request.page)?.recordsTranscript == true
+    }
     private var shown: TerminalText? { source == .transcript ? transcript : frozen }
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    if isClaude {
-                        // Claude windows: the whole transcript (exact text),
-                        // or what the terminal shows.
+                    if hasTranscript {
+                        // The whole transcript (exact text), or what the
+                        // terminal shows.
                         Picker("Text", selection: $source) {
                             Text("Transcript").tag(SelectSource.transcript)
                             Text("Screen").tag(SelectSource.screen)
@@ -220,7 +223,7 @@ struct SelectModeView: View {
                 ZStack {
                     Color(Theme.background)
                     if source == .transcript, transcriptStatus == nil {
-                        ProgressView("Reading Claude's transcript…").tint(.secondary)
+                        ProgressView("Reading \(session.agentName(for: request.page))'s transcript…").tint(.secondary)
                     }
                 }
             }
@@ -240,16 +243,16 @@ struct SelectModeView: View {
             volume.start()
             _ = request.page.terminal.view.resignFirstResponder()
             frozen = request.page.terminal.frozenText()
-            if isClaude, request.initialSelection == nil { source = .transcript }
+            if hasTranscript, request.initialSelection == nil { source = .transcript }
         }
         .onChange(of: shown?.screenStart, initial: true) { _, start in model.screenStart = start ?? 0 }
         .task { await loadTranscript() }
     }
 
-    /// Claude windows: fetch the transcript from the machine Claude runs on
-    /// (as Copilot does). On failure, fall back to the screen.
+    /// The session's transcript, from the Logbook (as Copilot reads it). On
+    /// failure, fall back to the screen.
     private func loadTranscript() async {
-        guard isClaude else { return }
+        guard hasTranscript else { return }
         do {
             let result = try await session.transcript(for: request.page)
             guard !result.turns.isEmpty else {

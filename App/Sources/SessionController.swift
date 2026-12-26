@@ -849,9 +849,15 @@ final class SessionController {
                               name: page.name, title: page.title)
     }
 
-    /// Copilot reads Claude's transcripts only until PLAN-multi-agent M2.
-    func copilotAgent(for page: WindowPage) -> AgentProfile {
-        preset(for: page).profile ?? agentProfiles()[0]
+    /// The agent Copilot and Speaker name: the one that runs there, else
+    /// the key row's.
+    func copilotAgent(for page: WindowPage) -> AgentProfile? {
+        agent(for: page) ?? preset(for: page).profile
+    }
+
+    /// "Claude", "Grok"…, or "Agent" when no profile matches.
+    func agentName(for page: WindowPage) -> String {
+        copilotAgent(for: page)?.shortName ?? "Agent"
     }
 
     func setPreset(_ preset: KeyPreset, for page: WindowPage) {
@@ -897,9 +903,11 @@ final class SessionController {
         page.terminal.offerEdit(text)
     }
 
-    /// The window's last "Next:" paragraph, for the speaker button, from
-    /// the terminal's copy. A miss logs the screen's tail.
+    /// The window's last "Next:" paragraph, for the speaker button: from
+    /// the agent's last reply when its page has it, else from the
+    /// terminal's copy. A miss logs the screen's tail.
     func nextStep(in page: WindowPage) async -> String? {
+        if let reply = reader.lastReply(page.transcript), let next = NextStep.extract(fromReply: reply) { return next }
         let text = page.terminal.frozenText().text
         if let next = NextStep.extract(from: text) { return next }
         let tail = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(15)
@@ -907,10 +915,12 @@ final class SessionController {
         return nil
     }
 
-    /// Claude's whole last reply in the window, summarized for listening.
+    /// The agent's whole last reply in the window, summarized for
+    /// listening: the exact text when its page has it, else the screen's.
     func summarizeLastReply(in page: WindowPage) async throws -> String {
+        if let reply = reader.lastReply(page.transcript) { return try await summarize(reply) }
         let text = page.terminal.frozenText().text
-        guard let reply = ClaudeReply.extract(from: text) else { throw SummaryError.noReply }
+        guard let reply = ClaudeReply.extract(from: text) else { throw SummaryError.noReply(agentName(for: page)) }
         return try await summarize(reply)
     }
 
@@ -930,8 +940,9 @@ final class SessionController {
             "max_tokens": provider == .grok ? max(4000, maxTokens * 4) : maxTokens,
             "temperature": 0.3,
         ]
-        // llama-server / Qwen: answer directly, no thinking pass.
-        if provider != .grok { body["chat_template_kwargs"] = ["enable_thinking": false] }
+        // The Mac mini's llama-server / Qwen: answer directly, no thinking
+        // pass. Another server may refuse a field it doesn't know.
+        if provider == .local { body["chat_template_kwargs"] = ["enable_thinking": false] }
         if SummarySettings.isConfigured, !SummarySettings.model.isEmpty {
             body["model"] = SummarySettings.model
         } else if !SummarySettings.isConfigured {
@@ -1015,15 +1026,22 @@ final class SessionController {
         return summary
     }
 
-    /// Claude's transcript for the page, from the machine Claude runs on:
-    /// the one the Logbook names for the session. Without one, an error,
-    /// never another session's.
+    /// The page's transcript, the one the Logbook names for the session:
+    /// from the archive, for every agent it records; else, for Claude, from
+    /// the file on the machine it runs on. Without one, an error, never
+    /// another session's.
     func transcript(for page: WindowPage) async throws -> (host: String, turns: [Transcript.Turn]) {
         guard let link = page.mm else { throw SummaryError.notConnected }
         // Opened before the Logbook answered: ask it once.
         if page.transcript == nil { await news() }
         guard let key = page.transcript else {
             throw SummaryError.failed("The Logbook has no transcript for this session (or it is set to Do not record)")
+        }
+        do {
+            return (link.machine, try await logbookTurns(key))
+        } catch {
+            guard agent(for: page)?.id == "claude" else { throw error }
+            log.add("Transcript \(key.id): \(error.localizedDescription); reading the file on \(link.machine)")
         }
         guard let script = Transcript.fetchScript(sessionId: key.sessionId) else {
             throw SummaryError.failed("Unexpected session id from the Logbook: \(key.sessionId.prefix(40))")
@@ -1042,6 +1060,24 @@ final class SessionController {
         return (host, turns)
     }
 
+    /// A transcript's turns as the archive has them now: its last 3 MB, or
+    /// more when those have no prompt.
+    private func logbookTurns(_ key: LogbookKey) async throws -> [Transcript.Turn] {
+        guard archiveHost() != nil else { throw SummaryError.failed("No archive machine connected") }
+        let transcript = LogbookTranscript(key: key, archive: { [weak self] in self?.archiveHost() },
+                                           log: { [weak self] in self?.log.add($0) })
+        defer { transcript.stop() }
+        transcript.start(size: feed.transcriptBytes(key))
+        let deadline = Date.now.addingTimeInterval(30)
+        while !transcript.complete, transcript.error == nil {
+            guard Date.now < deadline else { throw SummaryError.failed("The Logbook took too long to send the transcript") }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        if let error = transcript.error { throw SummaryError.failed("Logbook: \(error)") }
+        // The replies before the first prompt of the loaded part.
+        return transcript.turns.filter { $0.id != Transcript.leadingTurnID }
+    }
+
     /// Reads `text` aloud: the server's natural voice if there is one
     /// (VoiceSettings), else the phone's own.
     func say(_ text: String) async {
@@ -1053,22 +1089,26 @@ final class SessionController {
         Speaker.shared.speak(text)
     }
 
-    /// mp3 from the speech model at ET_TTS_URL in the hub's summary.env,
-    /// via curl there; nil if none is set up.
+    /// mp3 from the speech model at ET_TTS_URL in the hub's summary.env
+    /// (ET_TTS_MODEL, else Kokoro), via curl there; nil if none is set up.
     func speech(for text: String) async throws -> Data? {
         guard let connection else { throw SummaryError.notConnected }
         let body: [String: Any] = [
-            "model": "mlx-community/Kokoro-82M-bf16", "input": text,
+            "model": "__ET_TTS_MODEL__", "input": text,
             "voice": VoiceSettings.voice, "response_format": "mp3",
         ]
         let payload = try JSONSerialization.data(withJSONObject: body).base64EncodedString()
-        let script = "u=; k=; for f in \"${XDG_CONFIG_HOME:-$HOME/.config}/et/summary.env\" /run/secrets/rendered/et-summary.env; do " +
+        let script = "u=; k=; m=; for f in \"${XDG_CONFIG_HOME:-$HOME/.config}/et/summary.env\" /run/secrets/rendered/et-summary.env; do " +
             "[ -r \"$f\" ] || continue; u=$(sed -n 's/^ET_TTS_URL=//p' \"$f\" | head -1); " +
             "k=$(sed -n 's/^ET_TTS_KEY=//p' \"$f\" | head -1); [ -n \"$k\" ] || k=$(sed -n 's/^ET_SUMMARY_KEY=//p' \"$f\" | head -1); " +
+            "m=$(sed -n 's/^ET_TTS_MODEL=//p' \"$f\" | head -1); " +
             "[ -n \"$u\" ] && break; done; " +
             "[ -n \"$u\" ] || { echo ET_NO_TTS_CONFIG; exit 3; }; " +
+            "[ -n \"$m\" ] || m=mlx-community/Kokoro-82M-bf16; " +
             Shell.bearerFile + "t=$(mktemp) || exit 4; " +
-            "printf %s \(Shell.quote(payload)) | base64 -d | curl -sSf -m 60 -H 'Content-Type: application/json' -H \"@$h\" -d @- -o \"$t\" \"$u\" " +
+            // Model names are plain [A-Za-z0-9._/-], safe inside sed.
+            "printf %s \(Shell.quote(payload)) | base64 -d | sed \"s|__ET_TTS_MODEL__|$m|\" | " +
+            "curl -sSf -m 60 -H 'Content-Type: application/json' -H \"@$h\" -d @- -o \"$t\" \"$u\" " +
             "&& base64 < \"$t\"; c=$?; rm -f \"$t\" \"$h\"; exit $c"
         let started = Date()
         let (output, code) = try await connection.run(script)

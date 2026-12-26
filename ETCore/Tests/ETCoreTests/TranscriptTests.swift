@@ -64,7 +64,14 @@ struct TranscriptTests {
         let text = Transcript.render(turns, budget: 2000)
         #expect(text.count <= 2000)
         #expect(text.contains("[…]"))
-        #expect(text.hasSuffix("Claude:\nshort"))
+        #expect(text.hasSuffix("Agent:\nshort"))
+    }
+
+    @Test func renderNamesTheAgent() {
+        let turns = [Transcript.Turn(id: "1", prompt: "Run the tests", reply: "All 12 pass.")]
+        #expect(Transcript.render(turns, budget: 2000, agent: "Grok")
+            == "### Exchange 1\nDeveloper:\nRun the tests\n\nGrok:\nAll 12 pass.")
+        #expect(!Transcript.render(turns, budget: 2000).contains("Claude"))
     }
 
     /// The real script, against a fake HOME with two sessions' transcripts.

@@ -43,6 +43,17 @@ extension AgentProfile {
         name.split(separator: " ").first.map(String.init) ?? name
     }
 
+    /// "Grok" for "grok"; an id with no profile, capitalized.
+    static func shortName(id: String) -> String {
+        profile(id: id)?.shortName ?? id.capitalized
+    }
+
+    /// etd's Logbook records its transcripts: Claude's, and since etd
+    /// 0.0.46 (Board #289) the other built-in agents'. A profile the owner
+    /// added has none.
+    var recordsTranscript: Bool { Self.recorded.contains(id) }
+    private static let recorded: Set<String> = ["claude", "codex", "gemini", "grok", "antigravity"]
+
     /// Catppuccin Mocha (D8); a user profile's mark is on overlay.
     var accentColor: Color {
         switch accent {

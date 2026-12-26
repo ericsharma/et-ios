@@ -77,6 +77,14 @@ final class Reader {
         pages.first { $0.key == transcript }?.page.cleared ?? false
     }
 
+    /// The agent's last reply, exact, when its page follows the transcript
+    /// and has all of it (Speaker).
+    func lastReply(_ transcript: LogbookKey?) -> String? {
+        guard let page = pages.first(where: { $0.key == transcript })?.page, page.transcript.complete,
+              let reply = page.transcript.turns.last(where: { !$0.reply.isEmpty })?.reply else { return nil }
+        return reply
+    }
+
     /// The last pages stay, so a swipe back shows them at once.
     func page(_ key: LogbookKey, archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) -> ReadPage {
         if let i = pages.firstIndex(where: { $0.key == key }) {

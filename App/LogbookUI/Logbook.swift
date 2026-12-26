@@ -26,6 +26,8 @@ final class Logbook {
     /// The Logbook window's place and open transcript (one window per app).
     var place: LogbookPlace = .now
     var selected: LogbookKey?
+    /// The cards of one agent only ("grok"); nil: every agent's.
+    var agentFilter: String?
     /// `open` asks the window to show the transcript (an iPhone's stack
     /// starts at the places otherwise); the window clears it.
     var revealSelected = false

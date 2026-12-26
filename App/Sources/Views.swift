@@ -516,7 +516,7 @@ struct SessionView: View {
         .accessibilityLabel(reading ? "Show the terminal" : "Show as a page")
     }
 
-    /// Tap: read the last "Next:" line. Hold: summarize Claude's whole
+    /// Tap: read the last "Next:" line. Hold: summarize the agent's whole
     /// last reply on the summary model, then read that. Tap again to stop
     /// or cancel.
     private var speakerButton: some View {
@@ -732,7 +732,7 @@ struct SessionView: View {
                 .buttonStyle(.plain)
             } else if let started = speakerRun.started {
                 TimelineView(.periodic(from: started, by: 1)) { context in
-                    Label("Summarizing Claude's reply… \(Int(context.date.timeIntervalSince(started))) s · tap 🔊 to cancel",
+                    Label("Summarizing \(session.currentWindow.map { session.agentName(for: $0) } ?? "the agent")'s reply… \(Int(context.date.timeIntervalSince(started))) s · tap 🔊 to cancel",
                           systemImage: "text.badge.checkmark")
                         .monospacedDigit()
                         .toast()

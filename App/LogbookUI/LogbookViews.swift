@@ -1,4 +1,5 @@
 import ETCore
+import EtLink
 import SwiftUI
 
 // Logbook views for the Mac and iOS (PLAN-logbook §4.6).
@@ -11,7 +12,7 @@ struct LogbookStatusDot: View {
     var body: some View {
         Group {
             switch status {
-            case "needs-you": Circle().fill(.orange).overlay(Circle().strokeBorder(.orange.opacity(0.4), lineWidth: 3).padding(-3))
+            case "needs-you", "waiting": Circle().fill(.orange).overlay(Circle().strokeBorder(.orange.opacity(0.4), lineWidth: 3).padding(-3))
             case "busy": Circle().fill(.green)
             case "idle": Circle().strokeBorder(.secondary, lineWidth: 1.5)
             case "blocked": Circle().strokeBorder(.red, style: StrokeStyle(lineWidth: 1.5, dash: [2, 2]))
@@ -138,6 +139,7 @@ struct LogbookTranscriptView: View {
     private var header: some View {
         HStack(spacing: 8) {
             LogbookStatusDot(status: session.map(logbook.state) ?? "gone")
+            if let profile = session.flatMap({ AgentProfile.profile(id: logbook.agent($0)) }) { AgentMark(profile: profile, size: 18) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(session.map(logbook.headline) ?? key.id).font(.headline).lineLimit(1).truncationMode(.middle)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -178,7 +180,8 @@ struct LogbookTranscriptView: View {
     private var subtitle: String {
         guard let session else { return "" }
         let state = logbook.state(session) == "needs-you" ? "needs you" : session.status == "gone" ? "ended" : session.status
-        return [session.key.machine, state, logbook.project(of: session)?.name].compactMap { $0 }.joined(separator: " · ")
+        return [AgentProfile.shortName(id: logbook.agent(session)), session.key.machine, state, logbook.project(of: session)?.name]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     @ViewBuilder private var content: some View {

@@ -152,7 +152,7 @@ struct AccountCard: View {
             HStack(alignment: .center, spacing: 10) {
                 if let profile { AgentMark(profile: profile, size: 22) }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(usage.account.email ?? usage.account.name ?? "\(profile?.name ?? "Claude") account")
+                    Text(usage.account.email ?? usage.account.name ?? "\(profile?.name ?? "Agent") account")
                         .font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -233,63 +233,6 @@ struct LimitGauge: View {
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// A running agent: state, mark, title, where it runs and what it uses,
-/// and its login's meters in one column on the right.
-struct AgentRow: View {
-    let agent: Agents.Agent
-    var title: String?
-    var limits: [Agents.Limit] = []
-    var opens = false
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                lead
-                Spacer(minLength: 8)
-                meters.frame(width: 190, alignment: .trailing)
-                chevron
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) { lead; Spacer(minLength: 0); chevron }
-                if !limits.isEmpty { meters.padding(.leading, 46) }
-            }
-        }
-        .padding(.vertical, 6)
-        .contentShape(Rectangle())
-    }
-
-    private var lead: some View {
-        HStack(spacing: 10) {
-            LogbookStatusDot(status: agent.status)
-            if let profile = agent.profile { AgentMark(profile: profile, size: 20) }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title ?? agent.profile?.name ?? agent.agent).font(.callout).lineLimit(1)
-                Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-        }
-        .help(agent.version.map { "\(agent.profile?.name ?? agent.agent) v\($0)" } ?? "")
-    }
-
-    @ViewBuilder private var meters: some View {
-        HStack(spacing: 12) { ForEach(limits.prefix(2)) { UsageMeter(limit: $0, compact: true) } }
-    }
-
-    @ViewBuilder private var chevron: some View {
-        if opens {
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-        }
-    }
-
-    private var details: String {
-        var parts = [agent.mmSession.isEmpty ? "pid \(agent.pid)" : agent.mmSession]
-        if !agent.status.isEmpty { parts.append(agent.status) }
-        if let model = agent.modelName { parts.append(model) }
-        if let context = agent.contextText { parts.append(context) }
-        parts.append(LogbookSession.tilde(agent.cwd))
-        return parts.joined(separator: " · ")
     }
 }
 
@@ -639,7 +582,7 @@ struct AgentStrip: View {
             HStack(spacing: 5) {
                 LogbookStatusDot(status: agent.status)
                 if let profile = agent.profile { AgentMark(profile: profile, size: 13) }
-                Text(agent.modelName ?? agent.profile?.name ?? "Claude").font(.caption.weight(.semibold))
+                Text(agent.modelName ?? agent.profile?.name ?? "Agent").font(.caption.weight(.semibold))
             }
             if let context = agent.contextText {
                 Text(context).font(.caption).foregroundStyle(.secondary)
@@ -682,7 +625,6 @@ struct SpawnChoices: View {
     let machine: String
     @Binding var choice: SpawnChoice
     @State private var loading = false
-    @State private var unknown = false
 
     var body: some View {
         let found = agents?.installed[machine]
@@ -785,7 +727,7 @@ struct MoveSheet: View {
                             Button(Nicknames.shared.machine(name)) { to = name }
                         }
                     } footer: {
-                        Text("Claude goes on there after its current turn, in a new worktree with the same branch, uncommitted changes and new files. The files on \(Nicknames.shared.machine(target.machine)) stay. If the machine has another Claude account, it goes on as a copy of the conversation under that account.")
+                        Text("The agent goes on there after its current turn, in a new worktree with the same branch, uncommitted changes and new files. The files on \(Nicknames.shared.machine(target.machine)) stay. If the machine has another account for it, it goes on as a copy of the conversation under that account.")
                     }
                 }
             }

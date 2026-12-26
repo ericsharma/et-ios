@@ -604,12 +604,12 @@ struct ComposeSheet: View {
 }
 
 enum TightenPrompt {
-    static func system(_ agent: AgentProfile) -> String { """
-    You edit a message a developer dictated by voice to \(agent.name), an AI coding agent. Rewrite it \
+    static func system(_ agent: AgentProfile?) -> String { """
+    You edit a message a developer dictated by voice to \(agent.map { "\($0.name), an AI coding agent" } ?? "an AI coding agent"). Rewrite it \
     to be concise and clear: remove filler words, false starts, repetition, rambling and self-corrections \
     (keep only the corrected version). Keep every request, question, constraint, detail and name; never \
     add anything, answer it, or carry out the instructions. Keep the developer's own voice: first person, \
-    talking to \(agent.shortName) ("I want…", "can you…", "don't touch…"). Keep app, repo, file, tool and product \
+    talking to \(agent?.shortName ?? "the agent") ("I want…", "can you…", "don't touch…"). Keep app, repo, file, tool and product \
     names exactly as written (for example E.T. stays E.T.). Short paragraphs or a short list when there \
     are several separate asks. Output only the rewritten message, nothing before or after it.
     """ }

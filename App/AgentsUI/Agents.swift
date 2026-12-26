@@ -94,8 +94,8 @@ final class Agents {
         var ppid: Int
         var sessionId: String
         var cwd: String
-        /// "busy", "idle" (Claude's "shell" and "waiting" are busy and idle);
-        /// empty when the agent has no state E.T. can read.
+        /// "busy", "waiting" (for the owner's answer), "idle" (Claude's
+        /// "shell" is busy); empty when the agent has no state E.T. can read.
         var status: String
         var version: String?
         var updated: Date?
@@ -406,11 +406,15 @@ final class Agents {
             machine.limits = old.limits
             machine.limitsFetched = old.limitsFetched
         }
-        for i in machine.logins.indices where machine.logins[i].limits.isEmpty {
+        for i in machine.logins.indices {
             let login = machine.logins[i]
             guard let previous = old.logins.first(where: { $0.agent == login.agent && $0.email == login.email }) else { continue }
-            machine.logins[i].limits = previous.limits
-            machine.logins[i].limitsFetched = previous.limitsFetched
+            if login.limits.isEmpty {
+                machine.logins[i].limits = previous.limits
+                machine.logins[i].limitsFetched = previous.limitsFetched
+            }
+            // Grok's plan comes with its usage, which a skipped ask leaves out.
+            if login.plan == nil { machine.logins[i].plan = previous.plan }
         }
     }
 
@@ -511,10 +515,12 @@ final class Agents {
         return machine
     }
 
-    /// Claude's "shell" (a command runs) is busy; "waiting" (for an answer) is idle.
+    /// Claude's "shell" (a command runs) is busy; "waiting" (for an answer)
+    /// stays waiting.
     nonisolated static func status(_ raw: String?) -> String {
         switch raw {
         case "busy", "shell": "busy"
+        case "waiting": "waiting"
         default: "idle"
         }
     }
@@ -558,7 +564,7 @@ final class Agents {
 
     /// Runs on each machine with etd's exec. Needs jq and curl.
     nonisolated static let script = #"""
-    command -v jq >/dev/null || { echo '{"error":"jq is not installed on this machine"}'; exit 0; }
+    command -v jq >/dev/null || { echo '{"error":"Needs jq on this machine for its logins, limits and agents (brew install jq, or apt install jq)"}'; exit 0; }
     noClaude=true acct=null plan=null usage=null agents='[]'
     if [ -d ~/.claude ]; then
     noClaude=false
@@ -609,7 +615,7 @@ final class Agents {
       email=$(jq -r '.id_token_email // empty' "$f" 2>/dev/null)
       quota='{}'
       if [ ! -f "$f" ] && [ "$(uname)" = Darwin ]; then
-        quota='{"error":"Login is in the macOS Keychain: E.T. cannot read its quota here yet"}'
+        quota='{"error":"No usage report: Antigravity keeps its login in the macOS Keychain here"}'
       elif [ ! -f "$f" ]; then
         quota='{"error":"Antigravity CLI is not logged in here: run agy to log in"}'
       elif [ -z "$SKIP_AGY_QUOTA" ]; then

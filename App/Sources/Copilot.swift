@@ -4,33 +4,36 @@ import SwiftUI
 
 /// What the Copilot asks the summary model (SummarySettings: Mac mini or
 /// Grok) about the exchanges the user picked, with the agent's name
-/// (PLAN-multi-agent).
+/// (PLAN-multi-agent); nil: no profile matches the session.
 enum CopilotPrompts {
-    static func context(_ agent: AgentProfile) -> String { """
-    You help a developer who is supervising \(agent.name) (an AI coding agent working in a terminal) \
-    from their phone. You get some of their exchanges with it: what the developer typed, and \(agent.shortName)'s \
+    static func context(_ agent: AgentProfile?) -> String { """
+    You help a developer who is supervising \(agent.map { "\($0.name) (an AI coding agent working in a terminal)" } ?? "an AI coding agent working in a terminal") \
+    from their phone. You get some of their exchanges with it: what the developer typed, and \(short(agent))'s \
     replies (its tool calls and their output are left out).
     """ }
 
-    static func summarize(_ agent: AgentProfile) -> String { context(agent) + """
-     Summarize them for the developer: what was asked, what \(agent.shortName) did or found, any problem or open \
-    question, and what \(agent.shortName) is waiting for. Plain text, short paragraphs, no markdown headings.
+    static func summarize(_ agent: AgentProfile?) -> String { context(agent) + """
+     Summarize them for the developer: what was asked, what \(short(agent)) did or found, any problem or open \
+    question, and what \(short(agent)) is waiting for. Plain text, short paragraphs, no markdown headings.
     """ }
 
-    static func ask(_ agent: AgentProfile) -> String { context(agent) + """
+    static func ask(_ agent: AgentProfile?) -> String { context(agent) + """
      Answer the developer's question about them. Be brief and concrete. Plain text.
     """ }
 
-    static func draft(_ agent: AgentProfile) -> String { context(agent) + """
-     Write the developer's next message to \(agent.name), following their instruction if they gave one. \
+    static func draft(_ agent: AgentProfile?) -> String { context(agent) + """
+     Write the developer's next message to \(agent?.name ?? "the agent"), following their instruction if they gave one. \
     Write it as the developer, in the first person, direct and specific: say what to do, which files or \
     names matter, and what done looks like. Output only the message itself: no preamble, no quotes, \
     no explanation.
     """ }
+
+    /// "Claude", or "the agent".
+    static func short(_ agent: AgentProfile?) -> String { agent?.shortName ?? "the agent" }
 }
 
 /// Copilot mode (✨ on the key row): in place of the terminal, the
-/// window's exchanges with Claude from its transcript, as steps to tick.
+/// window's exchanges with its agent from the transcript, as steps to tick.
 /// Swipe to another window and tick more there: the ticked steps from every
 /// window go to the summary model (Mac mini or Grok) together, for a summary,
 /// an answer, or a drafted next prompt to review and send into the current
@@ -152,7 +155,7 @@ struct CopilotView: View {
 
     @ViewBuilder private var turnListContent: some View {
         if isLoading && turns.isEmpty {
-            ProgressView("Reading Claude's transcript…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView("Reading \(session.agentName(for: page))'s transcript…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let loadError {
             ContentUnavailableView {
                 Label("No transcript", systemImage: "text.page.slash")
@@ -163,7 +166,7 @@ struct CopilotView: View {
             }
         } else if turns.isEmpty {
             ContentUnavailableView("No exchanges yet", systemImage: "bubble.left.and.bubble.right",
-                                   description: Text("Nothing typed to Claude in this session on \(host)."))
+                                   description: Text("Nothing typed to \(session.agentName(for: page)) in this session on \(host)."))
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -400,11 +403,12 @@ struct CopilotView: View {
         // Several windows: one section each, so the model knows which
         // machine and session each step came from.
         var user = groups.count == 1 && groups[0].page.id == page.id
-            ? Transcript.render(groups[0].window.picked, budget: budget)
+            ? Transcript.render(groups[0].window.picked, budget: budget, agent: session.agentName(for: page))
             : groups.map { group in
-                "## Window \(group.page.name) (\(session.copilotAgent(for: group.page).shortName) on \(group.window.host))"
+                let name = session.agentName(for: group.page)
+                return "## Window \(group.page.name) (\(name) on \(group.window.host))"
                     + (group.page.id == page.id ? ", where the developer is now" : "") + "\n\n"
-                    + Transcript.render(group.window.picked, budget: budget / groups.count)
+                    + Transcript.render(group.window.picked, budget: budget / groups.count, agent: name)
             }.joined(separator: "\n\n")
         let system: String
         let maxTokens: Int
@@ -421,7 +425,7 @@ struct CopilotView: View {
         case .draft:
             system = CopilotPrompts.draft(agent)
             maxTokens = 1000
-            if groups.count > 1 { user += "\n\nThe message goes to the \(agent.shortName) in window \(page.name)." }
+            if groups.count > 1 { user += "\n\nThe message goes to the \(session.agentName(for: page)) in window \(page.name)." }
             user += "\n\n### Instruction\n\(ask.isEmpty ? "Write the most useful next prompt." : ask)"
         }
         asking.start {
