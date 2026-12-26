@@ -372,8 +372,12 @@ final class Logbook {
     /// The transcript's size now, for `LogbookTranscript.start`.
     func bytes(_ key: LogbookKey) -> UInt64 { session(key)?.bytes ?? 0 }
 
+    /// The agent that writes it (an agent profile's id); nil until the
+    /// overview has it.
+    func agent(_ key: LogbookKey) -> String? { overview[key.id]?.agent }
+
     func transcript(_ key: LogbookKey) -> LogbookTranscript {
-        LogbookTranscript(key: key, archive: archive, log: log)
+        LogbookTranscript(key: key, agent: agent(key), archive: archive, log: log)
     }
 
     nonisolated static func describe(_ error: any Error) -> String {
@@ -389,6 +393,8 @@ final class Logbook {
 @MainActor @Observable
 final class LogbookTranscript {
     let key: LogbookKey
+    /// Whose lines: an agent profile's id; nil: as they look.
+    let agent: String?
     private(set) var turns: [Transcript.Turn] = []
     /// A /compact summary's uuid → the turn it is folded into. etd's
     /// signals name the summary as their turn (Transcript.parse does).
@@ -422,9 +428,10 @@ final class LogbookTranscript {
     @ObservationIgnored private let wantsPrompt: Bool
 
     /// `tail`: smaller for a page that opens on a phone away from home.
-    init(key: LogbookKey, tail: UInt64 = LogbookTranscript.tail, wantsPrompt: Bool = true,
+    init(key: LogbookKey, agent: String?, tail: UInt64 = LogbookTranscript.tail, wantsPrompt: Bool = true,
          archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) {
         self.key = key
+        self.agent = agent
         self.tail = tail
         self.wantsPrompt = wantsPrompt
         self.archive = archive
@@ -559,9 +566,10 @@ final class LogbookTranscript {
         parsing = true
         let snapshot = lines
         let leading = startOffset > 0
+        let agent = agent
         Task {
             let (parsed, aliases) = await Task.detached(priority: .userInitiated) {
-                Self.foldCompactSummaries(Transcript.parse(lines: snapshot, leading: leading), lines: snapshot)
+                Self.foldCompactSummaries(Transcript.parse(lines: snapshot, leading: leading, agent: agent), lines: snapshot)
             }.value
             parsing = false
             if dirty {

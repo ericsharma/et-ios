@@ -121,7 +121,8 @@ extension AgentDesk {
     // MARK: - Pages
 
     func page(_ key: LogbookKey) -> ReadPage {
-        reader.page(key, archive: { [weak self] in self?.archiveHost() }, log: { [weak self] in self?.log.add($0) })
+        reader.page(key, agent: feed.transcriptAgent(key), archive: { [weak self] in self?.archiveHost() },
+                    log: { [weak self] in self?.log.add($0) })
     }
 }
 

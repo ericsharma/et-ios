@@ -1055,7 +1055,7 @@ final class SessionController {
             log.add("Transcript fetch failed on \(host) (exit \(code)): \(output.prefix(300))")
             throw SummaryError.failed("Couldn't read Claude's transcript on \(host)")
         }
-        let turns = Transcript.parse(lines: fetched.lines)
+        let turns = Transcript.parse(lines: fetched.lines, agent: "claude")
         log.add("Transcript \(fetched.path) on \(host): \(turns.count) turns in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         return (host, turns)
     }
@@ -1064,7 +1064,7 @@ final class SessionController {
     /// more when those have no prompt.
     private func logbookTurns(_ key: LogbookKey) async throws -> [Transcript.Turn] {
         guard archiveHost() != nil else { throw SummaryError.failed("No archive machine connected") }
-        let transcript = LogbookTranscript(key: key, archive: { [weak self] in self?.archiveHost() },
+        let transcript = LogbookTranscript(key: key, agent: feed.transcriptAgent(key), archive: { [weak self] in self?.archiveHost() },
                                            log: { [weak self] in self?.log.add($0) })
         defer { transcript.stop() }
         transcript.start(size: feed.transcriptBytes(key))

@@ -86,13 +86,14 @@ final class Reader {
     }
 
     /// The last pages stay, so a swipe back shows them at once.
-    func page(_ key: LogbookKey, archive: @escaping @MainActor () -> IrohHost?, log: @escaping @MainActor (String) -> Void) -> ReadPage {
+    func page(_ key: LogbookKey, agent: String?, archive: @escaping @MainActor () -> IrohHost?,
+              log: @escaping @MainActor (String) -> Void) -> ReadPage {
         if let i = pages.firstIndex(where: { $0.key == key }) {
             let found = pages.remove(at: i)
             pages.append(found)
             return found.page
         }
-        let page = ReadPage(LogbookTranscript(key: key, tail: 512 * 1024, wantsPrompt: false, archive: archive, log: log))
+        let page = ReadPage(LogbookTranscript(key: key, agent: agent, tail: 512 * 1024, wantsPrompt: false, archive: archive, log: log))
         pages.append((key, page))
         if pages.count > 4 { pages.removeFirst().page.transcript.stop() }
         return page

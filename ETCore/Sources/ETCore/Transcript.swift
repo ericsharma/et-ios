@@ -1,8 +1,9 @@
 import Foundation
 
-/// Claude Code's own record of a session: the JSONL transcript in
-/// ~/.claude/projects/<dir>/<session>.jsonl on the machine Claude runs on.
-/// Exact text, unlike the screen, which wraps and scrolls away.
+/// An agent's own record of a session, as JSONL: Claude Code's is
+/// ~/.claude/projects/<dir>/<session>.jsonl on the machine Claude runs on;
+/// the other agents' lines are read in AgentTranscripts.swift. Exact text,
+/// unlike the screen, which wraps and scrolls away.
 public enum Transcript {
     /// One exchange: what the user typed, and Claude's text replies until the
     /// next prompt (thinking left out). `id` is the prompt's entry uuid.
@@ -102,7 +103,10 @@ public enum Transcript {
     /// turn they belong to, and their results into the calls (by id).
     /// `leading`: the lines start inside a turn (a tail of the file); keep
     /// the replies before the first prompt in a turn with an empty prompt.
-    public static func parse(lines: [String], leading: Bool = false) -> [Turn] {
+    /// `agent`: whose lines (the Logbook's `agent`); nil: as they look.
+    public static func parse(lines: [String], leading: Bool = false, agent: String? = nil) -> [Turn] {
+        let agent = agent ?? Self.agent(of: lines)
+        guard !others.contains(agent) else { return parse(lines: lines, leading: leading, of: agent) }
         var turns: [Turn] = leading ? [Turn(id: leadingTurnID, prompt: "", reply: "")] : []
         /// Tool call id → (turn, index in its tools).
         var calls: [String: (Int, Int)] = [:]
@@ -215,7 +219,7 @@ public enum Transcript {
 
     /// A tool input as one line: the field that says what it does, else
     /// the first string field.
-    private static func summary(of input: Any?) -> String {
+    static func summary(of input: Any?) -> String {
         guard let input = input as? [String: Any] else { return "" }
         let keys = ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt", "skill"]
         let value = keys.lazy.compactMap { input[$0] as? String }.first

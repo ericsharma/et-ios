@@ -92,6 +92,8 @@ final class AgentFeed {
 
     func transcriptBytes(_ key: LogbookKey) -> UInt64 { logbook.bytes(key) }
 
+    func transcriptAgent(_ key: LogbookKey) -> String? { logbook.agent(key) }
+
     func row(machine: String, name: String) -> Row? {
         rows.first { $0.machine == machine && $0.name == name }
     }
