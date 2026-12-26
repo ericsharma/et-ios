@@ -5,6 +5,9 @@
 //   ETD_BIN    the directory with the freshly built etd and etd-ssh
 //   LOGIN_SH   a login shell whose PATH starts with the wrapper `mm`
 //              (`mm … --socket $T/mm.sock`): no etd here reaches the real node
+//   REAL_MM    the real `mm`
+//   ETD_VERSION  the version in Vendor/etd, as the app's bundle says it
+//   OLD_ETD_BIN  optional: a directory with an older etd (section 12)
 import ETOnboarding
 import EtLink
 import Foundation
@@ -14,6 +17,7 @@ let root = URL(fileURLWithPath: env["T"]!)
 let etdBin = URL(fileURLWithPath: env["ETD_BIN"]!)
 let loginShell = env["LOGIN_SH"]!
 let etd = etdBin.appendingPathComponent("etd")
+let etdVersion = env["ETD_VERSION"]!
 
 var failures = 0
 func check(_ ok: Bool, _ what: String) {
@@ -24,18 +28,21 @@ func check(_ ok: Bool, _ what: String) {
 /// One temporary etd: its ETD_HOME, socket, HOME and log.
 struct Place {
     let name: String
+    var program = etd
     var dir: URL { root.appendingPathComponent(name) }
     var environment: [String: String] {
         [
             "ETD_HOME": dir.appendingPathComponent("etd").path,
             "ETD_SOCKET": root.appendingPathComponent("\(name).sock").path,
+            // etd asks the node itself too, not only by `mm`.
+            "ETD_MM_SOCKET": root.appendingPathComponent("mm.sock").path,
             "HOME": dir.appendingPathComponent("home").path,
             "SHELL": loginShell,
             "MM_CONFIG_DIR": dir.appendingPathComponent("mm-config").path,
             "ETD_LOG_FILE": dir.appendingPathComponent("etd.log").path,
         ]
     }
-    var cli: EtdCLI { EtdCLI(executable: etd, environment: environment) }
+    var cli: EtdCLI { EtdCLI(executable: program, environment: environment) }
 }
 
 /// etds this test started; the shell kills them too if the test dies.
@@ -45,7 +52,7 @@ func startEtd(_ place: Place) throws {
         try FileManager.default.createDirectory(at: place.dir.appendingPathComponent(sub), withIntermediateDirectories: true)
     }
     let process = Process()
-    process.executableURL = etd
+    process.executableURL = place.program
     var e = ProcessInfo.processInfo.environment
     e["TMUX"] = nil
     e["TMUX_PANE"] = nil
@@ -103,7 +110,10 @@ func run() async throws {
     try startEtd(mac)
     let running = try mac.cli.status()
     check(running.running, "etd runs (pid \(running.pid ?? 0))")
+    check(running.version == etdVersion, "a new install runs the bundled etd \(etdVersion): \(running.version ?? "?")")
     check(running.isAlone, "its network has only itself")
+    // For section 10: etd looks for the archives once a minute.
+    _ = try mac.cli.run(["logbook", "archive", "on"])
     // etd picks the startup file from $SHELL (zsh: ~/.zshenv, in the temporary HOME).
     var installEnv = mac.environment
     installEnv["SHELL"] = "/bin/zsh"
@@ -210,6 +220,169 @@ func run() async throws {
     print("9. The machine name rules")
     check(Onboarding.machineName(fromHost: "Eric's MacBook Air.local") == "Erics-MacBook-Air", "host name → Erics-MacBook-Air")
     check(!Onboarding.isValidMachineName("m1 air") && Onboarding.isValidMachineName("m1-air"), "names with spaces are refused")
+
+    try await logbook(of: mac, as: "test-mac", link: link, id: paired.endpointId, relay: paired.relayUrl)
+    try await twoPages(link: link)
+    if let old = env["OLD_ETD_BIN"], !old.isEmpty {
+        try await olderEtd(URL(fileURLWithPath: old).appendingPathComponent("etd"), link: link)
+    } else {
+        print("12. An older etd: not checked (no OLD_ETD_BIN)")
+    }
+}
+
+// MARK: - The Logbook (Board #346)
+
+typealias Session = (id: String, agent: String, last: Int)
+
+/// The overview JSON's sessions, as the app's Logbook gets them.
+func overview(_ host: RemoteHost) async throws -> [Session] {
+    let json = try await host.logbookOverview(since: 0)
+    let all = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+    return (all?["sessions"] as? [[String: Any]] ?? []).map {
+        (($0["key"] as? String ?? "").split(separator: "/").last.map(String.init) ?? "", $0["agent"] as? String ?? "", $0["last"] as? Int ?? 0)
+    }
+}
+
+/// A session of Gemini CLI, as etd finds one: a process of that name in a
+/// manymux session, and its transcript in the project's folder.
+func logbook(of mac: Place, as machine: String, link: Link, id: String, relay: String?) async throws {
+    print("10. The Logbook of a new Mac: a session of an agent that is not Claude")
+    let files = FileManager.default
+    let project = mac.dir.appendingPathComponent("home/project")
+    try files.createDirectory(at: project, withIntermediateDirectories: true)
+    // The process's folder has no symlink in it (/tmp is one).
+    let real = realpath(project.path, nil)!
+    defer { free(real) }
+    let gemini = Process()
+    gemini.executableURL = URL(fileURLWithPath: env["REAL_MM"]!)
+    gemini.arguments = ["new", "--socket", root.appendingPathComponent("mm.sock").path, "-d", "-n", "gemini",
+                        "/bin/zsh", "-fc", "exec -a gemini /bin/sleep 120"]
+    gemini.currentDirectoryURL = project
+    var e = ProcessInfo.processInfo.environment
+    e.merge(mac.environment) { _, new in new }
+    gemini.environment = e
+    gemini.standardOutput = FileHandle.nullDevice
+    try gemini.run()
+    gemini.waitUntilExit()
+    check(gemini.terminationStatus == 0, "a manymux session runs `gemini`")
+
+    let session = "0b2f6c1e-7a57-4a11-9f0e-346346346346"
+    let chats = mac.dir.appendingPathComponent("home/.gemini/tmp/project/chats")
+    try files.createDirectory(at: chats, withIntermediateDirectories: true)
+    try String(cString: real).write(to: chats.deletingLastPathComponent().appendingPathComponent(".project_root"), atomically: true, encoding: .utf8)
+    let lines = [
+        #"{"sessionId":"\#(session)","projectHash":"p","startTime":"2026-12-26T10:00:00.000Z","kind":"main"}"#,
+        #"{"id":"u","timestamp":"2026-12-26T10:00:01.000Z","type":"user","content":[{"text":"Name the file"}]}"#,
+        #"{"id":"r","timestamp":"2026-12-26T10:00:02.000Z","type":"gemini","content":"notes.md"}"#,
+    ]
+    // Not older than the process, in whole seconds.
+    try await Task.sleep(for: .seconds(1))
+    try (lines.joined(separator: "\n") + "\n")
+        .write(to: chats.appendingPathComponent("session-2026-12-26T10-00-0b2f6c1e.jsonl"), atomically: true, encoding: .utf8)
+
+    let host = try await link.connect(endpointId: id, relayUrl: relay)
+    defer { host.close() }
+    var found: LogEntry?
+    let began = Date()
+    while found == nil, Date().timeIntervalSince(began) < 90 {
+        found = try? await host.logbookSessions(since: 0).first { $0.key.sessionId == session && $0.bytes > 0 }
+        if found == nil { try await Task.sleep(for: .milliseconds(500)) }
+    }
+    check(found != nil, String(format: "its transcript is in the archive (after %.0f s)", Date().timeIntervalSince(began)))
+    guard let found else { return }
+    check(found.key.machine == machine && found.mmSession == "gemini", "from \(found.key.machine)/\(found.mmSession)")
+    let listed = try await overview(host).first { $0.id == session }
+    check(listed?.agent == "gemini", "the overview says whose it is: \(listed?.agent ?? "not there")")
+    let chunk = try await host.logbookFollow(key: found.key, from: 0).next()
+    check(chunk.lines == lines, "\(chunk.lines.count) lines come back as they were written")
+}
+
+/// An archive with these transcripts, before its etd starts; the first is
+/// the oldest.
+func seed(_ place: Place, machine: String, ids: [String]) throws {
+    let folder = place.dir.appendingPathComponent("etd/logbook/\(machine)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    var entries: [String: Any] = [:]
+    for (i, id) in ids.enumerated() {
+        let line = #"{"type":"user","uuid":"u\#(i)","timestamp":"2026-12-26T10:00:00.000Z","message":{"role":"user","content":"Prompt \#(i)"}}"# + "\n"
+        try Data(line.utf8).write(to: folder.appendingPathComponent("\(id).jsonl"))
+        let time = 1_766_000_000 + i
+        entries["\(machine)/\(id)"] = [
+            "machine": machine, "session_id": id, "offset": line.utf8.count, "bytes": line.utf8.count,
+            "first": time, "last": time, "changed": time,
+            "meta": ["agent": "claude", "mm_session": "s\(i)", "cwd": "/src", "status": "gone"] as [String: Any],
+        ] as [String: Any]
+    }
+    try JSONSerialization.data(withJSONObject: ["entries": entries])
+        .write(to: folder.deletingLastPathComponent().appendingPathComponent("index.json"))
+    try Data(#"{"archive":true}"#.utf8).write(to: place.dir.appendingPathComponent("etd/logbook.json"))
+}
+
+func twoPages(link: Link) async throws {
+    print("11. An archive with more than one page (etd sends 5000 in one)")
+    let place = Place(name: "pages")
+    // The pages go by the id: the oldest is the last one of the second page.
+    let ids = (0..<5003).map { String(format: "s%05d", 5002 - $0) }
+    try seed(place, machine: "laptop", ids: ids)
+    try startEtd(place)
+    let host = try await link.pair(url: try place.cli.invite(machine: false), deviceName: "test-app").connect(link)
+    defer { host.close() }
+    let began = Date()
+    let sessions = try await host.logbookSessions(since: 0)
+    check(sessions.count == ids.count && Set(sessions.map(\.key.sessionId)).count == ids.count, "all \(sessions.count) sessions, each once")
+    check(sessions.min { $0.last < $1.last }?.key.sessionId == ids[0], "the oldest one is there")
+    let all = try await overview(host)
+    check(all.count == ids.count && all.last?.id == ids[0] && all.first?.id == ids.last, "the overview too, the newest first")
+    print(String(format: "        both lists in %.1f s", Date().timeIntervalSince(began)))
+}
+
+func olderEtd(_ program: URL, link: Link) async throws {
+    var place = Place(name: "old", program: program)
+    let ids = ["a1", "a2", "a3"]
+    try seed(place, machine: "laptop", ids: ids)
+    try startEtd(place)
+    let before = try place.cli.status()
+    print("12. An older etd (\(before.version ?? "?")): the app reads it, then it is updated")
+    check(before.version != nil && before.version != etdVersion, "it is not etd \(etdVersion)")
+    let paired = try await link.pair(url: try place.cli.invite(machine: false), deviceName: "test-app")
+    let host = try await paired.connect(link)
+    try await reads(host, ids: ids)
+    host.close()
+
+    // As the app does after its own update: the new etd over the same files.
+    stopEtd(place)
+    place.program = etd
+    try startEtd(place)
+    let after = try place.cli.status()
+    check(after.version == etdVersion, "after the update it runs \(after.version ?? "?")")
+    check(after.id == before.id && after.network?.name == before.network?.name, "same id, same network")
+    let again = try await paired.connect(link)
+    defer { again.close() }
+    try await reads(again, ids: ids)
+}
+
+func reads(_ host: RemoteHost, ids: [String]) async throws {
+    let sessions = try await host.logbookSessions(since: 0)
+    check(sessions.map(\.key.sessionId).sorted() == ids, "sessions: \(sessions.count)")
+    let all = try await overview(host)
+    check(all.map(\.id) == ids.reversed(), "overview: \(all.count), the newest first")
+    let signals = try await host.logbookSignals(since: 0)
+    check(signals.contains("signals"), "signals")
+    let chunk = try await host.logbookFollow(key: sessions[0].key, from: 0).next()
+    check(chunk.lines.count == 1 && chunk.lines[0].contains("Prompt"), "a transcript")
+    let board = try await host.board(json: #"{"by":{"kind":"you"},"op":{"op":"overview"}}"#)
+    check(board.contains(#""reply":"overview""#), "the Board answers: \(board.prefix(40))…")
+}
+
+extension Paired {
+    /// The machine restarts, or its invite is just used: a few tries.
+    func connect(_ link: Link) async throws -> RemoteHost {
+        for _ in 0..<20 {
+            if let host = try? await link.connect(endpointId: endpointId, relayUrl: relayUrl) { return host }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        return try await link.connect(endpointId: endpointId, relayUrl: relayUrl)
+    }
 }
 
 do {

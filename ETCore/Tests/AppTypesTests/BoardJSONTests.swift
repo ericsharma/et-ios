@@ -31,6 +31,7 @@ import Testing
         #expect(task.parent == BoardParent(by: "hub/main", task: 3, ended: true))
         #expect(task.shell == "laptop")
         #expect(task.saidBy == "a shell on laptop, not confirmed")
+        #expect(task.reviewed == "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d")
     }
 
     private func check(_ messages: [BoardMessage]?) {
@@ -48,6 +49,7 @@ import Testing
         #expect(review.id == 2)
         #expect(review.status.delivery == "Branch task/7, tests pass.")
         #expect(review.status.at == 1_766_650_000)
+        #expect(review.status.tip == "3f6c2a9e8d1b4f7a0c5e2d9b8a7f6e5d4c3b2a19")
         #expect(reply.confirms == [BoardConfirm(id: 1, what: "Autopilot on (from a shell on laptop)",
                                                 text: "Every line of it.", asked: 1_766_650_000)])
         #expect(reply.autopilot == AutopilotSummary(on: true, running: 1, free: 2))
@@ -105,6 +107,30 @@ import Testing
         #expect(started.session == "task-7")
         #expect(started.with == [8, 9])
         #expect(try reply("error").error == "no task #99")
+    }
+
+    /// The examples' branch moved after its delivery, and was rebased after
+    /// the owner's last look.
+    @Test func changes() throws {
+        let changes = try #require(try reply("changes").changes)
+        let tip = "5e6f708192a3b4c5d6e7f8091a2b3c4d1a2b3c4d"
+        #expect((changes.id, changes.machine, changes.project, changes.branch, changes.main) == (7, "hub", "etd", "task-7", "main"))
+        #expect(changes.fork == "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d")
+        #expect(changes.from == "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d")
+        #expect(changes.tip == tip)
+        #expect(changes.delivered == "3f6c2a9e8d1b4f7a0c5e2d9b8a7f6e5d4c3b2a19")
+        #expect(changes.reviewed == changes.from)
+        #expect(changes.moved)
+        #expect(changes.sinceWhy == "not on task-7 any more: it was rebased")
+        #expect(changes.commits == [BoardChanges.Commit(id: tip, at: 1_766_650_000, subject: "fix: the build")])
+        #expect(changes.files == [BoardChanges.File(path: "src/a.rs", from: "src/old.rs", added: 3, removed: 1),
+                                  BoardChanges.File(path: "logo.png", from: nil, added: nil, removed: nil)])
+        #expect(changes.diff.hasPrefix("diff --git a/src/old.rs b/src/a.rs\n"))
+        #expect(changes.cut)
+        #expect(changes.checks == [BoardChanges.CheckRun(commit: tip, name: "cargo test", code: 0, at: 1_766_650_000, secs: 42,
+                                                      by: "hub/task-7", tail: "test result: ok. 12 passed")])
+        #expect(changes.usual == ["cargo test", "cargo clippy"])
+        #expect(changes.checkRows.map(\.state) == [.passed, .unknown])
     }
 
     @Test func repositories() throws {

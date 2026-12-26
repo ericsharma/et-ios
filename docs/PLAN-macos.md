@@ -160,7 +160,8 @@ The trigkey session walks the owner through this live, one step at a time, and c
 2. Onboarding logic (a Swift module the app and the test share) against those directories: status → install `--no-service` → join with an invite from the hub → pair the app → `Link.network()` lists both machines and the device.
 3. `ExecOn` from the hub to the new Mac returns `hostname`.
    A second case: a CLI-style setup (etd started by hand with its plist marker) → the takeover keeps the same id and network.
-4. Remove the temporary directories and stop only the processes the test started.
+4. The Logbook (Board #346), with the bundled etd and EtLink: the new Mac is an archive and has a session of Gemini CLI (a process of that name in a manymux session, and a transcript); an archive of 5003 transcripts comes in two pages, with the oldest one. With `OLD_ETD_BIN=<directory with an older etd>`: the app's library reads that etd (its Logbook lists come whole), and after the update to the bundled etd it has the same id, network and archive.
+5. Remove the temporary directories and stop only the processes the test started.
 
 Rules: never the real `~/Library/Application Support/etd`, never the real manymux node (no `mm restart`, `mm stop`, `mm update`), never `launchctl` on real labels. Strip `TMUX` from the environment. This one test, no simulator suite.
 

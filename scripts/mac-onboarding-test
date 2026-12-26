@@ -7,6 +7,8 @@
 #   `--socket $T/mm.sock`, so `mm agent` starts a temporary node;
 # - `etd install --no-service` only skips launchctl when a node already
 #   answers at /tmp/manymux-$UID, so the test stops if none does.
+# OLD_ETD_BIN=<directory with an older etd>: also that the app reads it, and
+# its update to the one of Vendor/etd.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset TMUX TMUX_PANE
@@ -27,7 +29,12 @@ cleanup() {
   fi
   # The temporary node, if `mm agent` started one.
   pkill -f -- "--socket $T/mm.sock" 2>/dev/null || true
-  rm -rf "$T"
+  # The node can still write a file while it stops.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    rm -rf "$T" 2>/dev/null && return
+    sleep 0.3
+  done
+  echo "Not removed: $T" >&2
 }
 trap cleanup EXIT
 
@@ -48,5 +55,6 @@ chmod +x "$T/bin/mm" "$T/bin/login-sh"
 swift build -c release --package-path Tools/MacOnboardingTest > "$T/swift-build.log" 2>&1 \
   || { tail -30 "$T/swift-build.log"; exit 1; }
 # install --no-service finds mm on PATH: the wrapper.
-PATH="$T/bin:$PATH" T="$T" ETD_BIN="$ETD_BIN" LOGIN_SH="$T/bin/login-sh" \
+PATH="$T/bin:$PATH" T="$T" ETD_BIN="$ETD_BIN" LOGIN_SH="$T/bin/login-sh" REAL_MM="$REAL_MM" \
+  ETD_VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Vendor/etd/Cargo.toml | head -1) OLD_ETD_BIN="${OLD_ETD_BIN:-}" \
   Tools/MacOnboardingTest/.build/release/MacOnboardingTest
