@@ -76,9 +76,13 @@ struct SessionPage: PageHost {
     var connected: Bool { desk.state == .connected }
     var takesText: Bool { !page.readOnly }
     var showsMenu: Bool { page.terminal.showsMenu }
+    var showsPage: Bool { desk.currentWindowID == page.id && desk.isReading(page) }
 
     func openTerminal() { desk.terminalVisit = page.id }
-    func type(_ text: String) -> Bool { desk.sendComposed(text, to: page, pressEnter: true) }
+    func type(_ text: String, pressEnter: Bool) async -> SendResult {
+        pressEnter ? await desk.sendComposed(text, to: page, pressEnter: true) : await desk.typeAgain(text, to: page)
+    }
+    func typeReturn() { desk.send([0x0D], to: page) }
     func stop() { desk.send([0x1b], to: page) }
     func swipe(next: Bool) { desk.switchWindow(next: next) }
 }

@@ -23,6 +23,19 @@ struct ComposeRequest: Identifiable {
     }
 }
 
+/// A field over a session that sends one message: the compose sheet's, the
+/// Copilot's draft. A send goes on when it closes (Board #343).
+@MainActor @Observable
+final class ComposeBox: Equatable {
+    var field: MessageField
+    @ObservationIgnored var pressEnter = true
+    @ObservationIgnored var isOpen = true
+
+    init(_ text: String) { field = MessageField(text) }
+
+    nonisolated static func == (a: ComposeBox, b: ComposeBox) -> Bool { a === b }
+}
+
 /// One manymux session shown as a page.
 @MainActor @Observable
 final class WindowPage: Identifiable {
@@ -70,8 +83,8 @@ final class MmPage {
     let machine: String
     var name: String
     var attachment: MmAttachHandle?
-    /// Keystrokes, in order; typed while attaching, they wait here.
-    var input: AsyncStream<[UInt8]>.Continuation?
+    /// Keys and composed messages, in order; while it attaches, they wait here.
+    var input: SessionInput?
     var task: Task<Void, Never>?
     /// Changes on each attach, so a late answer from an old one is ignored.
     var generation: UUID?
@@ -878,19 +891,17 @@ final class SessionController {
 
     // MARK: - Input and size
 
-    /// False: nothing was sent (no attachment, or view only).
-    @discardableResult
-    func send(_ bytes: [UInt8], to page: WindowPage) -> Bool {
+    /// Keys. With no attachment they go nowhere.
+    func send(_ bytes: [UInt8], to page: WindowPage) { input(of: page)?.type(bytes) }
+
+    /// nil: no attachment, or view only.
+    private func input(of page: WindowPage) -> SessionInput? {
         // Anything typed after dictation means the dictated text is no
         // longer at the end of the input line, so Edit can't take it back.
         page.terminal.dismissDictationPrompt()
-        guard let link = page.mm, !page.readOnly else { return false }
-        guard let input = link.input else {
-            log.add("Input dropped: \(page.name) not attached")
-            return false
-        }
-        input.yield(bytes)
-        return true
+        guard let link = page.mm, !page.readOnly else { return nil }
+        if link.input == nil { log.add("Input dropped: \(page.name) not attached") }
+        return link.input
     }
 
     /// E.T.'s mic finished: type the text into the window (no Enter), then
@@ -1155,9 +1166,8 @@ final class SessionController {
     /// Sends compose-bar text (SPEC §6.2). Multi-line text goes to agent
     /// windows as a bracketed paste (the profile's `multiline`), so the agent
     /// gets one message instead of one per line; in shells each line runs.
-    /// False: nothing was sent (no attachment, or view only).
-    @discardableResult
-    func sendComposed(_ text: String, to page: WindowPage, pressEnter: Bool) -> Bool {
+    /// Returns when the terminal has it, or why it has not.
+    func sendComposed(_ text: String, to page: WindowPage, pressEnter: Bool) async -> SendResult {
         var bytes: [UInt8]
         if text.contains("\n") && preset(for: page).profile?.multiline == "bracketed-paste" {
             bytes = BracketedPaste.wrap(text)
@@ -1165,7 +1175,46 @@ final class SessionController {
             bytes = Array(text.replacingOccurrences(of: "\n", with: "\r").utf8)
         }
         if pressEnter { bytes.append(0x0D) }
-        return send(bytes, to: page)
+        return await deliver(bytes, to: page)
+    }
+
+    /// Types a message that the session can have already: without Enter, also
+    /// between its lines, so the owner looks first.
+    func typeAgain(_ text: String, to page: WindowPage) async -> SendResult {
+        guard text.contains("\n") else { return await deliver(Array(text.utf8), to: page) }
+        guard page.terminal.terminal.bracketedPasteMode else {
+            flash("This program would run each line. Copy the text instead.")
+            return .unsure
+        }
+        return await deliver(BracketedPaste.wrap(text), to: page)
+    }
+
+    /// False: this program would run each line of it (`typeAgain`).
+    func canSendAgain(_ message: MessageField.Unsent, to page: WindowPage) -> Bool {
+        !message.unsure || !message.text.contains("\n") || page.terminal.terminal.bracketedPasteMode
+    }
+
+    /// Sends the text of a compose box, or (`again`) the message of it that
+    /// did not get there. `sent`: the session has it, and with Enter or not.
+    func send(_ box: ComposeBox, to page: WindowPage, again: Bool = false, sent: @escaping (_ message: String, _ entered: Bool) -> Void) {
+        let unsure = again && box.field.unsent?.unsure == true
+        guard let message = again ? box.field.beginAgain()?.text : box.field.begin() else { return }
+        let enter = box.pressEnter && !unsure
+        Task {
+            let result = unsure ? await typeAgain(message, to: page) : await sendComposed(message, to: page, pressEnter: enter)
+            box.field.end(result)
+            if result == .sent { return sent(message, enter) }
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            // Closed meanwhile: the page's own field has it from now on.
+            if !box.isOpen, let unsent = box.field.unsent { reader.lose(unsent, of: page, title: page.displayName) }
+        }
+    }
+
+    private func deliver(_ message: [UInt8], to page: WindowPage) async -> SendResult {
+        guard let input = input(of: page) else { return .notSent }
+        let result = await input.send(message)
+        if result != .sent { log.add("A message to \(page.name) did not get there: \(result)") }
+        return result
     }
 
     /// Debounced 150 ms (SPEC §2.5).
@@ -1822,7 +1871,7 @@ extension SessionController {
         link.generation = nil
         link.task?.cancel()
         link.task = nil
-        link.input?.finish()
+        link.input?.close()
         link.input = nil
         link.sentSize = nil
         link.awaitingOutput = false
@@ -1857,8 +1906,8 @@ extension SessionController {
         let generation = UUID()
         link.generation = generation
         link.awaitingOutput = true
-        let (input, continuation) = AsyncStream<[UInt8]>.makeStream()
-        link.input = continuation
+        let input = SessionInput()
+        link.input = input
         let size = terminalSize ?? (cols: page.terminal.terminal.cols, rows: page.terminal.terminal.rows)
         let name = link.name
         let readOnly = page.readOnly
@@ -1875,11 +1924,11 @@ extension SessionController {
                 link.sentSize = size
                 link.sessionSize = (attachment.cols, attachment.rows)
                 page.terminal.setSize(cols: attachment.cols, rows: attachment.rows)
-                // One writer, so keystrokes stay in order.
+                // One writer, so what is typed stays in order.
                 Task {
-                    for await bytes in input {
-                        do { try await attachment.write(bytes) } catch { break }
-                    }
+                    await input.run { try await attachment.write($0) }
+                    // A write failed: this ends the stream, and it attaches again.
+                    if link.generation == generation { await attachment.detach() }
                 }
                 while true {
                     let output = try await attachment.next()

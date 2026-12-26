@@ -262,6 +262,7 @@ struct SessionView: View {
             ComposeSheet(session: session, page: request.page, text: request.text,
                          dictated: request.dictated ? request.text : nil, fromDraft: request.fromDraft)
         }
+        .lostMessageAlert(session.reader)
         .sheet(item: Binding(get: { session.state == .connected ? model.incomingFile : nil },
                              set: { if $0 == nil { model.incomingFile = nil } })) { file in
             SendFileSheet(session: session, file: file) { model.incomingFile = nil }

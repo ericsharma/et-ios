@@ -162,7 +162,7 @@ final class SessionTerminal: NSObject {
     @ObservationIgnored let view: ETTerminalView
     @ObservationIgnored private weak var fleet: Fleet?
     @ObservationIgnored private var handle: MmAttachHandle?
-    @ObservationIgnored private var input: AsyncStream<[UInt8]>.Continuation?
+    @ObservationIgnored private var input: SessionInput?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var awaitingOutput = false
@@ -215,8 +215,8 @@ final class SessionTerminal: NSObject {
         self.generation = generation
         status = .attaching
         awaitingOutput = true
-        let (stream, continuation) = AsyncStream<[UInt8]>.makeStream()
-        input = continuation
+        let input = SessionInput()
+        self.input = input
         let terminal = view.getTerminal()
         let size = viewSize ?? (cols: terminal.cols, rows: terminal.rows)
         let name = ref.name
@@ -236,11 +236,11 @@ final class SessionTerminal: NSObject {
                 retries = 0
                 // The window changed size while attaching.
                 if let viewSize, viewSize != size { viewResized(cols: viewSize.cols, rows: viewSize.rows) }
-                // One writer, so keystrokes stay in order.
+                // One writer, so what is typed stays in order.
                 Task {
-                    for await bytes in stream {
-                        do { try await handle.write(bytes) } catch { break }
-                    }
+                    await input.run { try await handle.write($0) }
+                    // A write failed: this ends the stream, and it attaches again.
+                    if self.generation == generation { await handle.detach() }
                 }
                 while true {
                     let output = try await handle.next()
@@ -259,7 +259,7 @@ final class SessionTerminal: NSObject {
         generation = UUID()
         task?.cancel()
         task = nil
-        input?.finish()
+        input?.close()
         input = nil
         if let handle {
             Task { await handle.detach() }
@@ -300,7 +300,7 @@ final class SessionTerminal: NSObject {
         case .exit(let code):
             fleet?.log.add("\(ref.id) exited (\(code))")
             handle = nil
-            input?.finish()
+            input?.close()
             status = .ended(code)
             fleet?.ended(ref)
             return false
@@ -312,7 +312,7 @@ final class SessionTerminal: NSObject {
     private func attachEnded(_ error: any Error, host: IrohHost, machine: String?) {
         fleet?.log.add("Attach \(ref.id) ended: \(error)")
         handle = nil
-        input?.finish()
+        input?.close()
         if case HostError.closed = error, retries < 3 {
             retries += 1
             status = .attaching
@@ -364,15 +364,16 @@ final class SessionTerminal: NSObject {
     }
 
     func send(_ bytes: [UInt8]) {
-        input?.yield(bytes)
+        input?.type(bytes)
     }
 
-    /// A message with Return. Several lines go as a paste: one message for
-    /// the agent, not one per line. False: not attached.
-    func type(_ text: String) -> Bool {
-        guard status == .live else { return false }
-        send((text.contains("\n") ? BracketedPaste.wrap(text) : Array(text.utf8)) + [0x0D])
-        return true
+    /// A message. Several lines go as a paste: one message for the agent,
+    /// not one per line. Returns when the session has it, or why it has not.
+    func type(_ text: String, pressEnter: Bool) async -> SendResult {
+        guard status == .live, let input else { return .notSent }
+        let result = await input.send((text.contains("\n") ? BracketedPaste.wrap(text) : Array(text.utf8)) + (pressEnter ? [0x0D] : []))
+        if result != .sent { fleet?.log.add("A message to \(ref.id) did not get there: \(result)") }
+        return result
     }
 
     /// Gives the keyboard back to the terminal (after a toolbar button).

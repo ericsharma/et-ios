@@ -45,6 +45,7 @@ final class SessionVisit: PageHost {
     var connected: Bool { desk.phase == .ready }
     var takesText: Bool { if case .ended = terminal.status { false } else { true } }
     var showsMenu: Bool { terminal.showsMenu }
+    var showsPage: Bool { !isOver && isReading }
     var isReading: Bool { transcript != nil && !terminalOnly && desk.reader.isOn(page) }
 
     // MARK: - What it shows
@@ -93,7 +94,8 @@ final class SessionVisit: PageHost {
 
     // MARK: - What the owner writes
 
-    func type(_ text: String) -> Bool { terminal.type(text) }
+    func type(_ text: String, pressEnter: Bool) async -> SendResult { await terminal.type(text, pressEnter: pressEnter) }
+    func typeReturn() { if terminal.status == .live { terminal.send([0x0D]) } }
     func stop() { terminal.send([0x1B]) }
 
     /// It detaches while the Mac is idle (`holdOnlyWhileUsed`); the first key

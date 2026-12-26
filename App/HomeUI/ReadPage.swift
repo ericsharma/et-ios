@@ -21,7 +21,10 @@ final class Reader {
     private var choices: ReadChoices {
         didSet { UserDefaults.standard.set(choices.chosen, forKey: Self.choicesKey) }
     }
-    private var drafts: [String: String] = [:]
+    private var fields: [String: MessageField] = [:]
+    /// A message that did not get to its session, when its field is not on
+    /// the screen: an alert has it (Board #343).
+    var lost: LostMessage?
     @ObservationIgnored private var pages: [(key: LogbookKey, page: ReadPage)] = []
     private static let choicesKey = "read.choices"
 
@@ -42,26 +45,36 @@ final class Reader {
 
     func renamed(_ name: String, to new: String, on machine: String) {
         choices.rename(machine + "/" + name, to: machine + "/" + new)
-        drafts[machine + "/" + new] = drafts.removeValue(forKey: machine + "/" + name)
+        fields[machine + "/" + new] = fields.removeValue(forKey: machine + "/" + name)
     }
 
     // MARK: - The message
 
-    func draft(of page: some PageSession) -> String { drafts[page.pageID] ?? "" }
+    func field(of page: some PageSession) -> MessageField { fields[page.pageID] ?? MessageField() }
 
-    func setDraft(_ text: String, of page: some PageSession) { drafts[page.pageID] = text }
+    func change<T>(_ page: some PageSession, _ change: (inout MessageField) -> T) -> T {
+        var field = field(of: page)
+        defer { fields[page.pageID] = field == MessageField() ? nil : field }
+        return change(&field)
+    }
+
+    func draft(of page: some PageSession) -> String { field(of: page).text }
+
+    func setDraft(_ text: String, of page: some PageSession) { change(page) { $0.text = text } }
 
     /// Dictated, pasted or kept text goes after what is there.
     func write(_ text: String, to page: some PageSession) {
         setDraft(MessageDraft.adding(text, to: draft(of: page)), of: page)
     }
 
-    /// `transcript`: shows it as sent until the transcript has it.
-    func sent(_ text: String, from page: some PageSession, transcript: LogbookKey?) {
-        drafts[page.pageID] = nil
-        if let transcript { answered(transcript, text) }
+    /// It did not get there, and its field is not on the screen: the page's
+    /// has it from now on.
+    func lose(_ message: MessageField.Unsent, of page: some PageSession, title: String) {
+        change(page) { $0.keep(message) }
+        lost = LostMessage(session: title, message: message)
     }
 
+    /// Shows it as sent until the transcript has it.
     func answered(_ transcript: LogbookKey, _ text: String) {
         pages.first { $0.key == transcript }?.page.sent(text)
     }

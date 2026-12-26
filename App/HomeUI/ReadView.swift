@@ -88,7 +88,11 @@ struct ReadView<Host: PageHost>: View {
             .onChange(of: read.pending) { _, text in if text != nil { show(proxy, animated: true) } }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if host.connected, host.takesText { message }
+            VStack(spacing: 0) {
+                unsentNotice
+                if host.connected, host.takesText { message }
+            }
+            .background(Color(Theme.background))
         }
         .overlay { if read.turns.isEmpty || read.cleared { empty } }
         .background(Color(Theme.background))
@@ -195,7 +199,20 @@ struct ReadView<Host: PageHost>: View {
         }
     }
 
+    /// Also when the session has ended: its text can still be copied.
+    @ViewBuilder private var unsentNotice: some View {
+        let field = host.desk.reader.field(of: host.page)
+        if let unsent = field.unsent {
+            UnsentNotice(field: field, unsent: unsent, again: host.connected && host.takesText ? { host.sendAgain(key) } : nil) {
+                host.desk.reader.change(host.page) { $0.forget() }
+            }
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
     private var message: some View {
+        let sending = host.desk.reader.field(of: host.page).sending != nil
         let draft = Binding(get: { host.draft }, set: { host.desk.reader.setDraft($0, of: host.page) })
         return HStack(alignment: .bottom, spacing: 8) {
             field(draft)
@@ -203,10 +220,13 @@ struct ReadView<Host: PageHost>: View {
             if !draft.wrappedValue.isEmpty {
                 Button { host.send(key) } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.title2).foregroundStyle(Theme.accent)
+                        .opacity(sending ? 0 : 1)
+                        .overlay { if sending { ProgressView().controlSize(.small) } }
                         .frame(width: 40, height: 40)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Send")
+                .disabled(sending)
+                .accessibilityLabel(sending ? "Sending" : "Send")
             }
         }
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))

@@ -61,6 +61,7 @@ struct MainWindow: View {
             Text("Every device sees the new name.")
         }
         .nicknameAlert($nicknaming)
+        .lostMessageAlert(fleet.reader, isFront: inFront)
         .sheet(item: $moving) { target in
             MoveSheet(target: target, machines: fleet.machines.map(\.name).filter { $0 != target.machine }) {
                 try await fleet.run($0, on: $1)

@@ -410,11 +410,11 @@ extension UIResponder {
 struct ComposeSheet: View {
     @Bindable var session: SessionController
     let page: WindowPage
-    @State var text: String
     /// The dictated text as it arrived, to learn names the user fixes.
-    var dictated: String? = nil
+    let dictated: String?
     /// The text is the page's draft.
-    var fromDraft = false
+    let fromDraft: Bool
+    @State private var box: ComposeBox
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
     @State private var suggestions: [VocabTerm] = []
@@ -423,17 +423,35 @@ struct ComposeSheet: View {
     @State private var beforeTighten: String?
     @State private var tightening = CurrentRun()
     @State private var tightenError: String?
-    /// Why nothing was sent; the text stays.
-    @State private var notSent: String?
+    /// Why the message can't go now; the text stays.
+    @State private var refused: String?
+
+    init(session: SessionController, page: WindowPage, text: String, dictated: String?, fromDraft: Bool) {
+        self.session = session
+        self.page = page
+        self.dictated = dictated
+        self.fromDraft = fromDraft
+        _box = State(initialValue: ComposeBox(text))
+    }
+
+    private var text: String {
+        get { box.field.text }
+        nonmutating set { box.field.text = newValue }
+    }
 
     var body: some View {
         let isAgent = session.preset(for: page).profile != nil
+        let sending = box.field.sending != nil
         NavigationStack {
             VStack(spacing: 0) {
-                if let notSent {
-                    Label(notSent, systemImage: "exclamationmark.triangle")
+                if let refused {
+                    Label(refused, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
                         .padding(.horizontal, 12).padding(.vertical, 8)
+                } else if let unsent = box.field.unsent {
+                    UnsentNotice(field: box.field, unsent: unsent, again: session.canSendAgain(unsent, to: page) ? { send(again: true) } : nil) {
+                        box.field.forget()
+                    }
                 }
                 if isAgent {
                     tightenBar
@@ -441,7 +459,7 @@ struct ComposeSheet: View {
                 if !suggestions.isEmpty || !learned.isEmpty {
                     learnBar
                 }
-                TextEditor(text: $text)
+                TextEditor(text: $box.field.text)
                     .font(.body)
                     .textInputAutocapitalization(isAgent ? .sentences : .never)
                     .autocorrectionDisabled(!isAgent)
@@ -458,18 +476,24 @@ struct ComposeSheet: View {
                         Menu {
                             Button("Send without Enter") { send(pressEnter: false) }
                         } label: {
-                            Text("Send").bold()
+                            if sending { ProgressView() } else { Text("Send").bold() }
                         } primaryAction: {
                             send(pressEnter: true)
                         }
-                        .disabled(text.isEmpty)
+                        .disabled(text.isEmpty || sending)
                     }
                 }
         }
         .presentationDetents([.medium, .large])
-        .onAppear { focused = true }
-        .onDisappear { tightening.cancel() }
-        .onChange(of: session.state) { _, state in if state == .connected { notSent = nil } }
+        .onAppear {
+            focused = true
+            box.isOpen = true
+        }
+        .onDisappear {
+            tightening.cancel()
+            box.isOpen = false
+        }
+        .onChange(of: session.state) { _, state in if state == .connected { refused = nil } }
         .task(id: text) {
             // Debounced: offer names once typing pauses. A rewrite isn't a
             // spelling fix, so nothing to learn from it.
@@ -585,21 +609,27 @@ struct ComposeSheet: View {
         tightening.cancel()
     }
 
-    private func send(pressEnter: Bool) {
+    /// The text stays until the terminal has it (Board #343). `again`: the
+    /// message that did not get there.
+    private func send(pressEnter: Bool = true, again: Bool = false) {
         tightening.cancel()
-        let menu = session.isReading(page) && page.terminal.showsMenu
-        guard !menu, session.sendComposed(text, to: page, pressEnter: pressEnter) else {
-            notSent = menu ? "A menu is open in the terminal: nothing was sent."
-                : page.readOnly ? "View only: nothing was sent." : "Not connected: nothing was sent. Your text is still here."
+        let reading = session.isReading(page)
+        let menu = reading && page.terminal.showsMenu
+        guard !menu, !page.readOnly else {
+            refused = menu ? "A menu is open in the terminal: nothing was sent." : "View only: nothing was sent."
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             return
         }
-        if session.isReading(page) {
-            session.reader.sent(text, from: page, transcript: pressEnter ? page.transcript : nil)
-        } else if fromDraft {
-            session.reader.sent(text, from: page, transcript: nil)
+        refused = nil
+        if !again { box.pressEnter = pressEnter }
+        session.send(box, to: page, again: again) { message, entered in
+            if fromDraft { session.reader.change(page) { $0 = MessageField() } }
+            if reading, entered, let transcript = page.transcript { session.reader.answered(transcript, message) }
+            // It waits at the terminal's prompt, for the owner to look.
+            if reading, again, !entered { session.terminalVisit = page.id }
+            // What the owner wrote meanwhile is not sent.
+            if box.isOpen, box.field.text.isEmpty { dismiss() }
         }
-        dismiss()
     }
 }
 

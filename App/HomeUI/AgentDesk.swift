@@ -138,11 +138,15 @@ extension AgentDesk {
     var takesText: Bool { get }
     /// The terminal under the page is at a menu.
     var showsMenu: Bool { get }
+    /// The page is on the screen, with its message field.
+    var showsPage: Bool { get }
 
     /// For this visit.
     func openTerminal()
-    /// Types it into the terminal, with Return. False: not connected.
-    func type(_ text: String) -> Bool
+    /// Types it into the terminal, and returns when that has it, or why it
+    /// has not. Without `pressEnter` nothing of it runs.
+    func type(_ text: String, pressEnter: Bool) async -> SendResult
+    func typeReturn()
     /// Esc, to the agent.
     func stop()
     #if os(iOS)
@@ -163,16 +167,41 @@ extension PageHost {
         } else if showsMenu {
             desk.flash("A menu is open in the terminal. Nothing was sent.")
         } else {
-            _ = type("")
+            typeReturn()
         }
     }
 
-    /// Not while the terminal shows a menu: the text could pick an item.
+    /// Not while the terminal shows a menu: the text could pick an item. The
+    /// field keeps its text until the terminal has it (Board #343).
     func send(_ transcript: LogbookKey) {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !ReplyDraft.outgoing(draft).isEmpty else { return }
         guard !showsMenu else { return desk.flash("A menu is open in the terminal. Nothing was sent.") }
-        guard type(text) else { return desk.flash("Not connected. Your text is still here.") }
-        desk.reader.sent(text, from: page, transcript: transcript)
+        guard let message = desk.reader.change(page, { $0.begin() }) else { return }
+        deliver(message, transcript, pressEnter: true)
+    }
+
+    /// The message that did not get there. If the agent can have it already,
+    /// it goes to the terminal's prompt, and the owner looks there first.
+    func sendAgain(_ transcript: LogbookKey) {
+        guard !showsMenu else { return desk.flash("A menu is open in the terminal. Nothing was sent.") }
+        guard let message = desk.reader.change(page, { $0.beginAgain() }) else { return }
+        deliver(message.text, transcript, pressEnter: !message.unsure)
+        if message.unsure { openTerminal() }
+    }
+
+    private func deliver(_ message: String, _ transcript: LogbookKey, pressEnter: Bool) {
+        let reader = desk.reader
+        Task {
+            let text = ReplyDraft.outgoing(message)
+            let result = await type(text, pressEnter: pressEnter)
+            // Now, as the session can have another name since the tap.
+            let page = page
+            reader.change(page) { $0.end(result) }
+            if result == .sent {
+                if pressEnter { reader.answered(transcript, text) }
+            } else if !showsPage, let unsent = reader.field(of: page).unsent {
+                reader.lose(unsent, of: page, title: row?.displayTitle ?? page.pageID)
+            }
+        }
     }
 }

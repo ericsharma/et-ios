@@ -57,7 +57,7 @@ struct CopilotView: View {
 
     enum Output: Equatable {
         case text(title: String, String)
-        case draft(String)
+        case draft(ComposeBox)
         case failure(String)
     }
 
@@ -329,34 +329,33 @@ struct CopilotView: View {
                 ScrollView { Text(text).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 220)
             }
-        case .draft(let text):
+        case .draft(let box):
             VStack(alignment: .leading, spacing: 8) {
                 Text("Draft for \(page.displayName) · edit before sending").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                TextEditor(text: Binding(get: { text }, set: { self.output = .draft($0) }))
+                TextEditor(text: Binding(get: { box.field.text }, set: { box.field.text = $0 }))
                     .font(.callout)
                     .frame(minHeight: 120, maxHeight: 260)
                     .scrollContentBackground(.hidden)
                     .padding(6)
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                if let unsent = box.field.unsent {
+                    UnsentNotice(field: box.field, unsent: unsent, again: session.canSendAgain(unsent, to: page) ? { send(box, again: true) } : nil) {
+                        box.field.forget()
+                    }
+                }
                 HStack {
                     Button("Discard", role: .destructive) { self.output = nil }
                     Spacer()
-                    Button("Redo") { run(.draft) }
-                    Button {
-                        // Not sent: the draft stays for a second tap.
-                        guard session.sendComposed(text.trimmingCharacters(in: .whitespacesAndNewlines), to: page, pressEnter: true) else {
-                            session.flash("Not connected: nothing was sent")
-                            return
-                        }
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        session.copilotMode = false
-                    } label: {
+                    Button("Redo") { run(.draft) }.disabled(box.field.sending != nil)
+                    Button { send(box) } label: {
                         Label("Send to \(page.displayName)", systemImage: "paperplane.fill")
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(ReplyDraft.outgoing(box.field.text).isEmpty || box.field.sending != nil)
                 }
             }
+            .onAppear { box.isOpen = true }
+            .onDisappear { box.isOpen = false }
         case .failure(let message):
             HStack {
                 Label(message, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red)
@@ -368,6 +367,15 @@ struct CopilotView: View {
     }
 
     // MARK: Actions
+
+    /// The draft stays until the terminal has it.
+    private func send(_ box: ComposeBox, again: Bool = false) {
+        if !again { box.field.text = ReplyDraft.outgoing(box.field.text) }
+        session.send(box, to: page, again: again) { _, _ in
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            if box.isOpen, box.field.text.isEmpty { session.copilotMode = false }
+        }
+    }
 
     private func load() async {
         let id = page.id
@@ -436,7 +444,7 @@ struct CopilotView: View {
                 switch action {
                 case .summarize: output = .text(title: "Summary", answer)
                 case .ask: output = .text(title: "Answer", answer)
-                case .draft: output = .draft(answer)
+                case .draft: output = .draft(ComposeBox(answer))
                 }
             } catch is CancellationError {
             } catch {
