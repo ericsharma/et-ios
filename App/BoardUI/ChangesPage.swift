@@ -28,8 +28,10 @@ struct ChangesPage: View {
 
     enum Scope: Hashable { case sinceReview, all }
 
-    /// Open every file when the whole diff has at most this many lines.
+    /// Open every file when the whole diff has at most this many lines,
+    /// else each file that has at most `openOne`.
     private static let openAll = 300
+    private static let openOne = 80
 
     var body: some View {
         List {
@@ -58,6 +60,8 @@ struct ChangesPage: View {
                 Label("Loading the changes…", systemImage: "hourglass").foregroundStyle(.secondary)
             }
         }
+        // Diff lines; the other rows keep their height through their padding.
+        .environment(\.defaultMinListRowHeight, 0)
         .sensoryFeedback(.selection, trigger: quotes)
         .navigationTitle("#\(id) changes")
         .boardInlineTitle()
@@ -226,8 +230,9 @@ struct ChangesPage: View {
             let parsed = UnifiedDiff.parse(changes.diff)
             diffs = Dictionary(parsed.map { ($0.path, $0) }) { first, _ in first }
             if first || self.changes?.from != changes.from {
-                let lines = parsed.reduce(0) { $0 + $1.hunks.reduce(0) { $0 + $1.lines.count } }
-                expanded = lines <= Self.openAll ? Set(changes.files.map(\.path)) : []
+                let lines = parsed.map { ($0.path, $0.hunks.reduce(0) { $0 + $1.lines.count }) }
+                let all = lines.reduce(0) { $0 + $1.1 } <= Self.openAll
+                expanded = Set(lines.filter { all || $0.1 <= Self.openOne }.map(\.0))
             }
             self.changes = changes
             error = nil
@@ -426,12 +431,14 @@ private struct LineRow: View {
     /// The new number, or the old one of a removed line.
     private var number: String { (line.new ?? line.old).map(String.init) ?? "" }
 
+    /// A tab as two spaces: the phone has no width to spare.
     private var text: String {
+        let body = line.text.replacingOccurrences(of: "\t", with: "  ")
         switch line.kind {
-        case .added: "+" + line.text
-        case .removed: "-" + line.text
-        case .context: " " + line.text
-        case .note: line.text
+        case .added: return "+" + body
+        case .removed: return "-" + body
+        case .context: return " " + body
+        case .note: return body
         }
     }
 }
@@ -447,7 +454,8 @@ private extension DiffLine.Kind {
 }
 
 private extension View {
-    /// A diff line: no separator, little inset, its color.
+    /// A diff line: no separator, little inset, its color. As high as its
+    /// text: the list has no minimum row height.
     func diffRow(_ tint: Color?) -> some View {
         listRowInsets(EdgeInsets(top: 1, leading: 12, bottom: 1, trailing: 12))
             .listRowSeparator(.hidden)
