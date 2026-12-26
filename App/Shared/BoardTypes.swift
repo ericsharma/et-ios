@@ -221,6 +221,15 @@ struct BoardConfirm: Decodable, Hashable, Sendable, Identifiable {
     var text: String? = nil
     /// Seconds since 1970.
     var asked: UInt64
+
+    /// Confirm or Deny it, with the words shown here.
+    func answer(yes: Bool) -> BoardOp { .confirm(id, yes: yes, what: what, text: text ?? "") }
+
+    /// A confirm push's `what`: its body is `Confirm: <what>?`.
+    static func what(push body: String) -> String? {
+        guard body.hasPrefix("Confirm: "), body.hasSuffix("?") else { return nil }
+        return String(body.dropFirst(9).dropLast())
+    }
 }
 
 /// A repository that two or more machines have (etd `et-proto/src/repos.rs`,
@@ -333,7 +342,10 @@ enum BoardOp: Sendable {
     case revoke(UInt32)
     /// Confirm (`yes`) or Deny a change a shell asked for (`BoardConfirm`).
     /// Confirm answers with the change's own reply; Deny answers `ok`.
-    case confirm(UInt32, yes: Bool)
+    /// `what` and `text`: the words the app showed, exactly as they came;
+    /// the Board refuses an answer to other words than its own, which a
+    /// machine between could show (etd Board #297). Nil: not shown.
+    case confirm(UInt32, yes: Bool, what: String?, text: String?)
     /// The repositories on two or more machines (etd 0.0.40).
     case repos
     /// A new agent on `machine` brings its checkout `~/<repo>` level with
@@ -366,7 +378,11 @@ enum BoardOp: Sendable {
             if let until { allow["until"] = until }
             op = allow
         case .revoke(let id): op = ["op": "revoke", "id": id]
-        case .confirm(let id, let yes): op = ["op": "confirm", "id": id, "yes": yes]
+        case .confirm(let id, let yes, let what, let text):
+            var confirm: [String: Any] = ["op": "confirm", "id": id, "yes": yes]
+            if let what { confirm["what"] = what }
+            if let text { confirm["text"] = text }
+            op = confirm
         case .repos: op = ["op": "repos"]
         case .reposFix(let repo, let machine): op = ["op": "repos_fix", "repo": repo, "machine": machine]
         }

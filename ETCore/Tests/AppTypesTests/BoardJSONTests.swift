@@ -118,4 +118,26 @@ import Testing
         #expect(repo.checkouts.filter(\.level).count == 1)
         #expect(repo.checkouts.filter(\.blind).count == 1)
     }
+
+    /// The words shown go with the answer, exactly (etd Board #297); a push
+    /// has only `what`.
+    @Test func aConfirmSaysWhatItShowed() throws {
+        func op(_ op: BoardOp) throws -> [String: Any] {
+            let ask = try #require(try JSONSerialization.jsonObject(with: Data(op.json.utf8)) as? [String: Any])
+            return try #require(ask["op"] as? [String: Any])
+        }
+        let shown = BoardConfirm(id: 1, what: "Autopilot on (from a shell on laptop)", asked: 0)
+        let yes = try op(shown.answer(yes: true))
+        #expect(yes["op"] as? String == "confirm" && yes["id"] as? Int == 1 && yes["yes"] as? Bool == true)
+        #expect(yes["what"] as? String == shown.what)
+        #expect(yes["text"] as? String == "")
+        let cut = BoardConfirm(id: 2, what: "note #5", text: " Every line\nof it. ", asked: 0)
+        #expect(try op(cut.answer(yes: false))["text"] as? String == " Every line\nof it. ")
+        let pushed = BoardConfirm.what(push: "Confirm: Autopilot on (from a shell on laptop)?")
+        let push = try op(.confirm(3, yes: true, what: pushed, text: nil))
+        #expect(push["what"] as? String == "Autopilot on (from a shell on laptop)")
+        #expect(push["text"] == nil)
+        #expect(BoardConfirm.what(push: "Autopilot on") == nil)
+        #expect(try op(.confirm(4, yes: true, what: nil, text: nil)).keys.sorted() == ["id", "op", "yes"])
+    }
 }

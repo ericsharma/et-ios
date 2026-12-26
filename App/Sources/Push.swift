@@ -128,7 +128,8 @@ final class Push: NSObject {
         case "confirm", "deny":
             guard let confirm else { return nil }
             let yes = response.actionIdentifier == "confirm"
-            return BoardAction(op: .confirm(confirm, yes: yes), what: "\(yes ? "Confirm" : "Deny") #\(confirm)")
+            let shown = BoardConfirm.what(push: response.notification.request.content.body)
+            return BoardAction(op: .confirm(confirm, yes: yes, what: shown, text: nil), what: "\(yes ? "Confirm" : "Deny") #\(confirm)")
         default:
             return nil
         }
@@ -149,7 +150,7 @@ final class Push: NSObject {
         // A tap opens its task or Confirm on the Board.
         switch action.op {
         case .change(let task, _): content.userInfo = ["kind": "board", "task": task]
-        case .confirm(let id, _): content.userInfo = ["kind": "board", "confirm": id]
+        case .confirm(let id, _, _, _): content.userInfo = ["kind": "board", "confirm": id]
         default: content.userInfo = ["kind": "board"]
         }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))

@@ -55,15 +55,15 @@ struct BoardView: View {
                     if !board.confirms.isEmpty {
                         Section {
                             ForEach(board.confirms) { confirm in
-                                ConfirmRow(confirm: confirm) { yes in await board.confirm(confirm.id, yes: yes) }
+                                ConfirmRow(confirm: confirm) { yes in await board.confirm(confirm, yes: yes) }
                                     .id(Self.confirmRow(confirm.id))
                                     .listRowBackground(markedConfirm == confirm.id ? Color.orange.opacity(0.15) : nil)
                                     .copyMenu(confirm.what)
                                     .swipeActions(edge: .leading) {
-                                        Button("Confirm", systemImage: "checkmark") { Task { await board.confirm(confirm.id, yes: true) } }.tint(.green)
+                                        Button("Confirm", systemImage: "checkmark") { Task { await board.confirm(confirm, yes: true) } }.tint(.green)
                                     }
                                     .swipeActions(edge: .trailing) {
-                                        Button("Deny", systemImage: "xmark") { Task { await board.confirm(confirm.id, yes: false) } }.tint(.red)
+                                        Button("Deny", systemImage: "xmark") { Task { await board.confirm(confirm, yes: false) } }.tint(.red)
                                     }
                             }
                         } header: {
@@ -481,9 +481,10 @@ final class BoardModel {
     /// Confirm or Deny a change a shell asked for. An unknown, answered or
     /// expired id is an error; the list is stale then too, so it refreshes
     /// either way.
-    func confirm(_ id: UInt32, yes: Bool) async {
+    func confirm(_ confirm: BoardConfirm, yes: Bool) async {
+        let id = confirm.id
         do {
-            let reply = try await ask(.confirm(id, yes: yes))
+            let reply = try await ask(confirm.answer(yes: yes))
             log("Board: \(yes ? "confirmed" : "denied") #\(id): \(reply.reply)")
             await refresh()
             notice = yes ? (reply.wake.flatMap { $0.isEmpty ? nil : $0 } ?? "Confirmed") : "Denied"
