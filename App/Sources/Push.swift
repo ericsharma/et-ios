@@ -1,3 +1,4 @@
+import ETCore
 import UIKit
 import UserNotifications
 
@@ -24,9 +25,9 @@ final class Push: NSObject {
     /// What a tapped notification points at (sent by et-notify).
     struct OpenRequest {
         var server: UUID?
-        var manymux: ManymuxTarget?
-        /// `"kind": "board"`: a Board push (a task or message for you).
-        var board = false
+        /// A Board push's Confirm, task or the Board; else its session. Nil:
+        /// it names nothing.
+        var route: AppRoute?
     }
 
     /// A Board push in category `review` (PLAN-autopilot §3.6): Accept, or
@@ -67,7 +68,9 @@ final class Push: NSObject {
     /// The answer in a push's button; nil for a tap.
     nonisolated static func answer(for response: UNNotificationResponse) -> Answer? {
         let info = response.notification.request.content.userInfo
-        guard let askID = info["ask"] as? String, let target = request(from: info).manymux else { return nil }
+        guard let askID = info["ask"] as? String,
+              case .session(let machine, let session)? = AppRoute(push: info) else { return nil }
+        let target = ManymuxTarget(machine: machine, session: session)
         switch response.actionIdentifier {
         case "yes": return Answer(target: target, askID: askID, text: "Yes")
         case "reply":
@@ -143,8 +146,12 @@ final class Push: NSObject {
             KeptReply.keep(note, task: task)
             content.body += "\n\nYour note is kept on task #\(task): \(note)"
         }
-        // A tap opens the Board.
-        content.userInfo = ["kind": "board"]
+        // A tap opens its task or Confirm on the Board.
+        switch action.op {
+        case .change(let task, _): content.userInfo = ["kind": "board", "task": task]
+        case .confirm(let id, _): content.userInfo = ["kind": "board", "confirm": id]
+        default: content.userInfo = ["kind": "board"]
+        }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
@@ -160,22 +167,13 @@ final class Push: NSObject {
     private var pendingOpen: OpenRequest?
 
     func open(_ request: OpenRequest) {
-        Push.trace("open" + (request.manymux.map { " manymux=\($0.machine)/\($0.session)" } ?? "") +
-            (request.board ? " board" : "") + " handler=\(onOpen != nil)")
+        Push.trace("open " + (request.route.map { $0.url.absoluteString } ?? "nothing") + " handler=\(onOpen != nil)")
         if let onOpen { onOpen(request) } else { pendingOpen = request }
     }
 
     /// The notification payload → what to open.
     nonisolated static func request(from info: [AnyHashable: Any]) -> OpenRequest {
-        var manymux: ManymuxTarget?
-        if let mm = info["manymux"] as? [String: Any], let machine = mm["machine"] as? String,
-           let session = mm["session"] as? String {
-            manymux = ManymuxTarget(machine: machine, session: session)
-        }
-        return OpenRequest(
-            server: (info["server"] as? String).flatMap(UUID.init(uuidString:)),
-            manymux: manymux,
-            board: info["kind"] as? String == "board")
+        OpenRequest(server: (info["server"] as? String).flatMap(UUID.init(uuidString:)), route: AppRoute(push: info))
     }
 
     /// Sandbox for Xcode builds, production for TestFlight / App Store.

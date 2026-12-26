@@ -99,6 +99,11 @@ struct SessionActions {
         Button("Open view-only", systemImage: "eye") {
             session.openMm(machine: machine, name: name, readOnly: true)
         }
+        if session.logbook.newest(machine: machine, mmSession: name) != nil {
+            Button("Open in Logbook", systemImage: "book.pages") {
+                session.requested = .logbook(machine: machine, session: name)
+            }
+        }
         Button("Copy name", systemImage: "doc.on.doc") { Clipboard.copy(machine + "/" + name) }
         if session.machines.count > 1 {
             Button("Move to…", systemImage: "arrow.right.arrow.left") {

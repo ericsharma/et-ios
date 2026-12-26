@@ -7,7 +7,8 @@ import SwiftUI
 /// the sidebar, beside the session (D7).
 struct HomeView: View {
     let session: SessionController
-    let openBoard: () -> Void
+    /// The Board, or a task's page on it.
+    let openBoard: (UInt32?) -> Void
     @AppStorage(HomeView.byMachineKey) private var byMachine = false
 
     static let byMachineKey = "home.byMachine"
@@ -32,11 +33,11 @@ struct HomeView: View {
 struct AgentSwitcher: View {
     @Environment(\.dismiss) private var dismiss
     let session: SessionController
-    let openBoard: () -> Void
+    let openBoard: (UInt32?) -> Void
 
     var body: some View {
         NavigationStack {
-            AgentList(session: session, openBoard: { dismiss(); openBoard() }) { row in
+            AgentList(session: session, openBoard: { dismiss(); openBoard($0) }) { row in
                 session.openMm(machine: row.machine, name: row.name)
                 dismiss()
             }
@@ -55,7 +56,7 @@ struct AgentSwitcher: View {
 /// The ranked list: Home, and the sheet over a session.
 struct AgentList: View {
     let session: SessionController
-    let openBoard: () -> Void
+    let openBoard: (UInt32?) -> Void
     let open: (AgentFeed.Row) -> Void
     @State private var actions = SessionActions()
     @AppStorage("home.showQuiet") private var showQuiet = false
@@ -83,7 +84,7 @@ struct AgentList: View {
             group(.read, "Seen")
             if feed.tasksForYou > 0 {
                 Section {
-                    Button(action: openBoard) {
+                    Button { openBoard(nil) } label: {
                         HStack {
                             Label("\(feed.tasksForYou) Board task\(feed.tasksForYou == 1 ? "" : "s") for you", systemImage: "checklist")
                             Spacer()

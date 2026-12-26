@@ -28,16 +28,6 @@ struct BoardAgentAttributes: ActivityAttributes, Sendable {
 extension BoardAgentAttributes {
     /// A tap opens the agent's session (`AppModel.receive`).
     var openURL: URL { HomeSnapshot.session(machine: machine, session: session) }
-
-    /// The machine and session an `et://session` link names.
-    static func session(from url: URL) -> (machine: String, session: String)? {
-        guard url.scheme == "et", url.host == "session",
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-              let machine = items.first(where: { $0.name == "machine" })?.value, !machine.isEmpty,
-              let session = items.first(where: { $0.name == "session" })?.value, !session.isEmpty
-        else { return nil }
-        return (machine, session)
-    }
 }
 
 extension BoardAgentAttributes.ContentState {

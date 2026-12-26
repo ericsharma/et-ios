@@ -31,6 +31,8 @@ struct LogbookTranscriptView: View {
     let key: LogbookKey
     let logbook: Logbook
     let machines: [MmMachine]
+    /// Shows a live session's terminal; nil hides Show Terminal.
+    var showTerminal: ((LogbookSession) -> Void)?
     @State private var transcript: LogbookTranscript?
     @State private var selected: Set<String> = []
     @State private var sending: LogbookSendTarget?
@@ -62,6 +64,15 @@ struct LogbookTranscriptView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if let showTerminal, let session, !session.mmSession.isEmpty {
+                    Button {
+                        showTerminal(session)
+                    } label: {
+                        Label("Show Terminal", systemImage: "terminal")
+                    }
+                    .help(session.isLive ? "Show this session's terminal" : "The session has ended")
+                    .disabled(!session.isLive)
+                }
                 if let session {
                     Button {
                         logbook.setPaused(session, !session.paused)

@@ -17,8 +17,18 @@ struct BoardView: View {
     let machines: () -> [String]
     /// Opens a manymux session; `fresh`: just started, so list it first.
     let openSession: (_ machine: String, _ name: String, _ fresh: Bool) -> Void
+    /// Opens a session's newest transcript in the Logbook; nil: no Logbook.
+    var openLogbook: ((_ machine: String, _ name: String) -> Void)?
+    /// A task or a Confirm to show (a push, a link, Home's Read more); the
+    /// Board sets it back to nil.
+    var opening: Binding<AppRoute?> = .constant(nil)
     /// iPhone: closes the screen. Nil on the Mac.
     var done: (() -> Void)?
+    @State private var path = NavigationPath()
+    /// A Confirm a link named, until the list has it.
+    @State private var wantedConfirm: UInt32?
+    /// The Confirm a link named, marked.
+    @State private var markedConfirm: UInt32?
     @State private var adding = false
     /// Select mode: the tasks picked for one agent.
     @State private var selecting = false
@@ -26,92 +36,105 @@ struct BoardView: View {
     @State private var starting = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let error = board.error {
-                    Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
-                }
-                if let autopilot = board.autopilot {
-                    Section {
-                        NavigationLink { AutopilotPage(board: board) } label: { AutopilotCard(autopilot: autopilot) }
-                            .copyMenu((autopilot.machines ?? []).map(machineLine).joined(separator: "\n"))
+        NavigationStack(path: $path) {
+            ScrollViewReader { proxy in
+                List {
+                    if let error = board.error {
+                        Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
                     }
-                }
-                if !board.confirms.isEmpty {
-                    Section {
-                        ForEach(board.confirms) { confirm in
-                            ConfirmRow(confirm: confirm) { yes in await board.confirm(confirm.id, yes: yes) }
-                                .copyMenu(confirm.what)
-                                .swipeActions(edge: .leading) {
-                                    Button("Confirm", systemImage: "checkmark") { Task { await board.confirm(confirm.id, yes: true) } }.tint(.green)
-                                }
-                                .swipeActions(edge: .trailing) {
-                                    Button("Deny", systemImage: "xmark") { Task { await board.confirm(confirm.id, yes: false) } }.tint(.red)
-                                }
-                        }
-                    } header: {
-                        Text("To confirm")
-                    } footer: {
-                        Text("A shell asked for these owner-only changes. Unanswered, nothing happens after 10 minutes.")
-                    }
-                }
-                if !board.review.isEmpty {
-                    Section("To review") {
-                        ForEach(board.review) { task in
-                            NavigationLink(value: task.id) { TaskRow(task: task) }
-                                .copyMenu("#\(task.id) \(task.title)")
-                                .swipeActions(edge: .leading) {
-                                    Button("Accept", systemImage: "checkmark") { Task { await board.change(task.id, .accept) } }.tint(.green)
-                                }
+                    if let autopilot = board.autopilot {
+                        Section {
+                            NavigationLink(value: BoardPage.autopilot) { AutopilotCard(autopilot: autopilot) }
+                                .copyMenu((autopilot.machines ?? []).map(machineLine).joined(separator: "\n"))
+                            if let next = autopilot.next {
+                                let why = autopilot.nextWhy.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
+                                NavigationLink(value: next) { Text("Next: #\(next)\(why)").font(.caption) }
+                            }
                         }
                     }
-                }
-                Section("For you") {
-                    if board.forYou.isEmpty {
-                        Text(board.loaded ? "Nothing waits on you" : "Loading…").foregroundStyle(.secondary)
+                    if !board.confirms.isEmpty {
+                        Section {
+                            ForEach(board.confirms) { confirm in
+                                ConfirmRow(confirm: confirm) { yes in await board.confirm(confirm.id, yes: yes) }
+                                    .id(Self.confirmRow(confirm.id))
+                                    .listRowBackground(markedConfirm == confirm.id ? Color.orange.opacity(0.15) : nil)
+                                    .copyMenu(confirm.what)
+                                    .swipeActions(edge: .leading) {
+                                        Button("Confirm", systemImage: "checkmark") { Task { await board.confirm(confirm.id, yes: true) } }.tint(.green)
+                                    }
+                                    .swipeActions(edge: .trailing) {
+                                        Button("Deny", systemImage: "xmark") { Task { await board.confirm(confirm.id, yes: false) } }.tint(.red)
+                                    }
+                            }
+                        } header: {
+                            Text("To confirm")
+                        } footer: {
+                            Text("A shell asked for these owner-only changes. Unanswered, nothing happens after 10 minutes.")
+                        }
                     }
-                    ForEach(board.forYou) { task in taskLink(task) }
-                }
-                if !board.inbox.isEmpty {
-                    Section {
-                        ForEach(board.inbox) { MessageRow(message: $0) }
-                    } header: {
-                        HStack {
-                            Text("Messages")
-                            Spacer()
-                            Button("Mark read") { Task { await board.markRead() } }.font(.caption)
+                    if !board.review.isEmpty {
+                        Section("To review") {
+                            ForEach(board.review) { task in
+                                NavigationLink(value: task.id) { TaskRow(task: task) }
+                                    .copyMenu("#\(task.id) \(task.title)")
+                                    .swipeActions(edge: .leading) {
+                                        Button("Accept", systemImage: "checkmark") { Task { await board.change(task.id, .accept) } }.tint(.green)
+                                    }
+                            }
+                        }
+                    }
+                    Section("For you") {
+                        if board.forYou.isEmpty {
+                            Text(board.loaded ? "Nothing waits on you" : "Loading…").foregroundStyle(.secondary)
+                        }
+                        ForEach(board.forYou) { task in taskLink(task) }
+                    }
+                    if !board.inbox.isEmpty {
+                        Section {
+                            ForEach(board.inbox) { message in MessageRow(message: message) { path.append($0) } }
+                        } header: {
+                            HStack {
+                                Text("Messages")
+                                Spacer()
+                                Button("Mark read") { Task { await board.markRead() } }.font(.caption)
+                            }
+                        }
+                    }
+                    if !board.repos.isEmpty {
+                        ReposSection(board: board) { machine, name in openSession(machine, name, true) }
+                    }
+                    if let agents {
+                        Section("Usage") {
+                            // A login E.T. cannot read is a note on the Usage page.
+                            ForEach(agents.accounts.filter { $0.account.email != nil }) { usage in
+                                LoginRow(usage: usage).copyMenu(usage.account.email ?? "")
+                            }
+                            NavigationLink(value: BoardPage.usage) {
+                                Text(agents.accounts.isEmpty ? "Logins and machines" : "Resets, machines, what works")
+                            }
+                        }
+                    }
+                    ForEach(board.projects, id: \.self) { project in
+                        Section(project.isEmpty ? "Tasks" : project) {
+                            ForEach(board.tasks(in: project), id: \.item.id) { row in taskLink(row.item, depth: row.depth) }
                         }
                     }
                 }
-                if !board.repos.isEmpty {
-                    ReposSection(board: board) { machine, name in openSession(machine, name, true) }
-                }
-                if let agents {
-                    Section("Usage") {
-                        // A login E.T. cannot read is a note on the Usage page.
-                        ForEach(agents.accounts.filter { $0.account.email != nil }) { usage in
-                            LoginRow(usage: usage).copyMenu(usage.account.email ?? "")
-                        }
-                        NavigationLink { UsagePage(agents: agents) } label: {
-                            Text(agents.accounts.isEmpty ? "Logins and machines" : "Resets, machines, what works")
-                        }
-                    }
-                }
-                ForEach(board.projects, id: \.self) { project in
-                    Section(project.isEmpty ? "Tasks" : project) {
-                        ForEach(board.tasks(in: project), id: \.item.id) { row in taskLink(row.item, depth: row.depth) }
-                    }
-                }
+                .refreshable { await board.refresh() }
+                .onChange(of: confirmWatch, initial: true) { _, _ in showConfirm(proxy) }
             }
-            .refreshable { await board.refresh() }
             .safeAreaInset(edge: .bottom) {
                 if selecting { startBar }
             }
             .navigationTitle("Board")
             .boardInlineTitle()
             .navigationDestination(for: UInt32.self) { id in
-                TaskPage(board: board, id: id, machines: machines()) { machine, name in
-                    openSession(machine, name, true)
+                TaskPage(board: board, id: id, machines: machines(), openSession: openSession, openLogbook: openLogbook)
+            }
+            .navigationDestination(for: BoardPage.self) { page in
+                switch page {
+                case .autopilot: AutopilotPage(board: board) { path.append($0) }
+                case .usage: if let agents { UsagePage(agents: agents) }
                 }
             }
             .toolbar {
@@ -153,6 +176,46 @@ struct BoardView: View {
         }
         .task { await board.watch() }
         .task { await agents?.watch() }
+        .onChange(of: opening.wrappedValue, initial: true) { _, route in
+            guard let route else { return }
+            opening.wrappedValue = nil
+            go(route)
+        }
+    }
+
+    /// The Board's own pages.
+    private enum BoardPage: Hashable {
+        case autopilot, usage
+    }
+
+    /// A Confirm's row, to scroll to.
+    private static func confirmRow(_ id: UInt32) -> String { "confirm/\(id)" }
+
+    /// A task's page, or a Confirm marked at the top (plans/003).
+    private func go(_ route: AppRoute) {
+        path = NavigationPath()
+        markedConfirm = nil
+        switch route {
+        case .boardTask(let id): path.append(id)
+        case .boardConfirm(let id): wantedConfirm = id
+        default: break
+        }
+    }
+
+    /// What `showConfirm` waits for: the Board's answer with the Confirm.
+    private var confirmWatch: [UInt32] {
+        [wantedConfirm ?? 0, board.loaded && board.error == nil ? 1 : 0] + board.confirms.map(\.id)
+    }
+
+    private func showConfirm(_ proxy: ScrollViewProxy) {
+        guard let id = wantedConfirm, board.loaded, board.error == nil else { return }
+        wantedConfirm = nil
+        guard board.confirms.contains(where: { $0.id == id }) else {
+            board.notice = "Confirm #\(id) no longer waits: it was answered, or 10 minutes passed"
+            return
+        }
+        markedConfirm = id
+        withAnimation { proxy.scrollTo(Self.confirmRow(id), anchor: .top) }
     }
 
     @ViewBuilder
@@ -486,7 +549,9 @@ private struct TaskPage: View {
     let board: BoardModel
     let id: UInt32
     let machines: [String]
-    let openSession: (String, String) -> Void
+    /// `fresh`: just started, so list it first.
+    let openSession: (_ machine: String, _ name: String, _ fresh: Bool) -> Void
+    let openLogbook: ((_ machine: String, _ name: String) -> Void)?
     @State private var task: BoardTask?
     @State private var messages: [BoardMessage] = []
     @State private var children: [BoardChild] = []
@@ -502,6 +567,9 @@ private struct TaskPage: View {
                 Section {
                     Text(task.title).font(.headline).textSelection(.enabled)
                     Text(statusLine(task)).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                    if let by = task.status.by, let agent = AppRoute.agent(by) {
+                        agentMenu(by, machine: agent.machine, session: agent.session, live: !task.status.closed)
+                    }
                     if let body = task.body, !body.isEmpty {
                         BoardText(text: body)
                     }
@@ -656,7 +724,22 @@ private struct TaskPage: View {
             }
             // etd makes the manymux session after it answers.
             try? await Task.sleep(for: .seconds(2))
-            openSession(started.machine, started.session)
+            openSession(started.machine, started.session, true)
+        }
+    }
+
+    /// The agent that has (or had) the task: its terminal, its transcript.
+    private func agentMenu(_ by: String, machine: String, session: String, live: Bool) -> some View {
+        Menu {
+            if live {
+                Button("Open Session", systemImage: "terminal") { openSession(machine, session, false) }
+            }
+            if let openLogbook {
+                Button("Open in Logbook", systemImage: "book.pages") { openLogbook(machine, session) }
+            }
+            Button("Copy name", systemImage: "doc.on.doc") { Clipboard.copy(by) }
+        } label: {
+            Label(by, systemImage: "person.crop.circle").font(.subheadline)
         }
     }
 
@@ -736,10 +819,7 @@ private struct AutopilotCard: View {
             ForEach(autopilot.machines ?? []) { machine in
                 Text(machineLine(machine)).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
             }
-            if let next = autopilot.next {
-                let why = autopilot.nextWhy.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
-                Text("Next: #\(next)\(why)").font(.caption)
-            }
+            // Next: #N is a row of its own under the card, a link to the task.
         }
     }
 }
@@ -755,6 +835,8 @@ private func machineLine(_ m: AutopilotMachine) -> String {
 
 private struct AutopilotPage: View {
     let board: BoardModel
+    /// A running task's page.
+    let openTask: (UInt32) -> Void
     @State private var adding = false
 
     var body: some View {
@@ -776,7 +858,13 @@ private struct AutopilotPage: View {
                             Text(abilities).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                         }
                         if !machine.running.isEmpty {
-                            Text("Running " + machine.running.map { "#\($0)" }.joined(separator: ", ")).font(.caption)
+                            HStack(spacing: 6) {
+                                Text("Running")
+                                ForEach(machine.running, id: \.self) { id in
+                                    Button("#\(id)") { openTask(id) }.buttonStyle(.borderless)
+                                }
+                            }
+                            .font(.caption)
                         }
                         if let until = machine.pausedUntil {
                             Text("Paused until \(Date(timeIntervalSince1970: TimeInterval(until)).formatted(date: .omitted, time: .shortened))")
@@ -1086,11 +1174,22 @@ private struct TaskRow: View {
 
 private struct MessageRow: View {
     let message: BoardMessage
+    /// Its task's page.
+    let openTask: (UInt32) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(message.saidBy)\(message.task.map { " · #\($0)" } ?? "") · \(boardAgo(message.at))")
-                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            // #N is a button of its own: the text still selects, a ``` block
+            // still copies.
+            HStack(spacing: 4) {
+                Text(message.saidBy).textSelection(.enabled)
+                if let task = message.task {
+                    Text("·")
+                    Button("#\(task)") { openTask(task) }.buttonStyle(.borderless).foregroundStyle(.tint)
+                }
+                Text("· \(boardAgo(message.at))")
+            }
+            .font(.caption).foregroundStyle(.secondary)
             BoardText(text: message.text)
         }
     }

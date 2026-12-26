@@ -115,8 +115,16 @@ final class SessionController {
     /// old, also with a session open. (A short network drop keeps it.)
     @ObservationIgnored private var ringIsOld = true
     /// Every session of every machine, ranked by who needs the owner.
-    @ObservationIgnored private(set) lazy var feed = AgentFeed(archive: { [weak self] in self?.archiveHost() },
+    @ObservationIgnored private(set) lazy var feed = AgentFeed(logbook: logbook, archive: { [weak self] in self?.archiveHost() },
                                                                log: { [weak self] in self?.log.add($0) })
+    /// The Logbook, for Home and the Logbook screen: one, so its lists and
+    /// cursors stay warm between visits.
+    @ObservationIgnored private(set) lazy var logbook = Logbook(
+        archive: { [weak self] in self?.archiveHost() }, hosts: { [weak self] in self?.directHosts() ?? [:] },
+        log: { [weak self] in self?.log.add($0) })
+    /// A place to show over the session (a push, the widget, a link from
+    /// another screen, plans/003): the session screen opens it.
+    var requested: AppRoute?
     /// Which sessions show as a page, and the messages being written there.
     let reader = Reader()
     /// The terminal until the next visit: it waits at a menu there, or the

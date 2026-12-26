@@ -1,4 +1,5 @@
 import AppKit
+import ETCore
 import SwiftUI
 import UserNotifications
 
@@ -113,6 +114,31 @@ struct ETMacApp: App {
             AppDelegate.setupStarted = true
             setup.start()
         }
+        // A link or a notification that started the app.
+        if let route = AppDelegate.pendingRoute {
+            AppDelegate.pendingRoute = nil
+            showRoute(route, fleet: fleet, openWindow: openWindow)
+        }
+    }
+}
+
+/// A place on the Mac (plans/003): a session in a main window, the Board or
+/// the Logbook in its own window, a pairing link in Setup.
+@MainActor
+func showRoute(_ route: AppRoute, fleet: Fleet, openWindow: OpenWindowAction) {
+    switch route {
+    case .home:
+        NSApp.activate()
+    case .board, .boardTask, .boardConfirm:
+        fleet.boardRequest = route
+        openWindow(id: "board")
+    case .logbook(let machine, let session):
+        fleet.logbook.open(machine: machine, mmSession: session)
+        openWindow(id: "logbook")
+    case .session(let machine, let session):
+        showInMainWindow(SessionRef(machine: machine, name: session), fleet: fleet, openWindow: openWindow)
+    case .pair(let url):
+        AppDelegate.setup?.receive(link: url.absoluteString)
     }
 }
 
@@ -121,12 +147,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     @MainActor static var setupStarted = false
     @MainActor static weak var setup: Setup?
     @MainActor static var openWindow: OpenWindowAction?
+    /// A place to show once the first window can open others.
+    @MainActor static var pendingRoute: AppRoute?
 
     /// Dock drops, Finder Open With and et:// links. Several files come in
     /// one call (onOpenURL would see only the first).
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
-            for url in urls where url.scheme == "et" { AppDelegate.setup?.receive(link: url.absoluteString) }
+            for url in urls where url.scheme?.lowercased() == "et" {
+                // A link that is not a place: Setup's Join field says what is wrong.
+                AppDelegate.show(AppRoute(url: url) ?? .pair(url))
+            }
             let files = urls.filter(\.isFileURL)
             guard let fleet = AppDelegate.fleet, !files.isEmpty else { return }
             fleet.log.add("Opened \(files.count) file(s) to send")
@@ -144,18 +175,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// A tapped bell notification: show its session.
+    /// A tapped notification: a bell's session (`machine`, `session`), or a
+    /// Board notification's task or Confirm, as on the iPhone.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        guard let machine = info["machine"] as? String, let session = info["session"] as? String else { return }
-        let ref = SessionRef(machine: machine, name: session)
+        var route = AppRoute(push: info)
+        if route == nil, let machine = info["machine"] as? String, let session = info["session"] as? String,
+           AppRoute.isName(machine), AppRoute.isName(session) {
+            route = .session(machine: machine, session: session)
+        }
+        guard let route else { return }
         await MainActor.run {
             NSApp.activate()
-            guard let fleet = AppDelegate.fleet else { return }
-            // None yet: the tap has started the app, and its first window
-            // takes the request.
-            guard let openWindow = AppDelegate.openWindow else { return fleet.requestedRef = ref }
-            showInMainWindow(ref, fleet: fleet, openWindow: openWindow)
+            AppDelegate.show(route)
         }
+    }
+
+    /// None yet: a link or a tap has started the app, and its first window
+    /// takes the place (`started`). A session goes to that window directly.
+    @MainActor private static func show(_ route: AppRoute) {
+        guard let fleet, let openWindow else {
+            if case .session(let machine, let session) = route, let fleet {
+                fleet.requestedRef = SessionRef(machine: machine, name: session)
+            } else if case .pair(let url) = route, let setup {
+                setup.receive(link: url.absoluteString)
+            } else {
+                pendingRoute = route
+            }
+            return
+        }
+        showRoute(route, fleet: fleet, openWindow: openWindow)
     }
 }

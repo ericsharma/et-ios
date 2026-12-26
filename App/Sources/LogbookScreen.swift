@@ -5,13 +5,9 @@ import SwiftUI
 struct LogbookScreen: View {
     let session: SessionController
     let done: () -> Void
-    @State private var logbook: Logbook
 
-    init(session: SessionController, done: @escaping () -> Void) {
-        self.session = session
-        self.done = done
-        _logbook = State(initialValue: Logbook(archive: { session.archiveHost() }, hosts: { session.directHosts() }, log: { session.log.add($0) }))
-    }
+    /// The session's own, which Home keeps warm.
+    private var logbook: Logbook { session.logbook }
 
     var body: some View {
         LogbookWindow(logbook: logbook, machines: session.machines, showTerminal: { entry in

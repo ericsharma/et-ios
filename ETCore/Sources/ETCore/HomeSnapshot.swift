@@ -98,16 +98,12 @@ public struct HomeSnapshot: Codable, Equatable, Sendable {
 
     // MARK: - What a tap opens
 
-    public static let home = URL(string: "et://home")!
-    public static let board = URL(string: "et://board")!
+    public static let home = AppRoute.home.url
+    public static let board = AppRoute.board.url
 
     /// `et://session?machine=…&session=…`.
     public static func session(machine: String, session: String) -> URL {
-        var parts = URLComponents()
-        parts.scheme = "et"
-        parts.host = "session"
-        parts.queryItems = [URLQueryItem(name: "machine", value: machine), URLQueryItem(name: "session", value: session)]
-        return parts.url ?? home
+        AppRoute.session(machine: machine, session: session).url
     }
 
     /// The whole widget, where rows have no tap of their own: the one thing
@@ -119,8 +115,15 @@ public struct HomeSnapshot: Codable, Equatable, Sendable {
 }
 
 extension HomeSnapshot.Item {
+    /// Its session; a Confirm or a review its place on the Board.
     public var url: URL {
-        guard let machine, let session else { return HomeSnapshot.board }
-        return HomeSnapshot.session(machine: machine, session: session)
+        if let machine, let session { return HomeSnapshot.session(machine: machine, session: session) }
+        // "confirm/3", "review/12" (AgentFeedWidget).
+        let id = AppRoute.id(id.split(separator: "/", maxSplits: 1).last.map(String.init))
+        switch (kind, id) {
+        case (.confirm, let id?): return AppRoute.boardConfirm(id).url
+        case (.review, let id?): return AppRoute.boardTask(id).url
+        default: return HomeSnapshot.board
+        }
     }
 }

@@ -33,8 +33,6 @@ final class AppModel {
     /// Set while pairing runs, or to the error when it failed.
     private(set) var pairingStatus: String?
     private(set) var isPairing = false
-    /// A tapped Board push: the session screen opens the Board.
-    var boardRequested = false
     /// The server to reconnect to when the app comes back to the foreground.
     private var activeServerID: UUID?
     private let pathMonitor = NWPathMonitor()
@@ -79,27 +77,19 @@ final class AppModel {
         LiveActivities.shared.start()
         // Last: a tap that launched the app is delivered now, with the key
         // loaded and the session (if any) already starting.
-        Push.shared.onOpen = { [weak self] request in self?.open(request) }
+        Push.shared.onOpen = { [weak self] request in self?.open(request, from: "Notification") }
     }
 
     /// A file opened in E.T. ("Open in…"): kept until the user picks a
-    /// window for it.
+    /// window for it. An `et://` link (the widget, a Live Activity) opens its
+    /// place, as a push does.
     func receive(_ url: URL) {
-        if url == HomeSnapshot.board || url == HomeSnapshot.home {
-            log.add("Widget: open \(url.host() ?? "")")
-            if let session, session.isDisconnected { session.reconnect() }
-            if url == HomeSnapshot.board { boardRequested = true } else { session?.showHome() }
-            return
-        }
-        // A row of the widget or a Live Activity: the agent's session (opened
-        // like a push's).
-        if let target = BoardAgentAttributes.session(from: url) {
-            log.add("Widget: open \(target.machine)/\(target.session)")
-            open(Push.OpenRequest(manymux: Push.ManymuxTarget(machine: target.machine, session: target.session)))
-            return
-        }
-        if url.scheme == "et" {
-            receivePairingLink(url.absoluteString)
+        if url.scheme?.lowercased() == "et" {
+            switch AppRoute(url: url) {
+            // A link that is not a place: the pairing sheet says what is wrong.
+            case .pair?, nil: receivePairingLink(url.absoluteString)
+            case let route?: open(Push.OpenRequest(route: route), from: "Link")
+            }
             return
         }
         guard url.isFileURL else { return }
@@ -117,38 +107,24 @@ final class AppModel {
         }
     }
 
-    /// A tapped notification: connect to its server if needed, then open
-    /// its session or the Board.
-    private func open(_ request: Push.OpenRequest) {
+    /// A tapped notification or an `et://` link: connect to its server if
+    /// needed, then open its place. A session opens once its machine is
+    /// there; the session screen shows the rest (the Board, a task, the
+    /// Logbook, Home).
+    private func open(_ request: Push.OpenRequest, from: String) {
         guard let server = servers.first(where: { $0.id == request.server })
                 ?? session?.server ?? servers.first else { return }
-        if request.board {
-            log.add("Notification: Board")
-            if let session, session.server.id == server.id {
-                if session.isDisconnected { session.reconnect() }
-            } else {
-                connect(server)
-            }
-            boardRequested = true
-            return
+        log.add("\(from): " + (request.route.map { $0.url.absoluteString } ?? "no place named"))
+        if case .session(let machine, let name)? = request.route {
+            Push.shared.pendingManymux = Push.ManymuxTarget(machine: machine, session: name)
         }
-        if let target = request.manymux {
-            log.add("Notification: manymux \(target.machine)/\(target.session)")
-            Push.shared.pendingManymux = target
-            if let session, session.server.id == server.id {
-                if session.isDisconnected { session.reconnect() }
-                session.openPendingWindow()
-            } else {
-                connect(server)
-            }
-            return
-        }
-        log.add("Notification: no session named")
         if let session, session.server.id == server.id {
             if session.isDisconnected { session.reconnect() }
+            session.openPendingWindow()
         } else {
             connect(server)
         }
+        session?.requested = request.route
     }
 
     // MARK: - Pairing (etd)

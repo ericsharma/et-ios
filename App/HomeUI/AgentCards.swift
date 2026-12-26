@@ -254,7 +254,8 @@ struct ConfirmCard: View {
 struct ReviewCard: View {
     let task: BoardTask
     let answer: @MainActor (BoardOp) async -> Void
-    let openBoard: () -> Void
+    /// Read more: the task's page on the Board.
+    let openBoard: (UInt32) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -264,7 +265,7 @@ struct ReviewCard: View {
                 Text(delivery).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
             }
             CardButtons(main: "Accept", other: "Read more", onMain: { await answer(.change(task.id, .accept)) },
-                        onOther: { openBoard() })
+                        onOther: { openBoard(task.id) })
         }
     }
 }

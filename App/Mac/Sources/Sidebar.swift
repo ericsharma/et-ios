@@ -120,7 +120,9 @@ struct Sidebar: View {
                             .card()
                     }
                 }
-                ForEach(feed.review) { ReviewCard(task: $0, answer: board) { openWindow(id: "board") }.card() }
+                ForEach(feed.review) { task in
+                    ReviewCard(task: task, answer: board) { showRoute(.boardTask($0), fleet: fleet, openWindow: openWindow) }.card()
+                }
             }
         }
         group(.working, "Working")
@@ -202,6 +204,9 @@ struct Sidebar: View {
         Button("Open in New Window") { openWindow(value: ref) }
         if row.ask != nil { Button("Not Now") { notNow(row) } }
         if feed.isOnBoard(machine: row.machine, name: row.name) { Button("Message…") { act(.message, ref) } }
+        if logbook.newest(machine: row.machine, mmSession: row.name) != nil {
+            Button("Open in Logbook") { showRoute(.logbook(machine: row.machine, session: row.name), fleet: fleet, openWindow: openWindow) }
+        }
         Divider()
         Button("Rename…") { act(.rename, ref) }
         Button("Rename on Machine…") { act(.renameOnMachine, ref) }

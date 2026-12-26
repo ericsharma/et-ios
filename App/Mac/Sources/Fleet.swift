@@ -63,6 +63,9 @@ final class Fleet: AgentDesk {
     /// A session to show (a tapped notification, an agent that has moved on);
     /// the front window takes it.
     var requestedRef: SessionRef?
+    /// A task or a Confirm for the Board window to show (an `et://` link, a
+    /// card's Read more); the Board takes it.
+    var boardRequest: AppRoute?
     /// File sends in progress, and finished machine sends still showing
     /// their paths (PLAN-files F5).
     private(set) var sends: [FileSend] = []

@@ -26,12 +26,22 @@ final class Logbook {
     /// The Logbook window's place and open transcript (one window per app).
     var place: LogbookPlace = .now
     var selected: LogbookKey?
+    /// `open` asks the window to show the transcript (an iPhone's stack
+    /// starts at the places otherwise); the window clears it.
+    var revealSelected = false
+    /// A session to open once the list has it (`open(machine:mmSession:)`).
+    @ObservationIgnored var pendingOpen: PendingOpen?
     /// ⌘I: machine, folder, ids of the open transcript.
     var inspector = false
     /// A turn the open transcript scrolls to once it has it (evidence links).
     var pendingTurn: LogbookTurnRef?
     /// The meta agent's findings.
     @ObservationIgnored private(set) var findings: LogbookFindings!
+
+    struct PendingOpen {
+        var machine: String
+        var mmSession: String
+    }
 
     struct ReportRun: Equatable {
         var stage = "starting"
@@ -162,6 +172,7 @@ final class Logbook {
             self.error = Self.describe(error)
         }
         loaded = true
+        if let pending = pendingOpen, error == nil { open(machine: pending.machine, mmSession: pending.mmSession) }
     }
 
     private func sameArchive(_ host: IrohHost) -> Bool {

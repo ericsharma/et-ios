@@ -53,7 +53,9 @@ import Testing
     @Test func taps() {
         let asks = agent("my agent", .asks)
         #expect(asks.url.absoluteString == "et://session?machine=trigkey&session=my%20agent")
-        #expect(Item(id: "review/12", kind: .review, title: "App icons").url == HomeSnapshot.board)
+        #expect(Item(id: "review/12", kind: .review, title: "App icons").url == AppRoute.boardTask(12).url)
+        #expect(Item(id: "confirm/3", kind: .confirm, title: "Confirm a change").url == AppRoute.boardConfirm(3).url)
+        #expect(Item(id: "review/x", kind: .review, title: "?").url == HomeSnapshot.board)
         #expect(snapshot([asks, agent("w", .working)]).url == asks.url)
         #expect(snapshot([asks, agent("b", .asks)]).url == HomeSnapshot.home)
         #expect(snapshot([agent("w", .working)]).url == HomeSnapshot.home)

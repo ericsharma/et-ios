@@ -192,13 +192,16 @@ struct SessionView: View {
     @Bindable var session: SessionController
     @State private var showLog = false
     @State private var showSettings = false
-    @State private var showLogbook = false
     /// Made on first use (PLAN-agents); the Board and the strip over a
     /// terminal show it.
     @State private var agents: Agents?
     @State private var showFiles = false
     @State private var showBrowser = false
-    @State private var showBoard = false
+    /// The Board or the Logbook, full screen (an iPad needs the width for 3
+    /// columns). One at a time: a link from one to the other replaces it.
+    @State private var cover: Cover?
+    /// The task or Confirm the Board shows when it opens (plans/003).
+    @State private var boardRoute: AppRoute?
     /// The ranked list over a session (a tap on its title).
     @State private var showSwitcher = false
     /// A long press on the title.
@@ -274,7 +277,7 @@ struct SessionView: View {
             SettingsScreen(session: session) { showSettings = false }
         }
         .sheet(isPresented: $showSwitcher) {
-            AgentSwitcher(session: session) { showBoard = true }
+            AgentSwitcher(session: session) { show($0.map(AppRoute.boardTask) ?? .board) }
         }
         .sessionActions($actions, session: session)
         .alert("Restore", isPresented: Binding(get: { session.mmRestoreOutput != nil }, set: { if !$0 { session.mmRestoreOutput = nil } })) {
@@ -293,16 +296,16 @@ struct SessionView: View {
         .fullScreenCover(isPresented: $showBrowser) {
             BrowserScreen(session: session) { showBrowser = false }
         }
-        .fullScreenCover(isPresented: $showBoard) {
-            BoardScreen(session: session, agents: agents) { showBoard = false }
+        .fullScreenCover(item: $cover) { cover in
+            switch cover {
+            case .board: BoardScreen(session: session, agents: agents, opening: $boardRoute) { self.cover = nil }
+            case .logbook: LogbookScreen(session: session) { self.cover = nil }
+            }
         }
-        .onChange(of: model.boardRequested, initial: true) { _, requested in
-            guard requested else { return }
-            model.boardRequested = false
-            showBoard = true
-        }
-        .fullScreenCover(isPresented: $showLogbook) {
-            LogbookScreen(session: session) { showLogbook = false }
+        .onChange(of: session.requested, initial: true) { _, route in
+            guard let route else { return }
+            session.requested = nil
+            show(route)
         }
         .onAppear {
             if agents == nil {
@@ -325,7 +328,33 @@ struct SessionView: View {
         }
     }
 
-    private var home: some View { HomeView(session: session) { showBoard = true } }
+    private var home: some View { HomeView(session: session) { show($0.map(AppRoute.boardTask) ?? .board) } }
+
+    private enum Cover: Identifiable {
+        case board, logbook
+        var id: Self { self }
+    }
+
+    /// A place a push, the widget or another screen names (plans/003).
+    private func show(_ route: AppRoute) {
+        showSwitcher = false
+        switch route {
+        case .board, .boardTask, .boardConfirm:
+            boardRoute = route
+            cover = .board
+        case .logbook(let machine, let name):
+            session.logbook.open(machine: machine, mmSession: name)
+            cover = .logbook
+        case .session:
+            // AppModel opens it once its machine is there.
+            cover = nil
+        case .home:
+            cover = nil
+            session.showHome()
+        case .pair:
+            break
+        }
+    }
 
     /// By machine, and +: with Home's list.
     @ViewBuilder private var homeButtons: some View {
@@ -395,8 +424,8 @@ struct SessionView: View {
                 Button("New session…", systemImage: "plus") { session.showNewWindow = true }.disabled(!ready)
             }
             Section {
-                Button(boardTitle, systemImage: "checklist") { showBoard = true }.disabled(!ready)
-                Button("Logbook", systemImage: "book.pages") { showLogbook = true }.disabled(!ready)
+                Button(boardTitle, systemImage: "checklist") { show(.board) }.disabled(!ready)
+                Button("Logbook", systemImage: "book.pages") { cover = .logbook }.disabled(!ready)
                 Button("Files", systemImage: "folder") { showFiles = true }.disabled(!ready)
                 Button("Browser", systemImage: "globe") { showBrowser = true }.disabled(!ready)
             }

@@ -1,4 +1,5 @@
 import AppKit
+import ETCore
 import SwiftUI
 
 /// The Board window on the Mac (⌘⇧B, PLAN-board): opening a session brings
@@ -12,12 +13,14 @@ struct BoardScene: View {
     var body: some View {
         Group {
             if let board {
-                BoardView(board: board, agents: agents, machines: { fleet.machines.map(\.name) }) { machine, name, fresh in
+                BoardView(board: board, agents: agents, machines: { fleet.machines.map(\.name) }, openSession: { machine, name, fresh in
                     Task {
                         if fresh { await fleet.refreshMachines() }
                         show(SessionRef(machine: machine, name: name))
                     }
-                }
+                }, openLogbook: { machine, name in
+                    showRoute(.logbook(machine: machine, session: name), fleet: fleet, openWindow: openWindow)
+                }, opening: Binding(get: { fleet.boardRequest }, set: { fleet.boardRequest = $0 }))
             } else {
                 ProgressView()
             }
@@ -25,7 +28,11 @@ struct BoardScene: View {
         .frame(minWidth: 520, minHeight: 420)
         .onAppear {
             if board == nil {
-                board = BoardModel(host: { fleet.archiveHost() }, log: { fleet.log.add($0) })
+                // Each overview it reads is the sidebar's too.
+                board = BoardModel(host: { fleet.archiveHost() }, log: { fleet.log.add($0) }, onOverview: {
+                    fleet.feed.take($0)
+                    fleet.rerank()
+                })
             }
         }
     }

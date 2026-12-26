@@ -106,6 +106,7 @@ extension Logbook {
     /// Opens a transcript in the Logbook window, in the place that has it.
     func open(_ key: LogbookKey) {
         selected = key
+        revealSelected = true
         guard let session = session(key) else { return }
         if session.isLive {
             place = .now
@@ -114,6 +115,25 @@ extension Logbook {
         } else {
             place = isShown(session) ? .unsorted : .archive
         }
+    }
+
+    /// A manymux session's newest transcript (a link from the Board or a
+    /// session's menu). Before the list came: once it comes (`reload`).
+    func open(machine: String, mmSession: String) {
+        pendingOpen = nil
+        if let session = newest(machine: machine, mmSession: mmSession) {
+            open(session.key)
+        } else if loaded, error == nil {
+            notice = "The Logbook has no transcript of \(machine)/\(mmSession)"
+        } else {
+            pendingOpen = PendingOpen(machine: machine, mmSession: mmSession)
+        }
+    }
+
+    /// The newest transcript under a manymux session's name, also one that
+    /// has ended.
+    func newest(machine: String, mmSession: String) -> LogbookSession? {
+        sessions.first { $0.key.machine == machine && $0.mmSession == mmSession }
     }
 
     private static func rank(_ state: String) -> Int {

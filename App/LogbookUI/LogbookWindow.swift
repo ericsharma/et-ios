@@ -55,6 +55,13 @@ struct LogbookWindow: View {
         }
         // An evidence link from Findings: show the transcript (an iPhone pushes it).
         .onChange(of: logbook.selected) { _, key in if key != nil { compactColumn = .detail } }
+        // A link from the Board or a session's menu, also from before the
+        // window opened.
+        .onChange(of: logbook.revealSelected, initial: true) { _, reveal in
+            guard reveal else { return }
+            logbook.revealSelected = false
+            if logbook.selected != nil { compactColumn = .detail }
+        }
         .sheet(item: $editing) { LogbookEditSheet(edit: $0, logbook: logbook) }
         .sheet(item: $sending) { LogbookSendSheet(target: $0, machines: machines, logbook: logbook) }
     }
@@ -194,7 +201,7 @@ struct LogbookWindow: View {
 
     @ViewBuilder private var detail: some View {
         if let key = logbook.selected {
-            LogbookTranscriptView(key: key, logbook: logbook, machines: machines)
+            LogbookTranscriptView(key: key, logbook: logbook, machines: machines, showTerminal: showTerminal)
                 .id(key)
                 #if os(iOS)
                 .navigationTitle(logbook.session(key).map(logbook.headline) ?? "Transcript")
