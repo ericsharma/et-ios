@@ -1,0 +1,1 @@
+../../../App/LogbookUI/LogbookTranscript.swift

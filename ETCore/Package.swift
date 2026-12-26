@@ -21,7 +21,8 @@ let package = Package(
         ),
         .testTarget(name: "ETOnboardingTests", dependencies: ["ETOnboarding"]),
         /// The app's types for etd's JSON (links to App/Shared) read etd's own
-        /// examples (Vendor/etd, Board #307).
-        .testTarget(name: "AppTypesTests"),
+        /// examples (Vendor/etd, Board #307). The app's transcript follower
+        /// (a link too) reads a simulated archive (Board #344).
+        .testTarget(name: "AppTypesTests", dependencies: ["ETCore"]),
     ]
 )
