@@ -117,12 +117,14 @@ func run() async throws {
     // etd picks the startup file from $SHELL (zsh: ~/.zshenv, in the temporary HOME).
     var installEnv = mac.environment
     installEnv["SHELL"] = "/bin/zsh"
+    // It must see the Mac's own node: with none, it loads one into launchd.
+    installEnv["ETD_MM_SOCKET"] = nil
     let install = try EtdCLI(executable: etd, environment: installEnv).installManymux()
     let zshenv = (try? String(contentsOf: mac.dir.appendingPathComponent("home/.zshenv"), encoding: .utf8)) ?? ""
     check(zshenv.contains("MM_SSH='\(etdBin.appendingPathComponent("etd-ssh").path)'"), "MM_SSH points at the bundled etd-ssh")
     check(install.contains("--no-service"), "install --no-service: \(install.split(separator: "\n").last ?? "")")
     let plists = (try? FileManager.default.contentsOfDirectory(atPath: mac.dir.appendingPathComponent("home/Library/LaunchAgents").path)) ?? []
-    check(!plists.contains { $0.hasPrefix("xyz.ericsharma.etd.plist") }, "no etd LaunchAgent written (the app's agent runs etd)")
+    check(plists.isEmpty, "no LaunchAgent written: the app's agent runs etd, and the Mac has its node \(plists)")
 
     print("4. Join a network (§4.3) with a phone link: refused with a reason")
     let phoneLink = try hub.cli.invite(machine: false)
