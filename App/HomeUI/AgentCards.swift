@@ -254,8 +254,9 @@ struct ConfirmCard: View {
 struct ReviewCard: View {
     let task: BoardTask
     let answer: @MainActor (BoardOp) async -> Void
-    /// Read more: the task's page on the Board.
-    let openBoard: (UInt32) -> Void
+    /// Changes: the delivery's branch (docs/PLAN-review.md §4); Read more,
+    /// for a task with no branch: its page.
+    let open: (AppRoute) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -264,8 +265,10 @@ struct ReviewCard: View {
             if let delivery = task.status.delivery, !delivery.isEmpty {
                 Text(delivery).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
             }
-            CardButtons(main: "Accept", other: "Read more", onMain: { await answer(.change(task.id, .accept)) },
-                        onOther: { openBoard(task.id) })
+            let branch = !(task.branch ?? "").isEmpty
+            CardButtons(main: "Accept", other: branch ? "Changes" : "Read more",
+                        onMain: { await answer(.change(task.id, .accept(tip: task.status.tip))) },
+                        onOther: { open(branch ? .boardChanges(task.id) : .boardTask(task.id)) })
         }
     }
 }

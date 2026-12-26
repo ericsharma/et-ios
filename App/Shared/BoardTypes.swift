@@ -18,6 +18,8 @@ struct BoardStatus: Decodable, Hashable, Sendable {
     var at: UInt64?
     /// review: what the agent delivered (PLAN-autopilot §3.6).
     var delivery: String?
+    /// review: its branch's commit then; nil: no branch, or an older etd (docs/PLAN-review.md §3.1).
+    var tip: String?
     /// waiting: the machine that is off; the agent starts when it is back (Board #122).
     var machine: String?
 
@@ -83,9 +85,11 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     var parent: BoardParent? = nil
     /// As `BoardNote.shell`: a shell added it (Board #300).
     var shell: String? = nil
+    /// The branch's commit when the owner last revised it (docs/PLAN-review.md §3.1).
+    var reviewed: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs, parent, shell
+        case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs, parent, shell, reviewed
         case forWho = "for"
     }
 
@@ -270,6 +274,148 @@ struct BoardCheckout: Decodable, Identifiable, Hashable, Sendable {
     var blind: Bool { state == "blind" }
 }
 
+/// A task's branch as etd's op `changes` shows it (docs/PLAN-review.md §3.3):
+/// its commits, files, diff, and the checks etd recorded on its commits.
+struct BoardChanges: Decodable, Hashable, Sendable {
+    var id: UInt32
+    var machine: String
+    var project: String
+    var branch: String
+    /// Origin's main branch there.
+    var main: String
+    /// Where the branch leaves main.
+    var fork: String
+    /// Where the diff starts: the `since` asked for, or `fork`.
+    var from: String
+    /// The branch now.
+    var tip: String
+    /// The branch when it was delivered; empty: not known.
+    var delivered: String
+    /// The branch when the owner last revised it; empty: never.
+    var reviewed: String
+    /// Why the diff starts at `fork` and not at the `since` asked for.
+    var sinceWhy: String
+    /// `from..tip`, newest first.
+    var commits: [Commit]
+    /// Every file of the diff, also after a cut.
+    var files: [File]
+    var diff: String
+    /// The diff stops before its end, at the start of a file.
+    var cut: Bool
+    /// The checks of every commit from `fork` to `tip`.
+    var checks: [CheckRun]
+    /// The names of the checks that main's commits had lately.
+    var usual: [String]
+
+    struct Commit: Decodable, Hashable, Sendable, Identifiable {
+        var id: String
+        var at: UInt64
+        var subject: String
+    }
+
+    struct File: Decodable, Hashable, Sendable, Identifiable {
+        var path: String
+        /// The name before a rename.
+        var from: String?
+        /// Nil for a binary file.
+        var added: Int?
+        var removed: Int?
+
+        var id: String { path }
+    }
+
+    /// One `etd check` run: on the commit whose tree it ran on (§2.1).
+    struct CheckRun: Decodable, Hashable, Sendable {
+        var commit: String
+        var name: String
+        /// The exit code; 128 + the signal when it was killed.
+        var code: Int
+        var at: UInt64
+        var secs: Double?
+        var by: String?
+        /// The last lines it printed.
+        var tail: String?
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, machine, project, branch, main, fork, from, tip, delivered, reviewed, commits, files, diff, cut, checks, usual
+        case sinceWhy = "since_why"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) throws -> String { try c.decodeIfPresent(String.self, forKey: key) ?? "" }
+        id = try c.decode(UInt32.self, forKey: .id)
+        machine = try text(.machine)
+        project = try text(.project)
+        branch = try text(.branch)
+        main = try text(.main)
+        fork = try text(.fork)
+        tip = try c.decode(String.self, forKey: .tip)
+        from = try c.decodeIfPresent(String.self, forKey: .from) ?? fork
+        delivered = try text(.delivered)
+        reviewed = try text(.reviewed)
+        sinceWhy = try text(.sinceWhy)
+        commits = try c.decodeIfPresent([Commit].self, forKey: .commits) ?? []
+        files = try c.decodeIfPresent([File].self, forKey: .files) ?? []
+        diff = try text(.diff)
+        cut = try c.decodeIfPresent(Bool.self, forKey: .cut) ?? false
+        checks = try c.decodeIfPresent([CheckRun].self, forKey: .checks) ?? []
+        usual = try c.decodeIfPresent([String].self, forKey: .usual) ?? []
+    }
+
+    /// The branch is not at the commit that was delivered.
+    var moved: Bool { !delivered.isEmpty && delivered != tip }
+
+    var added: Int { files.reduce(0) { $0 + ($1.added ?? 0) } }
+    var removed: Int { files.reduce(0) { $0 + ($1.removed ?? 0) } }
+
+    /// "3 files · +40 −2".
+    var sizeLine: String {
+        "\(files.count) file\(files.count == 1 ? "" : "s") · +\(added) −\(removed)"
+    }
+
+    /// A check by name, on the tip (§4): what main usually has, then the
+    /// others the branch had.
+    struct Check: Hashable, Identifiable {
+        enum State { case passed, failed, unknown }
+
+        var name: String
+        /// Its last run on the tip.
+        var run: CheckRun?
+        /// With no run on the tip: its last run on an older commit of the branch.
+        var older: CheckRun?
+
+        var id: String { name }
+        var state: State { run.map { $0.code == 0 ? .passed : .failed } ?? .unknown }
+    }
+
+    var checkRows: [Check] {
+        var names = usual
+        for run in checks where !names.contains(run.name) { names.append(run.name) }
+        let last = { (runs: [CheckRun]) in runs.max { $0.at < $1.at } }
+        return names.map { name in
+            let runs = checks.filter { $0.name == name }
+            let run = last(runs.filter { $0.commit == tip })
+            return Check(name: name, run: run, older: run == nil ? last(runs) : nil)
+        }
+    }
+
+    /// "2 passed · 1 unknown"; "No checks recorded" when there are none.
+    var checksLine: String {
+        let rows = checkRows
+        guard !rows.isEmpty else { return "No checks recorded" }
+        let counts: [(Check.State, String)] = [(.failed, "failed"), (.passed, "passed"), (.unknown, "unknown")]
+        return counts.compactMap { state, word in
+            let n = rows.filter { $0.state == state }.count
+            return n == 0 ? nil : "\(n) \(word)"
+        }.joined(separator: " · ")
+    }
+}
+
+/// The first 7 characters of a commit's hash.
+func shortHash(_ hash: String) -> String { String(hash.prefix(7)) }
+
 /// `board::Reply`: one flat struct; `reply` says which fields are set.
 struct BoardReply: Decodable, Sendable {
     var reply: String
@@ -307,9 +453,11 @@ struct BoardReply: Decodable, Sendable {
     var with: [UInt32]?
     // repos
     var repos: [BoardRepo]?
+    // changes
+    var changes: BoardChanges? = nil
 
     enum CodingKeys: String, CodingKey {
-        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, with, repos
+        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, with, repos, changes
         case review, autopilot, on, machines, approvals, next, confirms, children
         case nextWhy = "next_why"
         case forYou = "for_you"
@@ -351,6 +499,9 @@ enum BoardOp: Sendable {
     /// A new agent on `machine` brings its checkout `~/<repo>` level with
     /// origin; answers `started`.
     case reposFix(repo: String, machine: String)
+    /// A task's branch from `since` (nil: from main), with its checks;
+    /// answers `changes` (docs/PLAN-review.md §3.3).
+    case changes(UInt32, since: String?)
 
     var json: String {
         let op: [String: Any]
@@ -385,6 +536,7 @@ enum BoardOp: Sendable {
             op = confirm
         case .repos: op = ["op": "repos"]
         case .reposFix(let repo, let machine): op = ["op": "repos_fix", "repo": repo, "machine": machine]
+        case .changes(let id, let since): op = ["op": "changes", "id": id, "since": since ?? ""]
         }
         let ask: [String: Any] = ["by": ["kind": "you"], "op": op]
         let data = (try? JSONSerialization.data(withJSONObject: ask)) ?? Data()
@@ -399,9 +551,10 @@ enum BoardChange: Sendable {
     case reopen
     case give(to: BoardWho)
     case note(String)
-    // PLAN-autopilot §3.6
-    case accept
-    case revise(String)
+    // PLAN-autopilot §3.6. `tip`: the branch's commit the owner looked at;
+    // Accept merges nothing when the branch is elsewhere (docs/PLAN-review.md §3.2).
+    case accept(tip: String?)
+    case revise(String, tip: String?)
     case auto(Bool)
     case priority(Bool)
 
@@ -412,11 +565,16 @@ enum BoardChange: Sendable {
         case .reopen: ["do": "reopen"]
         case .give(let to): ["do": "give", "to": to]
         case .note(let text): ["do": "note", "text": text]
-        case .accept: ["do": "accept"]
-        case .revise(let text): ["do": "revise", "text": text]
+        case .accept(let tip): Self.with(tip, ["do": "accept"])
+        case .revise(let text, let tip): Self.with(tip, ["do": "revise", "text": text])
         case .auto(let on): ["do": "auto", "on": on]
         case .priority(let on): ["do": "priority", "on": on]
         }
+    }
+
+    private static func with(_ tip: String?, _ change: [String: Any]) -> [String: Any] {
+        guard let tip, !tip.isEmpty else { return change }
+        return change.merging(["tip": tip]) { $1 }
     }
 }
 

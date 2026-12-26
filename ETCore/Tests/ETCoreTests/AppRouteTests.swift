@@ -7,7 +7,7 @@ import Testing
 
     @Test func everyPlaceComesBackFromItsLink() {
         let routes: [AppRoute] = [
-            .home, .board, .boardTask(12), .boardConfirm(3), .boardTask(UInt32.max),
+            .home, .board, .boardTask(12), .boardChanges(12), .boardConfirm(3), .boardTask(UInt32.max),
             .session(machine: "trigkey", session: "task-308"),
             .logbook(machine: "mac-mini", session: "claude"),
             .session(machine: "trigkey", session: "my agent"),
@@ -24,6 +24,7 @@ import Testing
         #expect(AppRoute.board.url.absoluteString == "et://board")
         #expect(AppRoute.boardTask(12).url.absoluteString == "et://board/task/12")
         #expect(AppRoute.boardConfirm(3).url.absoluteString == "et://board/confirm/3")
+        #expect(AppRoute.boardChanges(12).url.absoluteString == "et://board/changes/12")
         #expect(AppRoute.session(machine: "trigkey", session: "my agent").url.absoluteString
             == "et://session?machine=trigkey&session=my%20agent")
         #expect(AppRoute.logbook(machine: "trigkey", session: "x").url.absoluteString == "et://logbook?machine=trigkey&session=x")
@@ -108,7 +109,7 @@ import Testing
     }
 
     @Test func boardPlaces() {
-        #expect(AppRoute.board.isBoard && AppRoute.boardTask(1).isBoard && AppRoute.boardConfirm(1).isBoard)
+        #expect(AppRoute.board.isBoard && AppRoute.boardTask(1).isBoard && AppRoute.boardChanges(1).isBoard && AppRoute.boardConfirm(1).isBoard)
         #expect(!AppRoute.home.isBoard && !AppRoute.logbook(machine: "a", session: "b").isBoard)
     }
 }

@@ -121,10 +121,10 @@ final class Push: NSObject {
         switch response.actionIdentifier {
         case "accept":
             guard let task else { return nil }
-            return BoardAction(op: .change(task, .accept), what: "Accept #\(task)")
+            return BoardAction(op: .change(task, .accept(tip: nil)), what: "Accept #\(task)")
         case "revise":
             guard let task, let text = (response as? UNTextInputNotificationResponse)?.userText else { return nil }
-            return BoardAction(op: .change(task, .revise(text)), what: "Revise #\(task)")
+            return BoardAction(op: .change(task, .revise(text, tip: nil)), what: "Revise #\(task)")
         case "confirm", "deny":
             guard let confirm else { return nil }
             let yes = response.actionIdentifier == "confirm"
@@ -143,7 +143,7 @@ final class Push: NSObject {
         content.body = why
         // The typed note is not lost (Board #214): it is said here, and the
         // task page's reply field starts with it.
-        if case .change(let task, .revise(let note)) = action.op {
+        if case .change(let task, .revise(let note, _)) = action.op {
             KeptReply.keep(note, task: task)
             content.body += "\n\nYour note is kept on task #\(task): \(note)"
         }

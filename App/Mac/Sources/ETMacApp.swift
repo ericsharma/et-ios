@@ -129,7 +129,7 @@ func showRoute(_ route: AppRoute, fleet: Fleet, openWindow: OpenWindowAction) {
     switch route {
     case .home:
         NSApp.activate()
-    case .board, .boardTask, .boardConfirm:
+    case .board, .boardTask, .boardChanges, .boardConfirm:
         fleet.boardRequest = route
         openWindow(id: "board")
     case .logbook(let machine, let session):

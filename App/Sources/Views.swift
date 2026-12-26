@@ -277,7 +277,7 @@ struct SessionView: View {
             SettingsScreen(session: session) { showSettings = false }
         }
         .sheet(isPresented: $showSwitcher) {
-            AgentSwitcher(session: session) { show($0.map(AppRoute.boardTask) ?? .board) }
+            AgentSwitcher(session: session) { show($0) }
         }
         .sessionActions($actions, session: session)
         .alert("Restore", isPresented: Binding(get: { session.mmRestoreOutput != nil }, set: { if !$0 { session.mmRestoreOutput = nil } })) {
@@ -328,7 +328,7 @@ struct SessionView: View {
         }
     }
 
-    private var home: some View { HomeView(session: session) { show($0.map(AppRoute.boardTask) ?? .board) } }
+    private var home: some View { HomeView(session: session) { show($0) } }
 
     private enum Cover: Identifiable {
         case board, logbook
@@ -339,7 +339,7 @@ struct SessionView: View {
     private func show(_ route: AppRoute) {
         showSwitcher = false
         switch route {
-        case .board, .boardTask, .boardConfirm:
+        case .board, .boardTask, .boardChanges, .boardConfirm:
             boardRoute = route
             cover = .board
         case .logbook(let machine, let name):

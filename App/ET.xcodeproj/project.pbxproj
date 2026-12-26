@@ -42,6 +42,7 @@
 		3A3285F4C8B435AFADFA4F39 /* Push.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3251CE9C9BA08235AF09F96 /* Push.swift */; };
 		3CD4F4B374AC427F2F7CC671 /* Nicknames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BAEF5D9D9F6E2D1930C94BD /* Nicknames.swift */; };
 		3F31E30D5F77A386ECCF43C1 /* BoardText.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA50701047FC2EE0E785D922 /* BoardText.swift */; };
+		C0A7E5D1B2F34A6C8D9E0F12 /* ChangesPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A7E5D1B2F34A6C8D9E0F11 /* ChangesPage.swift */; };
 		41906B9B868087AC217A958A /* LogbookFindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8E51E9392C1F3B7DA1189B4 /* LogbookFindings.swift */; };
 		41BA5AB14AFBE5F43893890A /* ReadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73E4E7FC3A3BE0A776CA2100 /* ReadView.swift */; };
 		429E741F37D406354F433B8B /* LogbookWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 403E6B4ADAD93FB4B62620DE /* LogbookWindow.swift */; };
@@ -92,6 +93,7 @@
 		895FFB95A3E9C4DE46E592D4 /* ProjectStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66230C8718BB5E0DFB3C3294 /* ProjectStore.swift */; };
 		8AA1FCBF13F3C0B6CBC659F5 /* LanProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A83B3623C9F253CE5DC2EA5E /* LanProxy.swift */; };
 		8DD1B8B067BCC12E74E9B765 /* BoardText.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA50701047FC2EE0E785D922 /* BoardText.swift */; };
+		C0A7E5D1B2F34A6C8D9E0F13 /* ChangesPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A7E5D1B2F34A6C8D9E0F11 /* ChangesPage.swift */; };
 		8E50BB99C62A6704C3313196 /* SharedFilesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E06F47B00D27F78A52913A1 /* SharedFilesViews.swift */; };
 		8EAA58E1D8A3A674820C9F67 /* ETMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C423DF1A7824BFB0B4AB4556 /* ETMacApp.swift */; };
 		907A38E66E596E6ACFB94585 /* Nicknames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BAEF5D9D9F6E2D1930C94BD /* Nicknames.swift */; };
@@ -269,6 +271,7 @@
 		F3194A2E6C2F5BF12A3F7E61 /* BrowserScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserScreen.swift; sourceTree = "<group>"; };
 		F6F7CAF25144AE01A1FD0AB2 /* SetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupView.swift; sourceTree = "<group>"; };
 		FA50701047FC2EE0E785D922 /* BoardText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardText.swift; sourceTree = "<group>"; };
+		C0A7E5D1B2F34A6C8D9E0F11 /* ChangesPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangesPage.swift; sourceTree = "<group>"; };
 		FB7225780D537347C85F9A37 /* SessionVisit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionVisit.swift; sourceTree = "<group>"; };
 		FFCBF94AC41590A9B15E7FAA /* KeyRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyRow.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -411,6 +414,7 @@
 			isa = PBXGroup;
 			children = (
 				FA50701047FC2EE0E785D922 /* BoardText.swift */,
+				C0A7E5D1B2F34A6C8D9E0F11 /* ChangesPage.swift */,
 				CEB7D9E460B6457078623E7E /* BoardView.swift */,
 			);
 			path = BoardUI;
@@ -751,6 +755,7 @@
 				71DCD98736F4928BF2983F28 /* AppInfo.swift in Sources */,
 				4CF65DB10F288E2D0C2D525B /* Bars.swift in Sources */,
 				8DD1B8B067BCC12E74E9B765 /* BoardText.swift in Sources */,
+				C0A7E5D1B2F34A6C8D9E0F13 /* ChangesPage.swift in Sources */,
 				DF9A73EF91362295DA409858 /* BoardTypes.swift in Sources */,
 				C5F0A49B094CE35641374DB9 /* BoardView.swift in Sources */,
 				4DF3AA0D24902CEB937B800B /* BoardWindow.swift in Sources */,
@@ -817,6 +822,7 @@
 				0713EB5D105763E34A762B7E /* BoardAgentAttributes.swift in Sources */,
 				CE664494B654B5E78A870609 /* BoardScreen.swift in Sources */,
 				3F31E30D5F77A386ECCF43C1 /* BoardText.swift in Sources */,
+				C0A7E5D1B2F34A6C8D9E0F12 /* ChangesPage.swift in Sources */,
 				228A583C1A1C3B49A41A9F41 /* BoardTypes.swift in Sources */,
 				840DC2A1F13DAE7720484DCC /* BoardView.swift in Sources */,
 				FA52D4463DFC9BF3D96048D8 /* BrowserScreen.swift in Sources */,

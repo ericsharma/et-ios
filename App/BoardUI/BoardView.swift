@@ -78,7 +78,7 @@ struct BoardView: View {
                                 NavigationLink(value: task.id) { TaskRow(task: task) }
                                     .copyMenu("#\(task.id) \(task.title)")
                                     .swipeActions(edge: .leading) {
-                                        Button("Accept", systemImage: "checkmark") { Task { await board.change(task.id, .accept) } }.tint(.green)
+                                        Button("Accept", systemImage: "checkmark") { Task { await board.change(task.id, .accept(tip: task.status.tip)) } }.tint(.green)
                                     }
                             }
                         }
@@ -130,6 +130,9 @@ struct BoardView: View {
             .boardInlineTitle()
             .navigationDestination(for: UInt32.self) { id in
                 TaskPage(board: board, id: id, machines: machines(), openSession: openSession, openLogbook: openLogbook)
+            }
+            .navigationDestination(for: TaskChanges.self) { page in
+                ChangesPage(board: board, id: page.id)
             }
             .navigationDestination(for: BoardPage.self) { page in
                 switch page {
@@ -197,6 +200,9 @@ struct BoardView: View {
         markedConfirm = nil
         switch route {
         case .boardTask(let id): path.append(id)
+        case .boardChanges(let id):
+            path.append(id)
+            path.append(TaskChanges(id: id))
         case .boardConfirm(let id): wantedConfirm = id
         default: break
         }
@@ -521,6 +527,11 @@ final class BoardModel {
 
 // MARK: - Task page
 
+/// A task's changes page (`ChangesPage`), above its task page.
+struct TaskChanges: Hashable {
+    var id: UInt32
+}
+
 /// A Revise typed in a push that could not be sent (Board #214): the task
 /// page's reply field starts with it, until a reply from that page is sent.
 enum KeptReply {
@@ -534,6 +545,14 @@ enum KeptReply {
     }
 
     static func text(task: UInt32) -> String? { all[String(task)] }
+
+    /// The changes page's draft, as it was left (Board #350); empty clears it.
+    static func set(_ text: String, task: UInt32) {
+        guard !ReplyDraft.outgoing(text).isEmpty else { return clear(task: task) }
+        var kept = all
+        kept[String(task)] = text
+        UserDefaults.standard.set(kept, forKey: key)
+    }
 
     static func clear(task: UInt32) {
         var kept = all
@@ -556,6 +575,8 @@ private struct TaskPage: View {
     @State private var task: BoardTask?
     @State private var messages: [BoardMessage] = []
     @State private var children: [BoardChild] = []
+    /// A delivery on a branch: its changes from main, for the Changes row.
+    @State private var changes: BoardChanges?
     @State private var reply = ""
     @State private var sending = false
 
@@ -615,6 +636,16 @@ private struct TaskPage: View {
                 }
                 if task.status.state == "review" {
                     Section("Delivered") {
+                        if !(task.branch ?? "").isEmpty {
+                            NavigationLink(value: TaskChanges(id: id)) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Label("Changes and checks", systemImage: "plus.forwardslash.minus")
+                                    if let changes {
+                                        Text("\(changes.sizeLine) · \(changes.checksLine)").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
                         BoardText(text: task.status.delivery ?? "")
                         if task.parentWaits, let parent = task.parent {
                             Text("This answer is for \(parent.by), not for your review. You need to do nothing.")
@@ -661,9 +692,9 @@ private struct TaskPage: View {
                     if task.status.closed {
                         Button("Reopen", systemImage: "arrow.uturn.backward") { act(.reopen) }
                     } else if task.status.state == "review" {
-                        Button("Accept", systemImage: "checkmark.seal") { act(.accept) }
+                        Button("Accept", systemImage: "checkmark.seal") { act(.accept(tip: task.status.tip)) }
                         Spacer()
-                        Button("Revise", systemImage: "arrow.uturn.left.circle") { sendReply { await board.change(id, .revise($0)) } }
+                        Button("Revise", systemImage: "arrow.uturn.left.circle") { sendReply { await board.change(id, .revise($0, tip: nil)) } }
                             .disabled(ReplyDraft.outgoing(reply).isEmpty || sending)
                     } else {
                         if !task.status.held {
@@ -705,6 +736,9 @@ private struct TaskPage: View {
             task = reply.task
             messages = reply.messages ?? []
             children = reply.children ?? []
+            if let task = reply.task, task.status.state == "review", !(task.branch ?? "").isEmpty {
+                changes = (try? await board.ask(.changes(id, since: nil)))?.changes
+            }
         } else if task == nil {
             board.error = "Couldn't load task #\(id)"
         }

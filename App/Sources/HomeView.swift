@@ -7,8 +7,8 @@ import SwiftUI
 /// the sidebar, beside the session (D7).
 struct HomeView: View {
     let session: SessionController
-    /// The Board, or a task's page on it.
-    let openBoard: (UInt32?) -> Void
+    /// The Board, or a page on it.
+    let openBoard: (AppRoute) -> Void
     @AppStorage(HomeView.byMachineKey) private var byMachine = false
 
     static let byMachineKey = "home.byMachine"
@@ -33,7 +33,7 @@ struct HomeView: View {
 struct AgentSwitcher: View {
     @Environment(\.dismiss) private var dismiss
     let session: SessionController
-    let openBoard: (UInt32?) -> Void
+    let openBoard: (AppRoute) -> Void
 
     var body: some View {
         NavigationStack {
@@ -56,7 +56,7 @@ struct AgentSwitcher: View {
 /// The ranked list: Home, and the sheet over a session.
 struct AgentList: View {
     let session: SessionController
-    let openBoard: (UInt32?) -> Void
+    let openBoard: (AppRoute) -> Void
     let open: (AgentFeed.Row) -> Void
     @State private var actions = SessionActions()
     @AppStorage("home.showQuiet") private var showQuiet = false
@@ -76,7 +76,7 @@ struct AgentList: View {
                             .contextMenu { menu(row) }
                             .openRow(session.isOpen(row))
                     }
-                    ForEach(feed.review) { ReviewCard(task: $0, answer: board, openBoard: openBoard) }
+                    ForEach(feed.review) { ReviewCard(task: $0, answer: board, open: openBoard) }
                 }
             }
             group(.working, "Working")
@@ -84,7 +84,7 @@ struct AgentList: View {
             group(.read, "Seen")
             if feed.tasksForYou > 0 {
                 Section {
-                    Button { openBoard(nil) } label: {
+                    Button { openBoard(.board) } label: {
                         HStack {
                             Label("\(feed.tasksForYou) Board task\(feed.tasksForYou == 1 ? "" : "s") for you", systemImage: "checklist")
                             Spacer()

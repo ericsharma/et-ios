@@ -9,6 +9,8 @@ public enum AppRoute: Hashable, Sendable {
     case board
     /// A task's page on the Board.
     case boardTask(UInt32)
+    /// The changes of a task's delivery, over its page (docs/PLAN-review.md §4).
+    case boardChanges(UInt32)
     /// A change that waits for Confirm (its own ids, not a task's).
     case boardConfirm(UInt32)
     /// A manymux session's terminal.
@@ -18,7 +20,7 @@ public enum AppRoute: Hashable, Sendable {
     /// An `et://pair?t=…` link, as it came: pairing reads it.
     case pair(URL)
 
-    /// `et://home`, `et://board`, `et://board/task/12`, `et://board/confirm/3`,
+    /// `et://home`, `et://board`, `et://board/task/12`, `et://board/changes/12`, `et://board/confirm/3`,
     /// `et://session?machine=…&session=…`, `et://logbook?machine=…&session=…`
     /// and `et://pair…`. Nil for anything else: another scheme, an id that is
     /// not a number, a name with `/` or `..` in it.
@@ -43,6 +45,7 @@ public enum AppRoute: Hashable, Sendable {
             guard segments.count == 3, segments[0].isEmpty, let id = Self.id(String(segments[2])) else { return nil }
             switch segments[1] {
             case "task": self = .boardTask(id)
+            case "changes": self = .boardChanges(id)
             case "confirm": self = .boardConfirm(id)
             default: return nil
             }
@@ -78,6 +81,7 @@ public enum AppRoute: Hashable, Sendable {
         case .home: return Self.make("home")
         case .board: return Self.make("board")
         case .boardTask(let id): return Self.make("board", path: "/task/\(id)")
+        case .boardChanges(let id): return Self.make("board", path: "/changes/\(id)")
         case .boardConfirm(let id): return Self.make("board", path: "/confirm/\(id)")
         case .session(let machine, let session): return Self.make("session", machine: machine, session: session)
         case .logbook(let machine, let session): return Self.make("logbook", machine: machine, session: session)
@@ -88,7 +92,7 @@ public enum AppRoute: Hashable, Sendable {
     /// It opens on the Board.
     public var isBoard: Bool {
         switch self {
-        case .board, .boardTask, .boardConfirm: true
+        case .board, .boardTask, .boardChanges, .boardConfirm: true
         default: false
         }
     }
