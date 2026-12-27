@@ -105,3 +105,10 @@ Read-only; any caller. The task must have a branch and an agent that has it (`st
 | R5 | app: changes page, card row, Since my review, moved banner, Accept/Revise with tip | B | BUILT (d4d6494, f22c24d); seen in the iPhone 17 simulator with a real diff |
 | R6 | etd release with R1–R3, the Board machine runs it | C | todo |
 | R7 | iPhone: a task with two revisions, each revised from the card | C | todo |
+
+## 6. Try it
+
+1. On Home, open the delivery's card and tap **Changes**.
+2. Check the files, their hunks and the checks. A check with no result is **unknown**.
+3. Tap one line. Under the quote, write what to change. Tap **Revise**.
+4. On the next delivery the page opens on **Since my review**. Check that only the change you asked for is there. Then tap **Accept**.
