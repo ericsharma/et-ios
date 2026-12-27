@@ -1,13 +1,17 @@
 # Plan 005: Autopilot Control Plane 2.0 & Peer Hub Failover
 
+> **Board #312 remains on release hold.** Read its notes before starting.
+> Use the existing dashboard and owner permissions. #366 only studies worker recovery offline.
+> The Pi work adds no prerequisite to this plan.
+
 > **Executor instructions**: Follow this plan step by step. Run every
 > verification command and confirm the expected result before you go to the
 > next step. If something in "STOP conditions" occurs, stop and report. Do not
 > improvise. When done, update the row of this plan in `plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 7affb90..HEAD -- App/Shared/BoardTypes.swift App/BoardUI/BoardView.swift App/Sources/SessionController.swift App/Sources/AppModel.swift App/Shared/Iroh.swift Vendor/etd/crates/et-proto/src/board.rs Vendor/etd/crates/et-proto/src/autopilot.rs`
-> If any listed file changed, compare the "Current state" excerpts with the
-> live code. On a mismatch, STOP.
+> Compare this baseline with current main and the Board notes. Skip completed
+> work and preserve newer behavior. Stop and report unresolved conflicts.
 
 ## Status
 
@@ -26,8 +30,7 @@ displays:
 - `Task.after: Vec<u32>` (`board.rs:232`) and `Task.budget: Option<Budget>`
   (`board.rs:253`, `autopilot.rs:150-163`) are omitted from `BoardTask`.
 - `Approval.on: Vec<String>` (`autopilot.rs:105`) is omitted from
-  `AutopilotApproval` and `AllowSheet`, and `AllowSheet` hardcodes
-  `forWho: nil` and restricts projects to `board.knownProjects`.
+  `AutopilotApproval` and `AllowSheet`, and `AllowSheet` restricts projects to `board.knownProjects`.
 - `BoardOp.list(all: true)` exists but is never called, leaving closed tasks
   invisible and unsearchable.
 - Meanwhile, `plans/README.md:27-28` flags a major architectural vulnerability:
@@ -81,7 +84,7 @@ Run on the Mac mini (Xcode 26.6), using the shared build folders (`~/et-ios/.bui
   `App/Mac/Sources/Fleet.swift` (peer cache storage & failover)
 - `plans/README.md`
 
-**Out of scope (file as companion `etd` tickets instead of faking client-side)**:
+**Separate work** (use existing #319 and #320, slots CLI shipped in #287)
 - `Op::Edit` for mutating existing task title/body/project/refs/needs.
 - `Approval.project == "*"` wildcard matching in `autopilot.rs:117`.
 - `autopilot.slots` mutation endpoint (partly covered by `etd` `#287`).
@@ -116,8 +119,9 @@ Run on the Mac mini (Xcode 26.6), using the shared build folders (`~/et-ios/.bui
 3. **Complete `AllowSheet` for existing wire fields**:
    - Add `on: [String]?` to `AutopilotApproval` and `BoardOp.allow(...)`.
    - In `AllowSheet`: support entering a custom project name (not only
-     `knownProjects`), choosing `forWho` (`anyone` / `you`), and selecting
-     allowed machines (`on`, multi-select; empty = any machine).
+     `knownProjects`) and selecting allowed machines (`on`, empty means any).
+     Keep `forWho` nil or anyone. Explain that only tasks for anyone are
+     eligible, including next to the Auto control for assigned tasks.
    - Display machine restrictions on existing approval rows.
 4. **Closed tasks & Board search**:
    - Add a **Show closed** toggle (lazy-calling `.list(all: true)` only when
@@ -155,8 +159,7 @@ Run on the Mac mini (Xcode 26.6), using the shared build folders (`~/et-ios/.bui
 ## STOP conditions
 
 - Do NOT attempt to alter `etd` protocol files or fake `Op::Edit`, `project: "*"`,
-  or scheduled routines on the client. Stop after noting the companion `etd`
-  ticket needed.
+  or scheduled routines on the client. Track these under #319 and #320.
 - Never include `managed` machines as failover hubs (`docs/SECURITY.md`).
 - If `BoardModel` failover conflicts with `LiveActivities` token registration
   (currently hub-only), only write `activity_token` to the configured hub when

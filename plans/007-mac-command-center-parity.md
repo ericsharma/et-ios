@@ -1,20 +1,24 @@
 # Plan 007: Mac Command-Center Parity (`MenuBarExtra`, Sparkle, Revoke/Relay UI & Missing Tools)
 
+> **Board #313 remains on release hold.** Read its notes before starting.
+> Use shared turns from #360 and shared controls from #362 where available. Keep view-only sessions read-only, including agent dialogs. Phase A of 004 shipped.
+> The Pi work adds no prerequisite to this plan.
+
 > **Executor instructions**: Follow this plan step by step. Run every
 > verification command and confirm the expected result before you go to the
 > next step. If something in "STOP conditions" occurs, stop and report. Do not
 > improvise. When done, update the row of this plan in `plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 7affb90..HEAD -- App/Mac/Sources/ App/Sources/NetworkView.swift App/Sources/SettingsScreen.swift App/Sources/AppModel.swift App/HomeUI/Dictation.swift App/Sources/Vocabulary.swift App/Sources/Copilot.swift`
-> If any listed file changed, compare the "Current state" excerpts with the
-> live code. On a mismatch, STOP.
+> Compare this baseline with current main and the Board notes. Skip completed
+> work and preserve newer behavior. Stop and report unresolved conflicts.
 
 ## Status
 
 - **Priority**: P2
 - **Effort**: L
 - **Risk**: MEDIUM
-- **Depends on**: `#304` (release gate) and Plan `004` (for universal Copilot transcripts).
+- **Depends on**: `#304` (release gate) and Plan `004` Phase A (#309, completed).
 - **Category**: macos / parity / ops
 - **Planned at**: commit `7affb90`, 2026-12-25
 
@@ -112,8 +116,8 @@ uninstall (optional follow-up noted in `docs/PLAN-macos.md:170`).
    - Factor pure `Vocabulary` storage / `VocabMatcher` / `Learn` chips out of
      UIKit (`UITextChecker` guarded behind `#if canImport(UIKit)`, using
      `NSSpellChecker` on macOS) and enable inside Mac `Dictation`.
-   - Move `CopilotView` / state to shared UI (after Plan `004` makes it
-     Logbook-backed), and persist `instruction` + `draft` per session in
+   - Move the Logbook-backed `CopilotView` and state to shared UI.
+     Persist `instruction` + `draft` per session in
      `ETCore` `ReplyDraft` so disconnects never lose work (`plans/002`).
 5. **Network management: Revoke UI (Mac) & Relay status UI (both)**:
    - In Mac `SettingsView` -> Network, add **Revoke…** on non-self members

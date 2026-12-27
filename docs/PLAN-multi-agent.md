@@ -1,5 +1,14 @@
 # Plan: Multi-agent — E.T. for every terminal AI agent, not only Claude Code
 
+> **Implementation update, 2026-12-26.** The five existing readers, Read pages
+> and hook work shipped in #289, #309, #326 and #327. #337 owns account
+> reporting. Follow the [current plan index](../plans/README.md#pi-and-agent-sessions)
+> for shared parsing (#358), terminal Pi (#359–360), live actions (#361–362)
+> and the separate optional RPC mode (#363–364). These supersede overlapping
+> work below. D9 still excludes an ACP rewrite. Preserve the interactive
+> terminal for the existing CLIs and terminal Pi. The numbers in the early
+> protocol sketches below are historical. Append variants against current code.
+
 Status: 2026-10-30. D1–D9 ACCEPTED (owner). M0 started (A: trigkey, B: mac-mini installs done); M0 part 2 DONE for Grok Build and Antigravity CLI (Codex and Gemini wait for login). M1 DONE: the apps use etd 653013a (`Vendor/etd`) for the profiles and the installed agents; the Swift stub is deleted. M1 step 3 (the phone test) waits for the owner.
 
 Follows [PLAN-agents.md](PLAN-agents.md) (AG1 built: the **Agents page** with each machine's Claude login, usage limits and running Claude agents; AG2: the same data from etd, a proposal) and [PLAN-logbook.md](PLAN-logbook.md) (D5: "Claude Code only, behind a `Reader` trait so Codex / Gemini come later"). Work split as in that plan: **A** = the trigkey Claude session (etd, et-proto, et-link), **B** = the Mac agent (apps, builds), **C** = the owner (tests).

@@ -1,20 +1,24 @@
 # Plan 009: Logbook Full-Text Search, Bug Fixes & Friction-to-Action Flywheel
 
+> **Board #314 remains on release hold.** Read its notes before starting.
+> Reconcile deleted keys after pruning and replace caches on archive switch. Keep the last good snapshot on partial failure. Index durable turns only and respect branch scope. #365 owns the optional writer.
+> The Pi work adds no prerequisite to this plan.
+
 > **Executor instructions**: Follow this plan step by step. Run every
 > verification command and confirm the expected result before you go to the
 > next step. If something in "STOP conditions" occurs, stop and report. Do not
 > improvise. When done, update the row of this plan in `plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 7affb90..HEAD -- App/LogbookUI/ App/Shared/LogbookTypes.swift App/HomeUI/ReadPage.swift App/HomeUI/ReadView.swift`
-> If any listed file changed, compare the "Current state" excerpts with the
-> live code. On a mismatch, STOP.
+> Compare this baseline with current main and the Board notes. Skip completed
+> work and preserve newer behavior. Stop and report unresolved conflicts.
 
 ## Status
 
 - **Priority**: P2
 - **Effort**: M–L
 - **Risk**: LOW–MEDIUM
-- **Depends on**: `#304` (release gate), Plan `003` (for task deep links), and `etd` `#286` (SQLite/FTS & pagination for Phase B server-side full-text search).
+- **Depends on**: `#304` (release gate), Plan `003` (for task deep links), and `etd` `#286` (pagination and retention, delivered). Phase B needs a separate server search API.
 - **Category**: logbook / meta / search
 - **Planned at**: commit `7affb90`, 2026-12-25
 
@@ -85,8 +89,7 @@ Run on the Mac mini (Xcode 26.6), using the shared build folders (`~/et-ios/.bui
   so `LogbookUI` renders identical blocks)
 - `plans/README.md`
 
-**Out of scope**: implementing SQLite/FTS in Rust inside `Vendor/etd` (tracked
-by `etd` `#286`), modifying `meta` scheduling on the server.
+Leave daemon search, storage and `meta` scheduling to the etd repository.
 
 ## Steps
 
@@ -129,10 +132,10 @@ by `etd` `#286`), modifying `meta` scheduling on the server.
      evidence summary, repo/project, and a deep link reference (Plan `003`),
      calling `BoardOp.add` without leaving Logbook.
    - Make the created task link jump straight to `TaskPage(id)` via Plan `003`.
-6. **Upgrade `ArchiveSearch` (Phase A immediate + Phase B after `etd` `#286`)**:
+6. **Upgrade `ArchiveSearch` (Phase A first, Phase B once the server supports full-text search)**:
    - Phase A: broaden client-side `ArchiveSearch` to match `cwd`, `repo`,
      `branch`, `mmSession`, and `agent` alongside headline/asked/said/title.
-   - Phase B (once `#286` lands SQLite/FTS + pagination in `Vendor/etd`):
+   - Phase B (once EtLink exposes paginated full-text search):
      query `etd`'s paginated/FTS search endpoint from `ArchiveSearch` with
      debounced input and snippet highlights.
 7. **Verify and update `plans/README.md`**.
@@ -148,9 +151,9 @@ by `etd` `#286`), modifying `meta` scheduling on the server.
 
 ## STOP conditions
 
-- If `#286` has not yet added server-side FTS when reaching Step 6 Phase B, do
+- If the server lacks FTS when reaching Step 6 Phase B, do
   NOT attempt to scan all raw transcript files from iOS over iroh; complete
-  Phase A (metadata + export + flywheel) and note Phase B waits on `#286`.
+  Phase A (metadata + export + flywheel) and note Phase B waits on a search endpoint.
 - Do not re-enable automatic writes for proposals marked `route: "agent"`.
 - Preserve `R1 #1` and `R1 #2` cursor semantics (archive-clock cursor reset on
   host switch).

@@ -1,5 +1,9 @@
 # PLAN-agents: every Claude agent, its login and its usage limits
 
+> Current work lives on Board #337, [Plan 004 Phase B](../plans/004-universal-agent-plumbing.md).
+> AG2 is its historical design. Keep one machine inventory across all agents.
+> #359 adds Pi to that inventory after the existing agents work.
+
 Status: 2026-10-28. AG1 DONE (app only, et-ios). AG2 (etd) is a proposal for A.
 
 Next: [PLAN-multi-agent.md](PLAN-multi-agent.md) makes this page and AG2 work for every agent vendor (Codex, Gemini CLI, Grok Build), not only Claude.

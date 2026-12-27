@@ -1,13 +1,17 @@
 # Plan 006: Bidirectional Context & File Flow (Files Phase 2 + URL/Text Share)
 
+> **Board #310 remains on release hold.** Read its notes before starting.
+> Keep #318 for Inbox. Preserve outbox items through staging and listing failures. Managed sessions have no terminal. Stage an editable draft only on supported targets.
+> The Pi work adds no prerequisite to this plan.
+
 > **Executor instructions**: Follow this plan step by step. Run every
 > verification command and confirm the expected result before you go to the
 > next step. If something in "STOP conditions" occurs, stop and report. Do not
 > improvise. When done, update the row of this plan in `plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 7affb90..HEAD -- App/FilesUI/ App/Sources/FilesView.swift App/ShareExtension/ App/ShareKit/ App/Sources/SessionController.swift App/project.yml docs/PLAN-files.md`
-> If any listed file changed, compare the "Current state" excerpts with the
-> live code. On a mismatch, STOP.
+> Compare this baseline with current main and the Board notes. Skip completed
+> work and preserve newer behavior. Stop and report unresolved conflicts.
 
 ## Status
 

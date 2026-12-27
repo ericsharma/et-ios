@@ -90,7 +90,12 @@ A task marked **split** goes to a coordinator agent: it reads the repo, adds sub
 
 Its mechanism is BUILT in etd (Board #119, 2026-12-23), for this and for the agent the owner talks to: **child agents**. `etd agent start "<prompt>" --project P [--on M]` makes a task with a `parent` and starts it; `etd agent wait N` gives the parent its answer. An agent does this without the owner's tap (PLAN-board D3), and with no limits (the owner's decision, 2026-12-23): no standing approval, no number, no budget, no usage ceiling, also while Autopilot is off, and a child starts its own children. A child's `deliver` goes to the parent, not to the review. When the parent ends first, its children come to the owner. A parent at its prompt is woken when a child ends, and the `Stop` hook lets an Autopilot parent wait for its children. What is left of the coordinator: the **split** mark, and the rules that agent gets.
 
-### 3.8 Scheduled routines (later)
+### 3.8 Scheduled routines (Board #320)
+
+#320 owns the scheduler. #312 owns the dashboard and #319 covers task edits
+and wildcard matching. [Pi evaluation #366](../plans/README.md#pi-and-agent-sessions)
+uses fake workers to test recovery inside one claimed task. It cannot change
+the scheduling rules, convert existing approvals or authorize model spend.
 
 `etd autopilot every <cron> "<task title>" --project P`: adds the task at that time if the last one is done (`coalesce`: one pending at most). Examples: "update dependencies and run the tests" weekly per repo, "read the Logbook findings and fix the top one" nightly.
 
@@ -150,7 +155,7 @@ As built (etd 5f44254), additions to the above; the names above are unchanged:
 | P2 | etd: standing approvals (`etd autopilot allow/list/revoke`, Board ops), the dispatcher (3.3) with worktrees, pause on limits; tests with a fake clock | A | 1½ days | BUILT 2026-12-18 (Board #28; same commits): `etd autopilot [on\|off\|allow\|revoke]`, dispatcher every 2 min and after changes, worktrees, merge on Accept, ceilings and hit limits pause; et-proto tests with a fake clock, an end-to-end test (start → deliver → Accept → merge) |
 | P3 | App: Autopilot card, Review section with Accept/Revise, Auto toggle, standing approvals screen, push actions; Mac Board window | B | 1½ days | BUILT 2026-12-18 (et-ios), hidden until etd answers `autopilot`: Board → Autopilot card (machines, usage, next) → page with the on/off switch, machines, standing approvals (Allow a project…, swipe to revoke); To review section (swipe Accept); task page: delivery, Accept / Revise, Autopilot and Priority switches, branch; push category `review` with Accept / Revise actions; widget shows the review count. iPhone and Mac. Ships with the first etd that has P1 |
 | P4 | Owner turns it on for one project (et-ios) for 3 days, reviews deliveries from the phone | C | 3 days | todo |
-| P5 | Queue for the owner's own agents (3.4), coordinator (3.7; its child agents are built, Board #119), routines (3.8) | A, B | 2 days | todo |
+| P5 | Queue for the owner's own agents (3.4), coordinator (3.7; its child agents are built, Board #119). Scheduled routines have their own task #320 | A, B | 2 days | todo |
 
 ## 7. Risks
 

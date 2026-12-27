@@ -1,20 +1,20 @@
 # Plan 004: Universal Agent Plumbing (Finish `PLAN-multi-agent` M2)
 
-> **Executor instructions**: Follow this plan step by step. Run every
-> verification command and confirm the expected result before you go to the
-> next step. If something in "STOP conditions" occurs, stop and report. Do not
-> improvise. When done, update the row of this plan in `plans/README.md`.
->
-> **Drift check (run first)**: `git diff --stat 7affb90..HEAD -- App/Sources/Copilot.swift App/Sources/SelectMode.swift App/Sources/ReadVisit.swift App/Sources/SessionController.swift App/Sources/Speaker.swift App/AgentsUI/ App/LogbookUI/LogbookWindow.swift ETCore/Sources/ETCore/Transcript.swift`
-> If any listed file changed, compare the "Current state" excerpts with the
-> live code. On a mismatch, STOP.
+> **Remaining work under Board #337.** Phase A and the app readers shipped
+> in #309 and #326. The original baseline and steps 1–4 below are historical.
+> Start Phase B at step 5 against current main. #289 supplied Logbook readers.
+> #358 and [010](010-pi-read.md) own shared parsing and the Swift migration.
+
+> Review the implementation under `App/AgentsUI` and the current EtLink
+> API before step 5. Run the verification checks after migration. Update the
+> index when both the daemon inventory and the client migration have landed.
 
 ## Status
 
 - **Priority**: P1
 - **Effort**: L
 - **Risk**: MEDIUM
-- **Depends on**: `#304` (release gate) and `etd` `#289` (multi-agent Logbook readers & secret redaction) for Phase B.
+- **Depends on**: `#304` (release gate) and the native agent API in #337 for Phase B.
 - **Category**: multi-agent / architecture
 - **Planned at**: commit `7affb90`, 2026-12-25
 
@@ -87,11 +87,8 @@ Run on the Mac mini (Xcode 26.6), using the shared build folders (`~/et-ios/.bui
   - `ETCore/Sources/ETCore/Transcript.swift` (+ tests)
   - `App/AgentsUI/Agents.swift`, `App/AgentsUI/AgentsViews.swift`
   - `App/LogbookUI/LogbookWindow.swift`, `App/LogbookUI/LogbookPlaces.swift`
-- Phase B (after `etd` `#289` lands and `Vendor/etd` is bumped):
-  - Remove `Agents.script` `jq`/`curl` path once `etd` exposes unified
-    account/quota/process data, plus wire any normalized multi-agent transcript
-    parsing from `EtLink`.
-- `plans/README.md`
+- Phase B (Board #337) replaces the account and process script once EtLink
+  exposes the native inventory API. Preserve permitted transcript fallback.
 
 **Out of scope**: writing Rust readers inside `Vendor/etd` (tracked by `#289`),
 changing `etd` secret-redaction rules (`#289`), `Copilot` on Mac (Plan `007`).
@@ -135,11 +132,14 @@ changing `etd` secret-redaction rules (`#289`), `Copilot` on Mac (Plan `007`).
    - Add agent filter chips (`All` + installed/present agents) in
      `LogbookWindow` backed by `LogbookPlaces.swift` (with unit tests if pure
      filter logic moves to `ETCore`).
-5. **Phase B — Switch to `etd` `#289` multi-agent APIs (once merged & bumped)**:
-   - Bump `Vendor/etd` to include `#289` (and `#307` fixture decoding if
-     landed) and rebuild `EtLink`.
-   - Swap `Agents.script` and Swift `Transcript.fetchScript` to `etd`'s native
-     endpoints covering Claude, Codex, Gemini, Grok, and Antigravity.
+5. **Phase B · Switch to the native agent API from #337**
+   - Pin a merged revision with that API and run `scripts/build-link.sh`.
+   - Replace `Agents.script` in `Agents.load` for all five existing agents.
+     Decode account, plan, limits, reset times, process and session IDs, model,
+     context and distinct busy, waiting and idle states. Test unavailable
+     credentials, unknown usage, offline hosts and an older daemon.
+   - Retain #307 contract fixtures and keep credentials out of the app.
+     Leave transcript decoding to #358 and #360.
 6. **Verify and update `plans/README.md`**.
 
 ## Verification & Tests
@@ -154,9 +154,6 @@ changing `etd` secret-redaction rules (`#289`), `Copilot` on Mac (Plan `007`).
 
 ## STOP conditions
 
-- If `#289` has not merged when starting Phase B, STOP and report Phase A as
-  complete (or wait for `#289` per the Board `--after` gate).
-- Do not silently fake Codex/Gemini quota endpoints if no documented token/API
-  exists on the machine—show `"no usage report"` cleanly instead.
-- If `Vendor/etd` bump requires a separate `build-link.sh` run or causes link
-  errors on iOS Simulator, STOP and report exact output.
+- If the native inventory API is absent, keep Phase B pending on #337.
+- Show “no usage report” when reliable quota information is unavailable.
+- If EtLink fails to build or link, record the failing command and output.

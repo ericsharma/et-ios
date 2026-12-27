@@ -1,13 +1,17 @@
 # Plan 008: Reading, Search & Terminal Essentials (Find, Font Size, iPad Split, App Store-Safe Select Mode)
 
+> **Board #311 remains on release hold.** Read its notes before starting.
+> Reuse #360 turn IDs and #362 controls if present. Search only the active branch. Attach a background terminal only to sessions that have one.
+> The Pi work adds no prerequisite to this plan.
+
 > **Executor instructions**: Follow this plan step by step. Run every
 > verification command and confirm the expected result before you go to the
 > next step. If something in "STOP conditions" occurs, stop and report. Do not
 > improvise. When done, update the row of this plan in `plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 7affb90..HEAD -- App/HomeUI/ReadView.swift App/HomeUI/ReadPage.swift App/Sources/TerminalHost.swift App/Mac/Sources/SessionTerminal.swift App/Sources/SelectMode.swift App/Sources/VolumeButtons.swift App/Sources/SessionController.swift App/Sources/Views.swift App/Sources/Copilot.swift`
-> If any listed file changed, compare the "Current state" excerpts with the
-> live code. On a mismatch, STOP.
+> Compare this baseline with current main and the Board notes. Skip completed
+> work and preserve newer behavior. Stop and report unresolved conflicts.
 
 ## Status
 
