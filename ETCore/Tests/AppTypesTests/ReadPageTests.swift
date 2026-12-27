@@ -4,15 +4,16 @@ import Testing
 
 /// The Read page over a transcript that changes under it (Board #345).
 @MainActor @Suite struct ReadPageTests {
-    private static let prompt = #"{"id":"u","timestamp":"2026-12-26T10:00:00.000Z","type":"user","content":[{"text":"Name the file"}]}"#
+    private static let prompt = #"{"id":"u","prompt":"Name the file"}"#
 
-    private static func answer(_ text: String, id: String = "r") -> String {
-        #"{"id":"\#(id)","timestamp":"2026-12-26T10:00:02.000Z","type":"gemini","content":"\#(text)"}"#
+    /// A message, which the agent can write again under its id.
+    private static func answer(_ text: String, id: String = "r", after parent: String = "u") -> String {
+        #"{"id":"\#(id)","parent":"\#(parent)","text":"\#(text)"}"#
     }
 
     private func page(_ archive: SimulatedArchive, agent: String) async -> ReadPage {
         let page = ReadPage(LogbookTranscript(key: LogbookKey(machine: "m", sessionId: "s"), agent: agent, tail: 512 * 1024, wantsPrompt: false,
-                                              archive: { archive }, log: { _ in }))
+                                              readers: TestReaders.make, archive: { archive }, log: { _ in }))
         page.transcript.start(size: await archive.size)
         return page
     }
@@ -49,7 +50,7 @@ import Testing
     @Test(arguments: ["final", "revised, and **longer** than it was"])
     func anAnswerWrittenAnewIsDrawnAnew(_ revised: String) async throws {
         let archive = SimulatedArchive([Self.prompt, Self.answer("draft")])
-        let page = await page(archive, agent: "gemini")
+        let page = await page(archive, agent: "tree")
         var drawn: [Int]?
         _ = try await draw(page, drawn: &drawn) { $0.lastReply != nil }
         expect(page, says: "draft")
@@ -61,11 +62,11 @@ import Testing
 
     /// The answer before it, and a text whose id comes back later.
     @Test func onlyTheTextThatChangedIsNew() async throws {
-        let archive = SimulatedArchive([Self.prompt, Self.answer("One", id: "a"), Self.answer("draft")])
-        let page = await page(archive, agent: "gemini")
+        let archive = SimulatedArchive([Self.prompt, Self.answer("One", id: "a"), Self.answer("draft", after: "a")])
+        let page = await page(archive, agent: "tree")
         var drawn: [Int]?
         _ = try await draw(page, drawn: &drawn) { $0.lastReply != nil }
-        await archive.append(Self.answer("final"))
+        await archive.append(Self.answer("final", after: "a"))
         _ = try await draw(page, drawn: &drawn) { $0.turns.last?.last == "final" }
         #expect(shown(page) == [Markdown.blocks("One"), Markdown.blocks("final")])
         #expect(page.lastReply == "One\n\nfinal")
@@ -74,12 +75,12 @@ import Testing
     /// The same message again, and a line that says nothing.
     @Test func anUnchangedTranscriptIsNotDrawnAgain() async throws {
         let archive = SimulatedArchive([Self.prompt, Self.answer("draft")])
-        let page = await page(archive, agent: "gemini")
+        let page = await page(archive, agent: "tree")
         var drawn: [Int]?
         _ = try await draw(page, drawn: &drawn) { $0.lastReply != nil }
         let before = page.turns, version = page.version
         await archive.append(Self.answer("draft"))
-        await archive.append(#"{"id":"i","type":"info","content":"nothing"}"#)
+        await archive.append(#"{"type":"info","content":"nothing"}"#)
         try await Task.sleep(for: .milliseconds(100))
         #expect(page.version == version)
         #expect(try await draw(page, drawn: &drawn) { _ in true } == 0)

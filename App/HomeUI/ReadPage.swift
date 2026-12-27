@@ -8,6 +8,9 @@ struct ReadTurn: Identifiable, Equatable, Sendable {
         enum Kind: Equatable, Sendable {
             case text([MarkdownBlock])
             case tools([Transcript.ToolCall])
+            /// The owner stopped the agent, the conversation was compacted,
+            /// or lines were not recorded.
+            case mark(Transcript.Mark)
         }
         let id: String
         var kind: Kind
@@ -52,9 +55,10 @@ final class ReadPage {
     /// Changes when `build` has something to do.
     var version: [Int] { [transcript.revision, shown, transcript.complete ? 1 : 0] }
 
-    /// The agent's last reply, exact, when the page has all of the transcript.
+    /// The agent's last reply, exact, when the page has all of the
+    /// transcript, on the branch asked for.
     var lastReply: String? {
-        transcript.complete ? transcript.turns.last { !$0.reply.isEmpty }?.reply : nil
+        transcript.complete && transcript.onBranch ? transcript.turns.last { !$0.reply.isEmpty }?.reply : nil
     }
 
     func newVisit() {
@@ -94,6 +98,8 @@ final class ReadPage {
                         return .init(id: id, kind: .text(blocks))
                     case .tools(let range):
                         return .init(id: "\(turn.id)-\(i)", kind: .tools(Array(turn.tools[range])))
+                    case .mark(let id, let mark, _):
+                        return .init(id: id, kind: .mark(mark))
                     }
                 }
                 return ReadTurn(id: turn.id, prompt: turn.id == Transcript.leadingTurnID ? nil : PromptText(turn.prompt),

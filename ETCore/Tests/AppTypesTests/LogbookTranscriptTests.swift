@@ -26,7 +26,7 @@ import Testing
 
     private func follower(_ archive: SimulatedArchive, tail: UInt64) -> LogbookTranscript {
         LogbookTranscript(key: LogbookKey(machine: "m", sessionId: "s"), agent: "claude", tail: tail, wantsPrompt: tail == Self.logbook,
-                          archive: { archive }, log: { _ in })
+                          readers: TestReaders.make, archive: { archive }, log: { _ in })
     }
 
     @Test func theLogbooksWindow() { #expect(LogbookTranscript.tail == Self.logbook) }

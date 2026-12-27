@@ -91,9 +91,12 @@ final class Reader {
     }
 
     /// The agent's last reply, exact, when its page follows the transcript
-    /// and has all of it (Speaker).
-    func lastReply(_ transcript: LogbookKey?) -> String? {
-        pages.first { $0.key == transcript }?.page.lastReply
+    /// and has all of it (Speaker), on `branch` (where Pi is now; nil: the
+    /// last line's). A page of another branch has none: no sibling's words.
+    func lastReply(_ transcript: LogbookKey?, branch: String?) -> String? {
+        guard let page = pages.first(where: { $0.key == transcript })?.page else { return nil }
+        if branch != nil, page.transcript.branch != branch { return nil }
+        return page.lastReply
     }
 
     /// The last pages stay, so a swipe back shows them at once.
@@ -104,7 +107,8 @@ final class Reader {
             pages.append(found)
             return found.page
         }
-        let page = ReadPage(LogbookTranscript(key: key, agent: agent, tail: 512 * 1024, wantsPrompt: false, archive: archive, log: log))
+        let page = ReadPage(LogbookTranscript(key: key, agent: agent, tail: 512 * 1024, wantsPrompt: false, readers: EtLinkTurns.reader,
+                                                   archive: archive, log: log))
         pages.append((key, page))
         if pages.count > 4 { pages.removeFirst().page.transcript.stop() }
         return page

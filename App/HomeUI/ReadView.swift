@@ -30,6 +30,18 @@ struct ReadView<Host: PageHost>: View {
 
     private var row: AgentFeed.Row? { host.row }
 
+    /// What the page shows, once it is all there on the branch asked for.
+    private var aim: Aim? {
+        let transcript = read.transcript
+        guard transcript.complete, transcript.onBranch else { return nil }
+        return Aim(conversation: key.id, turns: transcript.turns.map(\.id))
+    }
+
+    private struct Aim: Equatable {
+        let conversation: String
+        let turns: [String]
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -101,6 +113,14 @@ struct ReadView<Host: PageHost>: View {
         .environment(\.pageFonts, PageFonts(size: fontSize + 1))
         #endif
         .task(id: read.version) { await read.build() }
+        // Pi: the branch it is at, also after /tree with no new line.
+        .onChange(of: host.desk.feed.branch(key), initial: true) { _, leaf in read.transcript.select(leaf: leaf) }
+        // The message goes to this conversation and branch, or the owner
+        // says so.
+        .onChange(of: aim, initial: true) {
+            guard let aim else { return }
+            host.desk.reader.change(host.page) { $0.aim(conversation: aim.conversation, turns: aim.turns) }
+        }
         .task(id: host.connected) {
             guard host.connected else { return read.transcript.stop() }
             var seconds = 0
@@ -208,6 +228,14 @@ struct ReadView<Host: PageHost>: View {
             }
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
+        }
+        if field.moved {
+            Label("Written before the session moved to another conversation or branch. Check it before you send it here.",
+                  systemImage: "arrow.triangle.branch")
+                .font(.footnote).foregroundStyle(.orange)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity)
         }
     }
 
@@ -318,9 +346,23 @@ private struct ReadTurnView: View {
                 switch item.kind {
                 case .text(let blocks): MarkdownView(blocks: blocks).id(item.id)
                 case .tools(let tools): ToolCallsView(tools: tools).tint(.secondary)
+                case .mark(let mark): MarkLine(mark: mark).font(.footnote).foregroundStyle(.secondary)
                 }
             }
             if turn.ended, let last = turn.last { CopyButton(title: "Copy answer", text: last) }
+        }
+    }
+}
+
+/// A stop, a compaction or a gap, on one quiet line.
+private struct MarkLine: View {
+    let mark: Transcript.Mark
+
+    var body: some View {
+        switch mark {
+        case .interrupted: Label("Stopped", systemImage: "stop.circle")
+        case .compacted: Label("Compacted: the conversation goes on from a summary", systemImage: "rectangle.compress.vertical")
+        case .gap: Label("Not recorded here", systemImage: "ellipsis")
         }
     }
 }

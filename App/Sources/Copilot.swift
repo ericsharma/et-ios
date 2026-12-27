@@ -81,19 +81,19 @@ struct CopilotView: View {
     }
 
     // This window's part of the store.
-    private var turns: [Transcript.Turn] { session.copilotWindows[page.id]?.turns ?? [] }
-    private var host: String { session.copilotWindows[page.id]?.host ?? "" }
+    private var turns: [Transcript.Turn] { session.copilotWindow(for: page)?.turns ?? [] }
+    private var host: String { session.copilotWindow(for: page)?.host ?? "" }
     private var isLoading: Bool { loading == page.id }
     private var loadError: String? { loadErrors[page.id] }
     private var selected: Set<String> {
-        get { session.copilotWindows[page.id]?.selected ?? [] }
+        get { session.copilotWindow(for: page)?.selected ?? [] }
         nonmutating set { session.copilotWindows[page.id]?.selected = newValue }
     }
 
     /// Ticked steps in every window, in window order.
     private var pool: [(page: WindowPage, window: SessionController.CopilotWindow)] {
         session.windows.compactMap { p in
-            guard let w = session.copilotWindows[p.id], !w.selected.isEmpty else { return nil }
+            guard let w = session.copilotWindow(for: p), !w.selected.isEmpty else { return nil }
             return (p, w)
         }
     }
@@ -382,12 +382,15 @@ struct CopilotView: View {
         loading = id
         loadErrors[id] = nil
         do {
+            let source = session.copilotSource(for: page)
             let result = try await session.transcript(for: page)
-            // Keep picks across reloads. The first time, start with the
-            // latest exchange, unless steps are already ticked elsewhere.
-            var picks = (session.copilotWindows[id]?.selected ?? []).intersection(result.turns.map(\.id))
-            if session.copilotWindows[id] == nil, elsewhere.isEmpty, let last = result.turns.last { picks = [last.id] }
-            session.copilotWindows[id] = .init(host: result.host, turns: result.turns, selected: picks)
+            // Keep picks across reloads of the same conversation and branch.
+            // The first time, start with the latest exchange, unless steps
+            // are already ticked elsewhere.
+            let before = session.copilotWindow(for: page)
+            var picks = (before?.selected ?? []).intersection(result.turns.map(\.id))
+            if before == nil, elsewhere.isEmpty, let last = result.turns.last { picks = [last.id] }
+            session.copilotWindows[id] = .init(host: result.host, turns: result.turns, selected: picks, source: source)
         } catch {
             loadErrors[id] = error.localizedDescription
         }

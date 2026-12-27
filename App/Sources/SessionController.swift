@@ -706,9 +706,23 @@ final class SessionController {
         var host: String
         var turns: [Transcript.Turn]
         var selected: Set<String>
+        /// The conversation and branch the turns are of (`copilotSource`).
+        var source: String
         var picked: [Transcript.Turn] { turns.filter { selected.contains($0.id) } }
     }
     var copilotWindows: [WindowID: CopilotWindow] = [:]
+
+    /// What a window's Copilot turns must be of: its transcript, and the
+    /// branch Pi is at. Turns of another one are not shown or sent.
+    func copilotSource(for page: WindowPage) -> String {
+        guard let key = page.transcript else { return page.id.description }
+        return key.id + "#" + (logbook.branch(key) ?? "")
+    }
+
+    /// The window's Copilot turns, if they are of what it shows now.
+    func copilotWindow(for page: WindowPage) -> CopilotWindow? {
+        copilotWindows[page.id].flatMap { $0.source == copilotSource(for: page) ? $0 : nil }
+    }
 
     /// Dictated with the mic while Copilot is open; CopilotView adds it to
     /// its instruction box and clears it.
@@ -856,10 +870,26 @@ final class SessionController {
         return agent(for: page).map(KeyPreset.init(profile:)) ?? .shell
     }
 
-    /// The agent that runs in a window or session, from its program, command, name or title.
+    /// The agent that runs in a window or session: from its program, else
+    /// from etd (its process there, or its transcript), else from its
+    /// command, name or title.
     func agent(for page: WindowPage) -> AgentProfile? {
-        AgentProfile.matching(currentCommand: page.currentCommand, command: page.mm?.command ?? "",
-                              name: page.name, title: page.title)
+        let verified = page.mm.flatMap { logbook.agent(machine: $0.machine, mmSession: page.name) } ?? page.transcript.flatMap(logbook.agent)
+        return AgentProfile.matching(currentCommand: page.currentCommand, command: page.mm?.command ?? "",
+                                     name: page.name, title: page.title, verified: verified)
+    }
+
+    /// etd records the transcript of `agent` (the one that runs there) on
+    /// the page's machine, and this app reads it.
+    func recordsTranscript(_ page: WindowPage, agent: AgentProfile?) -> Bool {
+        guard let agent, let machine = page.mm?.machine else { return false }
+        return logbook.records(agent.id, on: machine)
+    }
+
+    /// The agent's last reply when its page has all of the transcript, on
+    /// the branch it is at now (Pi): never a sibling's.
+    private func lastReply(_ page: WindowPage) -> String? {
+        reader.lastReply(page.transcript, branch: page.transcript.flatMap(logbook.branch))
     }
 
     /// The agent Copilot and Speaker name: the one that runs there, else
@@ -918,7 +948,7 @@ final class SessionController {
     /// the agent's last reply when its page has it, else from the
     /// terminal's copy. A miss logs the screen's tail.
     func nextStep(in page: WindowPage) async -> String? {
-        if let reply = reader.lastReply(page.transcript), let next = NextStep.extract(fromReply: reply) { return next }
+        if let reply = lastReply(page), let next = NextStep.extract(fromReply: reply) { return next }
         let text = page.terminal.frozenText().text
         if let next = NextStep.extract(from: text) { return next }
         let tail = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(15)
@@ -929,7 +959,7 @@ final class SessionController {
     /// The agent's whole last reply in the window, summarized for
     /// listening: the exact text when its page has it, else the screen's.
     func summarizeLastReply(in page: WindowPage) async throws -> String {
-        if let reply = reader.lastReply(page.transcript) { return try await summarize(reply) }
+        if let reply = lastReply(page) { return try await summarize(reply) }
         let text = page.terminal.frozenText().text
         guard let reply = ClaudeReply.extract(from: text) else { throw SummaryError.noReply(agentName(for: page)) }
         return try await summarize(reply)
@@ -1066,21 +1096,22 @@ final class SessionController {
             log.add("Transcript fetch failed on \(host) (exit \(code)): \(output.prefix(300))")
             throw SummaryError.failed("Couldn't read Claude's transcript on \(host)")
         }
-        let turns = Transcript.parse(lines: fetched.lines, agent: "claude")
+        let turns = Transcript.parse(lines: fetched.lines)
         log.add("Transcript \(fetched.path) on \(host): \(turns.count) turns in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         return (host, turns)
     }
 
     /// A transcript's turns as the archive has them now: its last 3 MB, or
-    /// more when those have no prompt.
+    /// more when those have no prompt. Of Pi's, the branch it is at.
     private func logbookTurns(_ key: LogbookKey) async throws -> [Transcript.Turn] {
         guard archiveHost() != nil else { throw SummaryError.failed("No archive machine connected") }
-        let transcript = LogbookTranscript(key: key, agent: feed.transcriptAgent(key), archive: { [weak self] in self?.archiveHost() },
-                                           log: { [weak self] in self?.log.add($0) })
+        let transcript = LogbookTranscript(key: key, agent: feed.transcriptAgent(key), readers: EtLinkTurns.reader,
+                                           archive: { [weak self] in self?.archiveHost() }, log: { [weak self] in self?.log.add($0) })
         defer { transcript.stop() }
+        transcript.select(leaf: logbook.branch(key))
         transcript.start(size: feed.transcriptBytes(key))
         let deadline = Date.now.addingTimeInterval(30)
-        while !transcript.complete, transcript.error == nil {
+        while !transcript.complete || !transcript.onBranch, transcript.error == nil {
             guard Date.now < deadline else { throw SummaryError.failed("The Logbook took too long to send the transcript") }
             try await Task.sleep(for: .milliseconds(100))
         }

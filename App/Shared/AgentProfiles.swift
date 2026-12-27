@@ -13,20 +13,16 @@ extension AgentProfile {
         agentProfiles().first { $0.id == id }
     }
 
-    /// The profile whose program runs here or starts the command. Else the
-    /// first whose id or program is in the name, or whose id is in the command
-    /// or title. A window that runs an agent over ssh shows "ssh", so the name
-    /// and title matter too. ("agy" sessions are named "agy", "agy2", …) The
-    /// program goes first: a first prompt can name another agent.
-    static func matching(currentCommand: String = "", command: String = "", name: String, title: String) -> AgentProfile? {
-        let program = command.isEmpty ? "" : Manymux.programName(command)
+    /// The profile whose program runs here or starts the command, else the
+    /// one etd says runs there (`verified`), else one named in the session's
+    /// words (AgentMatch). Pi only by its program or by etd: "pi" is in
+    /// "pipeline" and "Copilot".
+    static func matching(currentCommand: String = "", command: String = "", name: String, title: String,
+                         verified: String? = nil) -> AgentProfile? {
         let profiles = agentProfiles()
-        return profiles.first { $0.processes.contains(currentCommand) || $0.processes.contains(program) } ?? profiles.first { profile in
-            profile.processes.contains { name.lowercased().hasPrefix($0) }
-                || command.localizedCaseInsensitiveContains(profile.id)
-                || name.localizedCaseInsensitiveContains(profile.id)
-                || title.localizedCaseInsensitiveContains(profile.id)
-        }
+        return AgentMatch.index(in: profiles.map { AgentMatch.Profile(id: $0.id, processes: $0.processes) },
+                                currentCommand: currentCommand, command: command, name: name, title: title, verified: verified)
+            .map { profiles[$0] }
     }
 
     /// What a session's terminal says. A program that sets no title shows its
@@ -48,11 +44,6 @@ extension AgentProfile {
         profile(id: id)?.shortName ?? id.capitalized
     }
 
-    /// etd's Logbook records its transcripts: Claude's, and since etd
-    /// 0.0.46 (Board #289) the other built-in agents'. A profile the owner
-    /// added has none.
-    var recordsTranscript: Bool { Self.recorded.contains(id) }
-    private static let recorded: Set<String> = ["claude", "codex", "gemini", "grok", "antigravity"]
 
     /// Catppuccin Mocha (D8); a user profile's mark is on overlay.
     var accentColor: Color {
@@ -62,6 +53,7 @@ extension AgentProfile {
         case "blue": Color(red: 0x89 / 255, green: 0xB4 / 255, blue: 0xFA / 255)
         case "mauve": Color(red: 0xCB / 255, green: 0xA6 / 255, blue: 0xF7 / 255)
         case "teal": Color(red: 0x94 / 255, green: 0xE2 / 255, blue: 0xD5 / 255)
+        case "lavender": Color(red: 0xB4 / 255, green: 0xBE / 255, blue: 0xFE / 255)
         default: Color(red: 0x6C / 255, green: 0x70 / 255, blue: 0x86 / 255)
         }
     }

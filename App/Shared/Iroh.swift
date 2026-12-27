@@ -168,6 +168,23 @@ final class IrohHost: @unchecked Sendable {
         }
     }
 
+    /// The agent processes on this machine (`Request::AgentStatus`, etd
+    /// 0.0.49). No usage API is asked: only who runs where. nil: an older etd.
+    func agentRuns() async throws -> [AgentRun]? {
+        do {
+            return try await host.agentStatus(skipUsage: agentProfiles().map(\.id)).processes.map {
+                AgentRun(agent: $0.agent, sessionId: $0.sessionId, mmSession: $0.mmSession, state: $0.state, leaf: $0.leaf,
+                         missing: $0.missing)
+            }
+        } catch LinkError.Protocol {
+            return nil
+        } catch LinkError.Remote(let message) where message.contains("does not know this request") {
+            return nil
+        } catch {
+            throw IrohLink.map(error)
+        }
+    }
+
     /// `command -v` and the version command for each profile, as AG1's
     /// Agents script does. Only Claude's transcript and state are known.
     private func scriptedAgents() async throws -> [AgentOnMachine] {

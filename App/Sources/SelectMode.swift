@@ -171,7 +171,7 @@ struct SelectModeView: View {
     /// is asked something. One set to Do not record falls back to the
     /// screen (`loadTranscript`).
     private var hasTranscript: Bool {
-        request.page.transcript != nil || session.copilotAgent(for: request.page)?.recordsTranscript == true
+        request.page.transcript != nil || session.recordsTranscript(request.page, agent: session.copilotAgent(for: request.page))
     }
     private var shown: TerminalText? { source == .transcript ? transcript : frozen }
 

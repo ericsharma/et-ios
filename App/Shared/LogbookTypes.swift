@@ -69,6 +69,30 @@ struct LogbookSession: Identifiable, Hashable, Sendable {
     }
 }
 
+/// An agent process on a machine, as its etd sees it (EtLink's
+/// `AgentProcess`: `AgentStatus`, etd 0.0.49; `leaf` and `missing` since
+/// 0.0.51). etd says which agent runs in a manymux session, and where Pi is
+/// in its session file.
+struct AgentRun: Equatable, Sendable {
+    /// A profile id.
+    var agent: String
+    /// Its transcript's session id (`LogbookKey.sessionId`); empty: not known.
+    var sessionId: String
+    /// The manymux session it runs in; empty: none.
+    var mmSession: String
+    /// "busy", "waiting" or "idle"; empty: not known.
+    var state: String
+    /// The entry it is at, where its session file is a tree (Pi).
+    var leaf: String?
+    /// What its machine cannot do for it: "transcript", "branch".
+    var missing: [String]
+
+    /// The branch to read: Pi's leaf, also after `/tree` with no new line.
+    /// nil while it works: it writes on the branch it is at, and its new
+    /// lines say which (its leaf can be older than them).
+    var branch: String? { state == "busy" ? nil : leaf }
+}
+
 /// What "Send to session…" sends.
 enum LogbookSelection: Sendable, Equatable {
     /// Turns of one transcript, by prompt uuid.

@@ -1,3 +1,4 @@
+import struct EtLink.AgentOnMachine
 import ETCore
 import Foundation
 import Observation
@@ -23,6 +24,12 @@ final class Logbook {
     private(set) var overview: [String: LogbookOverviewEntry] = [:]
     /// Friction signals (§4.3) per transcript, oldest first, by "machine/sessionId".
     private(set) var signals: [String: [LogbookSignal]] = [:]
+    /// Each machine's agent processes (`AgentStatus`), by machine: which agent
+    /// runs in a manymux session, and where Pi is in its session file.
+    private(set) var runs: [String: [AgentRun]] = [:]
+    /// Each machine's agents (`Agents`), by machine: whose transcripts its etd
+    /// records (Pi's only with etd's extension).
+    private(set) var installed: [String: [AgentOnMachine]] = [:]
     /// The Logbook window's place and open transcript (one window per app).
     var place: LogbookPlace = .now
     var selected: LogbookKey?
@@ -53,8 +60,14 @@ final class Logbook {
     }
 
     @ObservationIgnored private let archive: @MainActor () -> IrohHost?
+    @ObservationIgnored private let hosts: @MainActor () -> [String: IrohHost]
     @ObservationIgnored private let log: @MainActor (String) -> Void
     @ObservationIgnored private var lastList: UInt64 = 0
+    /// When each machine was asked for its processes and its agents; an etd
+    /// without `AgentStatus` is asked again after 10 minutes.
+    @ObservationIgnored private var runsAsked: [String: Date] = [:]
+    @ObservationIgnored private var installedAsked: [String: Date] = [:]
+    @ObservationIgnored private var askingRuns = false
     /// When the list came.
     @ObservationIgnored private var listed = Date.distantPast
     @ObservationIgnored private var loadingNews: Task<Bool, Never>?
@@ -74,6 +87,7 @@ final class Logbook {
     init(archive: @escaping @MainActor () -> IrohHost?, hosts: @escaping @MainActor () -> [String: IrohHost],
          log: @escaping @MainActor (String) -> Void) {
         self.archive = archive
+        self.hosts = hosts
         self.log = log
         findings = LogbookFindings(archive: archive, hosts: hosts, log: log,
                                    notify: { [weak self] in self?.notice = $0 })
@@ -118,8 +132,11 @@ final class Logbook {
     func reloadNews() async -> Bool {
         if let loadingNews { return await loadingNews.value }
         let task = Task {
+            async let runs: Void = reloadRuns()
             await reload()
-            return await reloadOverview() && error == nil
+            let news = await reloadOverview() && error == nil
+            await runs
+            return news
         }
         loadingNews = task
         defer { loadingNews = nil }
@@ -183,6 +200,81 @@ final class Logbook {
 
     func session(_ key: LogbookKey) -> LogbookSession? {
         sessions.first { $0.key == key }
+    }
+
+    // MARK: - Agent processes (et-ios 010)
+
+    /// Each machine's processes: every 5 s where an agent is at a branch of
+    /// its file (Pi) or etd cannot say which, else every minute; its agents
+    /// every 10 minutes.
+    func reloadRuns(now: Date = .now) async {
+        guard !askingRuns else { return }
+        askingRuns = true
+        defer { askingRuns = false }
+        let due = hosts().filter { machine, _ in
+            let often = runs[machine]?.contains { $0.leaf != nil || $0.missing.contains("branch") } == true
+            return runsAsked[machine].map { now.timeIntervalSince($0) >= (often ? 4 : 60) } ?? true
+        }
+        await withTaskGroup(of: (String, Result<[AgentRun]?, any Error>, [AgentOnMachine]?).self) { group in
+            for (machine, host) in due {
+                runsAsked[machine] = now
+                let inventory = installedAsked[machine].map { now.timeIntervalSince($0) >= 600 } ?? true
+                if inventory { installedAsked[machine] = now }
+                group.addTask {
+                    let found: Result<[AgentRun]?, any Error>
+                    do {
+                        found = .success(try await host.agentRuns())
+                    } catch {
+                        found = .failure(error)
+                    }
+                    return (machine, found, inventory ? try? await host.agents() : nil)
+                }
+            }
+            for await (machine, found, agents) in group {
+                switch found {
+                case .success(let found?):
+                    if runs[machine] != found { runs[machine] = found }
+                case .success(nil):
+                    // An etd before 0.0.49: Pi's branch is its last line's.
+                    if runs[machine] != nil { runs[machine] = nil }
+                    runsAsked[machine] = now.addingTimeInterval(540)
+                case .failure:
+                    // No answer now: what it said is old.
+                    if runs[machine] != nil { runs[machine] = nil }
+                }
+                if let agents, installed[machine] != agents { installed[machine] = agents }
+            }
+        }
+        // Machines that left.
+        let hosts = hosts()
+        if runs.keys.contains(where: { hosts[$0] == nil }) { runs = runs.filter { hosts[$0.key] != nil } }
+    }
+
+    /// The process of the transcript `key`.
+    func run(_ key: LogbookKey) -> AgentRun? {
+        guard !key.sessionId.isEmpty else { return nil }
+        return runs[key.machine]?.first { $0.sessionId == key.sessionId }
+    }
+
+    /// The branch of the transcript `key` to read (Pi's); nil: the last
+    /// line's.
+    func branch(_ key: LogbookKey) -> String? { run(key)?.branch }
+
+    /// The agent that etd says runs in a manymux session: a process of it
+    /// there, else that session's live transcript. nil: etd does not say.
+    func agent(machine: String, mmSession: String) -> String? {
+        guard !mmSession.isEmpty else { return nil }
+        if let run = runs[machine]?.first(where: { $0.mmSession == mmSession }) { return run.agent }
+        return sessions.first { $0.key.machine == machine && $0.mmSession == mmSession && $0.isLive }.flatMap { agent($0.key) }
+    }
+
+    /// etd records `agent`'s transcripts on `machine`, and this app reads
+    /// them: etd's reader knows the agent, and the machine's agents say
+    /// so (Pi: with etd's extension). Not asked yet: as the reader says.
+    func records(_ agent: String, on machine: String) -> Bool {
+        guard EtLinkTurns.reads(agent) else { return false }
+        guard let installed = installed[machine] else { return true }
+        return installed.first { $0.id == agent }?.transcript == true
     }
 
     func session(id: String) -> LogbookSession? {
@@ -377,7 +469,7 @@ final class Logbook {
     func agent(_ key: LogbookKey) -> String? { overview[key.id]?.agent }
 
     func transcript(_ key: LogbookKey) -> LogbookTranscript {
-        LogbookTranscript(key: key, agent: agent(key), archive: archive, log: log)
+        LogbookTranscript(key: key, agent: agent(key), readers: EtLinkTurns.reader, archive: archive, log: log)
     }
 
     nonisolated static func describe(_ error: any Error) -> String {

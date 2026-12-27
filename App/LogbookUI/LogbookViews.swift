@@ -101,9 +101,12 @@ struct LogbookTranscriptView: View {
         .task(id: session != nil) {
             guard transcript == nil, let session else { return }
             let t = logbook.transcript(key)
+            t.select(leaf: logbook.branch(key))
             t.start(size: session.bytes)
             transcript = t
         }
+        // Pi: the branch it is at now.
+        .onChange(of: logbook.branch(key)) { _, leaf in transcript?.select(leaf: leaf) }
         // A lost connection: go on once the archive answers again (its
         // session list comes), as the Read view does.
         .task {

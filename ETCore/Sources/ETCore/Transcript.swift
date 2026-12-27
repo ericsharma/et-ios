@@ -2,7 +2,7 @@ import Foundation
 
 /// An agent's own record of a session, as JSONL: Claude Code's is
 /// ~/.claude/projects/<dir>/<session>.jsonl on the machine Claude runs on;
-/// the other agents' lines are read in AgentTranscripts.swift. Exact text,
+/// etd's reader reads every agent's in the archive (SharedTurns.swift). Exact text,
 /// unlike the screen, which wraps and scrolls away.
 public enum Transcript {
     /// One exchange: what the user typed, and Claude's text replies until the
@@ -18,6 +18,10 @@ public enum Transcript {
         public var parts: [Part] = []
         /// The agent finished it, or was interrupted.
         public var ended = false
+        /// The entry the prompt goes on from (Claude Code, Pi).
+        public var parent: String?
+        /// A background task's note, not the owner's prompt.
+        public var note = false
 
         public init(id: String, prompt: String, reply: String, timestamp: Date? = nil, tools: [ToolCall] = []) {
             self.id = id
@@ -33,6 +37,17 @@ public enum Transcript {
         case text(id: String, String)
         /// Calls with no text between them, by their places in `Turn.tools`.
         case tools(Range<Int>)
+        /// A stop, a compaction or a gap. `entry`: its line's name.
+        case mark(id: String, Mark, entry: String)
+    }
+
+    public enum Mark: Equatable, Sendable {
+        /// The owner stopped the agent.
+        case interrupted
+        /// The conversation goes on from a summary of it.
+        case compacted
+        /// Lines were not recorded here.
+        case gap
     }
 
     /// A tool call in a turn: the tool, its input on one line, and its
@@ -99,14 +114,13 @@ public enum Transcript {
     /// whose prompt is before the first line.
     public static let leadingTurnID = "leading"
 
-    /// Turns from transcript lines, oldest first. Tool calls go into the
-    /// turn they belong to, and their results into the calls (by id).
+    /// Turns from Claude Code's lines, oldest first, for its file on the
+    /// machine it runs on when the archive cannot send it (the Logbook reads
+    /// every agent's with etd's reader, SharedTurns.swift). Tool calls go into
+    /// the turn they belong to, and their results into the calls (by id).
     /// `leading`: the lines start inside a turn (a tail of the file); keep
     /// the replies before the first prompt in a turn with an empty prompt.
-    /// `agent`: whose lines (the Logbook's `agent`); nil: as they look.
-    public static func parse(lines: [String], leading: Bool = false, agent: String? = nil) -> [Turn] {
-        let agent = agent ?? Self.agent(of: lines)
-        guard !others.contains(agent) else { return parse(lines: lines, leading: leading, of: agent) }
+    public static func parse(lines: [String], leading: Bool = false) -> [Turn] {
         var turns: [Turn] = leading ? [Turn(id: leadingTurnID, prompt: "", reply: "")] : []
         /// Tool call id → (turn, index in its tools).
         var calls: [String: (Int, Int)] = [:]

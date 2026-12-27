@@ -176,6 +176,12 @@ extension PageHost {
     func send(_ transcript: LogbookKey) {
         guard !ReplyDraft.outgoing(draft).isEmpty else { return }
         guard !showsMenu else { return desk.flash("A menu is open in the terminal. Nothing was sent.") }
+        // Never to another conversation or branch than it was written for
+        // without a look: the next Send sends it here.
+        if desk.reader.field(of: page).moved {
+            desk.reader.change(page) { $0.confirmMove() }
+            return desk.flash("The session moved to another conversation or branch since you wrote this. Nothing was sent: check it, then send again.")
+        }
         guard let message = desk.reader.change(page, { $0.begin() }) else { return }
         deliver(message, transcript, pressEnter: true)
     }
@@ -184,6 +190,10 @@ extension PageHost {
     /// it goes to the terminal's prompt, and the owner looks there first.
     func sendAgain(_ transcript: LogbookKey) {
         guard !showsMenu else { return desk.flash("A menu is open in the terminal. Nothing was sent.") }
+        if desk.reader.field(of: page).moved {
+            desk.reader.change(page) { $0.confirmMove() }
+            return desk.flash("The session moved to another conversation or branch since you wrote this. Nothing was sent: check it, then try again.")
+        }
         guard let message = desk.reader.change(page, { $0.beginAgain() }) else { return }
         deliver(message.text, transcript, pressEnter: !message.unsure)
         if message.unsure { openTerminal() }

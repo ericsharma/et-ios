@@ -37,7 +37,7 @@ extension SessionController {
 
     /// A new agent, or one after /clear: the page comes with its first
     /// prompt. Only an agent the Logbook records has one.
-    func awaitsPage(_ page: WindowPage) -> Bool { page.transcript == nil && agent(for: page)?.recordsTranscript == true }
+    func awaitsPage(_ page: WindowPage) -> Bool { page.transcript == nil && recordsTranscript(page, agent: agent(for: page)) }
 
     /// The feed's word on the page's transcript. When the first one comes
     /// during a visit, the page takes the terminal's place, but not over a

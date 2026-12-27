@@ -94,6 +94,10 @@ final class AgentFeed {
 
     func transcriptAgent(_ key: LogbookKey) -> String? { logbook.agent(key) }
 
+    /// The branch of a transcript to read: where Pi is now; nil: the last
+    /// line's.
+    func branch(_ key: LogbookKey) -> String? { logbook.branch(key) }
+
     func row(machine: String, name: String) -> Row? {
         rows.first { $0.machine == machine && $0.name == name }
     }
@@ -186,7 +190,8 @@ final class AgentFeed {
                     $0.isLive && SessionTranscript.belongs(last: $0.last, started: started, command: info.command) ? $0 : nil
                 }
                 let agent = boardAgents[id]
-                let profile = AgentProfile.matching(command: info.command, name: info.name, title: info.title)
+                let profile = AgentProfile.matching(command: info.command, name: info.name, title: info.title,
+                                                    verified: logbook.agent(machine: machine.name, mmSession: info.name))
                 let active: Date
                 if let session {
                     active = session.last

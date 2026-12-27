@@ -14,7 +14,25 @@ public struct MessageField: Equatable, Sendable {
         }
     }
 
+    /// Where a message goes: a conversation (a transcript), after its last
+    /// turn when it was written. Pi's `/tree`, `/new` or Claude's `/clear`
+    /// in the terminal moves the session to another one (et-ios 010).
+    public struct Target: Equatable, Sendable {
+        public let conversation: String
+        public let turn: String?
+
+        public init(conversation: String, turn: String?) {
+            self.conversation = conversation
+            self.turn = turn
+        }
+    }
+
     public var text: String
+    /// What the text was written for.
+    public private(set) var target: Target?
+    /// The session moved to another conversation or branch since the text
+    /// was written: it is not sent there without the owner's word.
+    public private(set) var moved = false
     /// On its way now.
     public private(set) var sending: String?
     /// The last message, if it did not get there.
@@ -62,4 +80,24 @@ public struct MessageField: Equatable, Sendable {
 
     /// The owner needs it no more.
     public mutating func forget() { unsent = nil }
+
+    /// The page shows `conversation` with these turns (all of it, on the
+    /// branch the agent is at). Words written for another conversation, or
+    /// after a turn that is not in this one any more, are `moved`; an empty
+    /// field just goes along.
+    public mutating func aim(conversation: String, turns: [String]) {
+        let now = Target(conversation: conversation, turn: turns.last)
+        guard let target, hasWords else {
+            (target, moved) = (now, false)
+            return
+        }
+        if target.conversation != conversation || target.turn.map({ !turns.contains($0) }) == true { moved = true }
+    }
+
+    /// The owner looked at it: it goes where the session is now.
+    public mutating func confirmMove() {
+        (target, moved) = (nil, false)
+    }
+
+    private var hasWords: Bool { !text.isEmpty || unsent != nil || sending != nil }
 }
