@@ -17,7 +17,7 @@ numbers are local to each repository. Board numbers are shared.
 | 007 | [Mac command-center parity (MenuBarExtra, Sparkle, revoke/relay UI & missing tools)](007-mac-command-center-parity.md) | P2 | L | #304, 004 Phase A/#309 | BLOCKED (release hold on #313) |
 | 008 | [Reading, search & terminal essentials (Find, font size, iPad split, App Store-safe Select Mode)](008-reading-search-and-terminal-essentials.md) | P2 | L | #304 | BLOCKED (release hold on #311) |
 | 009 | [Logbook full-text search, bug fixes & friction-to-action flywheel](009-logbook-search-and-flywheel.md) | P2 | M–L | #304, 003/#308, etd #286 | BLOCKED (release hold on #314) |
-| 010 | [Use shared turns and open Pi in Read on iPhone, iPad and Mac](010-pi-read.md) | P1 | L | #359 | DONE (Board #360) |
+| 010 | [Use shared turns and open Pi in Read on iPhone, iPad and Mac](010-pi-read.md) | P1 | L | #359 | DONE 2026-12-27 (Board #360) |
 | 011 | [Add steering, follow-ups and native questions to Home and Read](011-live-agent-controls.md) | P1 | L | #361 | TODO (Board #362) |
 | 012 | [Choose managed Pi, switch models and fork a conversation](012-managed-pi.md) | P2 | L | #363 | TODO (Board #364) |
 
