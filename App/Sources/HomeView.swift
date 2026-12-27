@@ -70,11 +70,17 @@ struct AgentList: View {
                 Section {
                     ForEach(feed.confirms) { ConfirmCard(confirm: $0, answer: board) }
                     ForEach(feed.rows(in: .asks)) { row in
-                        AskCard(row: row, open: { open(row) }, yes: { _ = await session.answer(row, $0, with: "Yes") },
-                                reply: { replyTo = $0 },
-                                notNow: { feed.putAside(row); session.rerank() })
-                            .contextMenu { menu(row) }
-                            .openRow(session.isOpen(row))
+                        if row.asksLive, !feed.live.asks(machine: row.machine, name: row.name).isEmpty {
+                            LiveAskCards(live: feed.live, row: row) { open(row) }
+                                .contextMenu { menu(row) }
+                                .openRow(session.isOpen(row))
+                        } else {
+                            AskCard(row: row, open: { open(row) }, yes: { _ = await session.answer(row, $0, with: "Yes") },
+                                    reply: { replyTo = $0 },
+                                    notNow: { feed.putAside(row); session.rerank() })
+                                .contextMenu { menu(row) }
+                                .openRow(session.isOpen(row))
+                        }
                     }
                     ForEach(feed.review) { ReviewCard(task: $0, answer: board, open: openBoard) }
                 }

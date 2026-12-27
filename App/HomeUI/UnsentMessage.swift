@@ -16,9 +16,7 @@ struct UnsentNotice: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
-                Label(unsent.unsure ? "The connection broke while this was sent. Look in the terminal: it can be there already."
-                        : "Not sent. Your text is still here.",
-                      systemImage: "exclamationmark.triangle")
+                Label(words, systemImage: "exclamationmark.triangle")
                     .font(.footnote).foregroundStyle(.orange)
                 Spacer(minLength: 0)
                 Button("Close", systemImage: "xmark.circle.fill", action: forget)
@@ -32,13 +30,26 @@ struct UnsentNotice: View {
                     Clipboard.copy(unsent.text)
                     copied = true
                 }
-                if let again { Button(unsent.unsure ? "Type it again, without Return" : "Try again", action: again) }
+                if let again { Button(againTitle, action: again) }
             }
             .font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent)
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 12).padding(.vertical, 8)
         .onChange(of: unsent) { copied = false }
+    }
+
+    private var words: String {
+        guard unsent.unsure else { return "Not sent. Your text is still here." }
+        return unsent.structured ? "No answer came from etd. It may have arrived: look at the page before you send it again."
+            : "The connection broke while this was sent. Look in the terminal: it can be there already."
+    }
+
+    /// A structured message is never typed into the terminal: the owner can
+    /// only send it once more, as a new command (plans/011).
+    private var againTitle: String {
+        guard unsent.unsure else { return "Try again" }
+        return unsent.structured ? "Send it once more" : "Type it again, without Return"
     }
 }
 
@@ -58,7 +69,8 @@ extension View {
             Button("OK", role: .cancel) {}
         } message: { lost in
             Text("“\(lost.message.text.prefix(160))\(lost.message.text.count > 160 ? "…" : "")”\n\n"
-                 + (lost.message.unsure ? "The connection broke while it was sent. " : "")
+                 + (lost.message.unsure ? lost.message.structured ? "No answer came from etd: it may have arrived. "
+                    : "The connection broke while it was sent. " : "")
                  + "The session's message field keeps it.")
         }
     }

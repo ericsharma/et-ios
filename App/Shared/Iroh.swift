@@ -185,6 +185,61 @@ final class IrohHost: @unchecked Sendable {
         }
     }
 
+    // MARK: - Live sessions (etd 006, plans/011)
+
+    /// The agents here that report what they do now (`Agents`' `live`). nil:
+    /// the etd there is too old for it; its agents work in their terminals.
+    func liveSessions() async throws -> [Live.Session]? {
+        try await mapped { try await host.liveSessions()?.map(Live.Session.init) }
+    }
+
+    /// One session as it is now.
+    func liveSnapshot(_ instance: String) async throws -> Live.Snapshot {
+        do {
+            return Live.Snapshot(try await host.liveSnapshot(instance: instance))
+        } catch {
+            throw Self.live(error)
+        }
+    }
+
+    /// Follows a session. `after`: a feed of it that broke, to go on where
+    /// that one was.
+    func liveFollow(_ instance: String, after: LiveFollow?) async throws -> LiveFollow {
+        do {
+            return LiveFollow(try await host.liveFollow(instance: instance, after: after?.feed))
+        } catch {
+            throw Self.live(error)
+        }
+    }
+
+    /// Sends `order` with this device's `id`; `again`: the same one, after no
+    /// answer. How it stands after a few seconds at most.
+    func liveCommand(instance: String, generation: UInt64, id: String, _ order: Live.Order, again: Bool) async throws -> Live.Command {
+        let command: LiveCommand = switch order {
+        case .prompt(let text): .prompt(text: text)
+        case .steer(let text): .steer(text: text)
+        case .followUp(let text): .followUp(text: text)
+        case .stop: .stop
+        case .answer(let question, let choice): .answer(question: question, choice: UInt32(max(0, choice)))
+        }
+        do {
+            return Live.Command(try await host.liveCommand(instance: instance, generation: generation, id: id, command: command,
+                                                           again: again))
+        } catch {
+            throw Self.live(error)
+        }
+    }
+
+    fileprivate static func live(_ error: any Error) -> Live.Failure {
+        switch error as? LiveError {
+        case .Unsupported(let message): .unsupported(message)
+        case .Gone(let message): .gone(message)
+        case .Refused(let code, let message): .refused(code: code, message: message)
+        case .Link(let error): .link((IrohLink.map(error) as? LocalizedError)?.errorDescription ?? "\(error)")
+        case nil: .link((IrohLink.map(error) as? LocalizedError)?.errorDescription ?? "\(error)")
+        }
+    }
+
     /// `command -v` and the version command for each profile, as AG1's
     /// Agents script does. Only Claude's transcript and state are known.
     private func scriptedAgents() async throws -> [AgentOnMachine] {
@@ -499,6 +554,61 @@ final class LogbookFeed: @unchecked Sendable {
     /// Stops the follow on the archive.
     func close() {
         stream.close()
+    }
+}
+
+/// A followed live session (EtLink's `LiveFeed`).
+final class LiveFollow: @unchecked Sendable {
+    fileprivate let feed: LiveFeed
+
+    fileprivate init(_ feed: LiveFeed) { self.feed = feed }
+
+    /// The next state; waits for a change. nil: the session has ended.
+    func next() async throws -> Live.Update? {
+        do {
+            return try await feed.next().map {
+                Live.Update(snapshot: Live.Snapshot($0.snapshot), closed: $0.closed.map { Live.Closed(id: $0.id, how: $0.how) },
+                            fresh: $0.fresh)
+            }
+        } catch {
+            throw IrohHost.live(error)
+        }
+    }
+
+    /// Stops the follow on both sides.
+    func close() { feed.close() }
+}
+
+private func date(ms: UInt64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
+
+extension Live.Session {
+    fileprivate init(_ s: LiveSession) {
+        self.init(instance: s.instance, generation: s.generation, agent: s.agent, pid: s.pid, mmSession: s.mmSession,
+                  sessionId: s.sessionId, state: s.state, can: s.can, withheld: s.withheld)
+    }
+}
+
+extension Live.Command {
+    fileprivate init(_ c: LiveCommandState) {
+        self.init(id: c.id, by: c.by, kind: c.kind, state: c.state, why: c.why, aborted: c.aborted, at: date(ms: c.at))
+    }
+}
+
+extension Live.Snapshot {
+    fileprivate init(_ s: LiveSnapshot) {
+        self.init(
+            machine: s.machine, session: Live.Session(s.session), cwd: s.cwd, aborted: s.aborted, leaf: s.leaf, model: s.model,
+            context: s.context, window: s.window, pending: s.pending, dialog: s.dialog,
+            text: s.text.map { Live.Text(id: $0.id, text: $0.text, skipped: $0.skipped, done: $0.done, entry: $0.entry) },
+            tools: s.tools.map {
+                Live.Tool(id: $0.id, name: $0.name, title: $0.title, state: $0.state, lines: $0.lines, started: date(ms: $0.started),
+                          ended: $0.ended.map(date(ms:)))
+            },
+            questions: s.questions.map {
+                Live.Question(id: $0.id, origin: $0.origin, title: $0.title, text: $0.text, choices: $0.choices,
+                              expires: date(ms: $0.expires))
+            },
+            commands: s.commands.map(Live.Command.init))
     }
 }
 

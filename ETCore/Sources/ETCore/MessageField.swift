@@ -7,10 +7,14 @@ public struct MessageField: Equatable, Sendable {
         public let text: String
         /// Its write broke off: the session can have it already.
         public let unsure: Bool
+        /// It went to etd as a command (plans/011), not to the terminal: it
+        /// is never typed there, and only the owner sends it once more.
+        public let structured: Bool
 
-        public init(text: String, unsure: Bool) {
+        public init(text: String, unsure: Bool, structured: Bool = false) {
             self.text = text
             self.unsure = unsure
+            self.structured = structured
         }
     }
 
@@ -39,23 +43,27 @@ public struct MessageField: Equatable, Sendable {
     public private(set) var unsent: Unsent?
     /// The one on its way was sent before, and perhaps got there.
     private var doubt = false
+    /// The one on its way goes to etd as a command.
+    private var structured = false
 
     public init(_ text: String = "") { self.text = text }
 
     /// The field's text, for a send that starts now. nil: the field is
     /// empty, or a message is on its way (a second tap).
-    public mutating func begin() -> String? { begin(text) }
+    /// `structured`: it goes to etd as a command, not to the terminal.
+    public mutating func begin(structured: Bool = false) -> String? { begin(text, structured: structured) }
 
     /// The message that did not get there, for another try.
     public mutating func beginAgain() -> Unsent? {
-        guard let message = unsent, begin(message.text) != nil else { return nil }
+        guard let message = unsent, begin(message.text, structured: message.structured) != nil else { return nil }
         return message
     }
 
-    private mutating func begin(_ message: String) -> String? {
+    private mutating func begin(_ message: String, structured: Bool) -> String? {
         guard sending == nil, !message.isEmpty else { return nil }
         sending = message
-        doubt = unsent == Unsent(text: message, unsure: true)
+        doubt = unsent.map { $0.text == message && $0.unsure } ?? false
+        self.structured = structured
         unsent = nil
         return message
     }
@@ -67,9 +75,9 @@ public struct MessageField: Equatable, Sendable {
         if result == .sent {
             text = ReplyDraft.after(sending: message, ok: true, now: text)
         } else {
-            keep(Unsent(text: message, unsure: doubt || result == .unsure))
+            keep(Unsent(text: message, unsure: doubt || result == .unsure, structured: structured))
         }
-        doubt = false
+        (doubt, structured) = (false, false)
     }
 
     /// A message from another field, which is gone.

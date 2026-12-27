@@ -27,9 +27,15 @@ final class AgentFeed {
         var active: Date
         var attached: Int
         var profile: AgentProfile?
+        /// Its agent's side asks the owner (a live question, plans/011): the
+        /// card has it, from memory only.
+        var asksLive = false
 
         var id: String { machine + "/" + name }
         var isAgent: Bool { profile != nil || said != nil }
+        /// It waits at a permission prompt or a menu, which only the terminal
+        /// has.
+        var atPrompt: Bool { group == .asks && ask == nil && !asksLive }
     }
 
     /// What an agent's last reply asks. `id`: that message.
@@ -63,6 +69,8 @@ final class AgentFeed {
     @ObservationIgnored private var refreshing = false
     /// When the Logbook and the Board both answered last.
     @ObservationIgnored private(set) var news: Date?
+    /// The agents that report live, and this device's commands to them.
+    @ObservationIgnored let live: LiveDesk
     /// Questions answered from this device: gone at once, not only when the
     /// Logbook has the answer.
     private static var answered: Set<String> = []
@@ -82,6 +90,7 @@ final class AgentFeed {
         self.archive = archive
         self.log = log
         self.logbook = logbook ?? Logbook(archive: archive, hosts: { [:] }, log: log)
+        live = LiveDesk(logbook: self.logbook, log: log)
         let saved = UserDefaults.standard.dictionary(forKey: Self.openedKey) as? [String: Double] ?? [:]
         opened = saved.mapValues(Date.init(timeIntervalSince1970:))
         aside = UserDefaults.standard.dictionary(forKey: Self.asideKey) as? [String: String] ?? [:]
@@ -145,6 +154,7 @@ final class AgentFeed {
         defer { refreshing = false }
         async let answer = try? host.board(.overview)
         let logged = await logbook.reloadNews()
+        await live.refreshWaiting()
         let overview = await answer
         if let overview { take(overview) }
         let complete = logged && overview != nil
@@ -209,8 +219,12 @@ final class AgentFeed {
                     return Ask(id: askID, text: text, yes: entry.askYes)
                 }
                 let asked = agent?.state == "needs-you" ? agent.map { Date(timeIntervalSince1970: Double($0.seen)) } : nil
-                facts.append(AgentFacts(id: id, isAgent: profile != nil || session != nil, working: session?.status == "busy",
-                                        asked: asked, question: ask != nil, active: active, opened: opened[id], bell: info.bells > 0))
+                let liveSession = live.session(machine: machine.name, name: info.name)
+                let asksLive = live.asksOwner(machine: machine.name, name: info.name)
+                facts.append(AgentFacts(id: id, isAgent: profile != nil || session != nil || liveSession != nil,
+                                        working: session?.status == "busy" || liveSession?.state == "busy",
+                                        asked: asked, question: ask != nil || asksLive, active: active, opened: opened[id],
+                                        bell: info.bells > 0))
                 made[id] = Row(
                     machine: machine.name, name: info.name, group: .quiet,
                     title: AgentRank.title(task: agent?.doing.first?.title, terminal: info.title, headline: entry?.headline,
@@ -220,7 +234,7 @@ final class AgentFeed {
                     transcript: session.flatMap { $0.paused ? nil : $0.key },
                     project: agent?.project.flatMap { $0.isEmpty ? nil : $0 }
                         ?? session.flatMap { AgentRank.project(repo: $0.repo, cwd: $0.cwd) },
-                    active: active, attached: info.attached, profile: profile)
+                    active: active, attached: info.attached, profile: profile, asksLive: asksLive)
             }
         }
         self.output = output

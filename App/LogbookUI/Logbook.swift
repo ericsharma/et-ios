@@ -30,6 +30,9 @@ final class Logbook {
     /// Each machine's agents (`Agents`), by machine: whose transcripts its etd
     /// records (Pi's only with etd's extension).
     private(set) var installed: [String: [AgentOnMachine]] = [:]
+    /// Each machine's live sessions (`Agents`' `live`, etd 0.0.52, plans/011),
+    /// by machine: the agents that report what they do now.
+    private(set) var live: [String: [Live.Session]] = [:]
     /// The Logbook window's place and open transcript (one window per app).
     var place: LogbookPlace = .now
     var selected: LogbookKey?
@@ -67,6 +70,8 @@ final class Logbook {
     /// without `AgentStatus` is asked again after 10 minutes.
     @ObservationIgnored private var runsAsked: [String: Date] = [:]
     @ObservationIgnored private var installedAsked: [String: Date] = [:]
+    /// Machines whose etd has no live sessions: asked again with the agents.
+    @ObservationIgnored private var liveUnknown: Set<String> = []
     @ObservationIgnored private var askingRuns = false
     /// When the list came.
     @ObservationIgnored private var listed = Date.distantPast
@@ -206,7 +211,8 @@ final class Logbook {
 
     /// Each machine's processes: every 5 s where an agent is at a branch of
     /// its file (Pi) or etd cannot say which, else every minute; its agents
-    /// every 10 minutes.
+    /// every 10 minutes. Its live sessions with them, where a Pi runs or one
+    /// did; an etd without them only with the agents.
     func reloadRuns(now: Date = .now) async {
         guard !askingRuns else { return }
         askingRuns = true
@@ -215,11 +221,13 @@ final class Logbook {
             let often = runs[machine]?.contains { $0.leaf != nil || $0.missing.contains("branch") } == true
             return runsAsked[machine].map { now.timeIntervalSince($0) >= (often ? 4 : 60) } ?? true
         }
-        await withTaskGroup(of: (String, Result<[AgentRun]?, any Error>, [AgentOnMachine]?).self) { group in
+        await withTaskGroup(of: (String, Result<[AgentRun]?, any Error>, [AgentOnMachine]?, Result<[Live.Session]?, any Error>?).self) { group in
             for (machine, host) in due {
                 runsAsked[machine] = now
                 let inventory = installedAsked[machine].map { now.timeIntervalSince($0) >= 600 } ?? true
                 if inventory { installedAsked[machine] = now }
+                let asksLive = inventory || !liveUnknown.contains(machine)
+                    && (runs[machine]?.contains { $0.agent == "pi" } == true || live[machine]?.isEmpty == false)
                 group.addTask {
                     let found: Result<[AgentRun]?, any Error>
                     do {
@@ -227,10 +235,33 @@ final class Logbook {
                     } catch {
                         found = .failure(error)
                     }
-                    return (machine, found, inventory ? try? await host.agents() : nil)
+                    var sessions: Result<[Live.Session]?, any Error>?
+                    if asksLive {
+                        do {
+                            sessions = .success(try await host.liveSessions())
+                        } catch {
+                            sessions = .failure(error)
+                        }
+                    }
+                    return (machine, found, inventory ? try? await host.agents() : nil, sessions)
                 }
             }
-            for await (machine, found, agents) in group {
+            for await (machine, found, agents, sessions) in group {
+                switch sessions {
+                case .success(let sessions?):
+                    liveUnknown.remove(machine)
+                    if live[machine] != sessions { live[machine] = sessions }
+                case .success(nil):
+                    // An etd before 0.0.52.
+                    liveUnknown.insert(machine)
+                    if live[machine] != nil { live[machine] = nil }
+                case .failure:
+                    // No answer now: the last list stays, so a message to a
+                    // live agent does not go to its terminal after a blip.
+                    break
+                case nil:
+                    break
+                }
                 switch found {
                 case .success(let found?):
                     if runs[machine] != found { runs[machine] = found }
@@ -248,6 +279,23 @@ final class Logbook {
         // Machines that left.
         let hosts = hosts()
         if runs.keys.contains(where: { hosts[$0] == nil }) { runs = runs.filter { hosts[$0.key] != nil } }
+        if live.keys.contains(where: { hosts[$0] == nil }) { live = live.filter { hosts[$0.key] != nil } }
+    }
+
+    /// The machine's own connection, for its live sessions.
+    func host(_ machine: String) -> IrohHost? { hosts()[machine] }
+
+    /// The live session in a manymux session now. nil: none reports there
+    /// (an older etd, an agent without it, or no agent).
+    func live(machine: String, mmSession: String) -> Live.Session? {
+        guard !mmSession.isEmpty else { return nil }
+        return live[machine]?.first { $0.mmSession == mmSession }
+    }
+
+    /// The owner said Do not record for this manymux session here: its live
+    /// text is not shown either, also before etd hears of it.
+    func isPaused(machine: String, mmSession: String) -> Bool {
+        sessions.contains { $0.key.machine == machine && $0.mmSession == mmSession && $0.paused }
     }
 
     /// The process of the transcript `key`.

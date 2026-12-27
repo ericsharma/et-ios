@@ -88,7 +88,8 @@ struct GroupDot: View {
 
 extension AgentFeed.Row {
     /// What it waits for: its question, else a permission prompt.
-    var wants: String { ask?.text ?? "Needs your permission" }
+    /// A live question's words stay in memory: the widget gets none.
+    var wants: String { ask?.text ?? (asksLive ? "Waits for your choice" : "Needs your permission") }
 }
 
 /// Which question a reply sheet answers.

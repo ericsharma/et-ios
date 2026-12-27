@@ -30,9 +30,12 @@ extension SessionController {
 
     /// At a menu or a permission prompt, which only the terminal has.
     func waitsAtMenu(_ page: WindowPage) -> Bool {
+        let row = row(for: page)
+        // A question of its agent's side, which Pi shows in its terminal
+        // too: the page has it (plans/011).
+        if let row, feed.live.asksOwner(machine: row.machine, name: row.name) { return false }
         if hasScreen(page), page.terminal.showsMenu { return true }
-        guard let row = self.row(for: page) else { return false }
-        return row.group == .asks && row.ask == nil
+        return row?.atPrompt == true
     }
 
     /// A new agent, or one after /clear: the page comes with its first

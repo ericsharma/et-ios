@@ -67,9 +67,11 @@ final class SessionVisit: PageHost {
 
     /// At a menu or a permission prompt, which only the terminal has.
     private var waitsAtMenu: Bool {
+        // A question of its agent's side, which Pi shows in its terminal
+        // too: the page has it (plans/011).
+        if let row, desk.feed.live.asksOwner(machine: row.machine, name: row.name) { return false }
         if terminal.hasScreen, terminal.showsMenu { return true }
-        guard let row else { return false }
-        return row.group == .asks && row.ask == nil
+        return row?.atPrompt == true
     }
 
     /// The feed's word on the transcript. When the first one comes during the

@@ -15,6 +15,7 @@ struct ReadView<Host: PageHost>: View {
     /// new text came.
     @State private var follows = true
     @FocusState private var writing: Bool
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     /// The Return that submits now is one with Shift or Option.
     @State private var newLine = false
@@ -42,6 +43,26 @@ struct ReadView<Host: PageHost>: View {
         let turns: [String]
     }
 
+    /// The live session to follow while the page is on the screen and the
+    /// app in front; nil: none (plans/011).
+    private var liveVisit: LiveVisit? {
+        guard scenePhase == .active, host.connected, let row, let session = host.liveSession else { return nil }
+        return LiveVisit(machine: row.machine, instance: session.instance)
+    }
+
+    private struct LiveVisit: Equatable {
+        let machine: String
+        let instance: String
+    }
+
+    /// The reply as it is written, until the transcript has it.
+    private var liveReply: Live.Text? {
+        guard !read.cleared, let live = host.live else { return nil }
+        let turns = read.transcript.turns.suffix(3)
+        let entries = Set(turns.flatMap { turn in turn.parts.compactMap { if case .text(let id, _) = $0 { id } else { nil } } })
+        return live.liveReply(entries: entries, lastReply: turns.last?.reply)
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -53,6 +74,7 @@ struct ReadView<Host: PageHost>: View {
                         ForEach(read.turns) { ReadTurnView(turn: $0) }
                     }
                     if let pending = read.pending { PromptBox(text: pending, time: nil).opacity(0.6) }
+                    if let liveReply { LiveReplyView(text: liveReply) }
                     footer
                     Color.clear.frame(height: 1).id("end")
                 }
@@ -98,11 +120,16 @@ struct ReadView<Host: PageHost>: View {
                 show(proxy, animated: true)
             }
             .onChange(of: read.pending) { _, text in if text != nil { show(proxy, animated: true) } }
+            .onChange(of: liveReply?.text) { _, text in
+                if text != nil, follows { proxy.scrollTo("end", anchor: .bottom) }
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 unsentNotice
-                if host.connected, host.takesText { message }
+                if let live = host.live, let row { livePanel(live, row) }
+                // View only: it can watch, not send.
+                if host.connected, host.takesText, host.live?.session.can.isEmpty != true { message }
             }
             .background(Color(Theme.background))
         }
@@ -113,6 +140,12 @@ struct ReadView<Host: PageHost>: View {
         .environment(\.pageFonts, PageFonts(size: fontSize + 1))
         #endif
         .task(id: read.version) { await read.build() }
+        // Only while it is on the screen, with the app in front: the next
+        // follow goes on where this one was, or from a new snapshot.
+        .task(id: liveVisit) {
+            guard let liveVisit else { return }
+            await host.desk.feed.live.follow(machine: liveVisit.machine, instance: liveVisit.instance)
+        }
         // Pi: the branch it is at, also after /tree with no new line.
         .onChange(of: host.desk.feed.branch(key), initial: true) { _, leaf in read.transcript.select(leaf: leaf) }
         // The message goes to this conversation and branch, or the owner
@@ -176,7 +209,9 @@ struct ReadView<Host: PageHost>: View {
 
     /// What the agent does now, or waits for.
     @ViewBuilder private var footer: some View {
-        if menu || (row?.group == .asks && row?.ask == nil) {
+        // A live agent's dialog, questions and tools are over the field.
+        let live = host.live
+        if live == nil, menu || row?.atPrompt == true {
             VStack(alignment: .leading, spacing: 10) {
                 Label("It waits for a choice in the terminal", systemImage: "hand.raised.fill")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
@@ -187,9 +222,9 @@ struct ReadView<Host: PageHost>: View {
             }
             .padding(12)
             .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
-        } else if !read.cleared, let row, let ask = row.ask, ask.yes {
+        } else if !read.cleared, let row, let ask = row.ask, ask.yes, live.map({ $0.offer == .send }) ?? true {
             YesButton { _ = await host.desk.answer(row, ask, with: "Yes") }
-        } else if row?.group == .working, read.turns.last?.ended == false || read.pending != nil {
+        } else if live == nil, row?.group == .working, read.turns.last?.ended == false || read.pending != nil {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(working).lineLimit(1).truncationMode(.middle)
@@ -239,28 +274,63 @@ struct ReadView<Host: PageHost>: View {
         }
     }
 
+    private func livePanel(_ live: Live.Snapshot, _ row: AgentFeed.Row) -> some View {
+        let desk = host.desk.feed.live
+        return LivePanel(live: live, asks: desk.asks(machine: row.machine, name: row.name),
+                         sent: desk.outbox(machine: row.machine, name: row.name)?.shown() ?? [],
+                         answer: { await desk.answer($0, choice: $1) },
+                         openTerminal: { withAnimation(.snappy) { host.openTerminal() } })
+    }
+
+    /// While a live agent works: what Steer and Queue next do; when it takes
+    /// nothing from here, why.
+    @ViewBuilder private func liveNote(_ live: Live.Snapshot) -> some View {
+        let words: String? = switch live.offer {
+        case .busy(let steer, let queue): [steer ? Live.steerNote : nil, queue ? Live.queueNote : nil].compactMap { $0 }.joined(separator: "\n")
+        case .none(let why): why
+        case .send: nil
+        }
+        if let words, !host.draft.isEmpty {
+            Text(words).font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: 760, alignment: .leading)
+                .padding(.horizontal, 16).padding(.top, 4)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
     private var message: some View {
         let sending = host.desk.reader.field(of: host.page).sending != nil
         let draft = Binding(get: { host.draft }, set: { host.desk.reader.setDraft($0, of: host.page) })
-        return HStack(alignment: .bottom, spacing: 8) {
-            field(draft)
-                .padding(.horizontal, 12).padding(.vertical, 9)
-            if !draft.wrappedValue.isEmpty {
-                Button { host.send(key) } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.title2).foregroundStyle(Theme.accent)
-                        .opacity(sending ? 0 : 1)
-                        .overlay { if sending { ProgressView().controlSize(.small) } }
-                        .frame(width: 40, height: 40)
+        let live = host.live
+        // While it works, Steer and Queue next say when it goes.
+        let sends = live.map { if case .send = $0.offer { true } else { false } } ?? true
+        return VStack(spacing: 0) {
+            if let live { liveNote(live) }
+            HStack(alignment: .bottom, spacing: 8) {
+                field(draft)
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                if let live {
+                    LiveActions(live: live, hasText: !draft.wrappedValue.isEmpty, sending: sending,
+                                send: { host.sendLive($0.order, key) }, stop: { host.stopLive() })
+                        .padding(.vertical, 4)
                 }
-                .buttonStyle(.plain)
-                .disabled(sending)
-                .accessibilityLabel(sending ? "Sending" : "Send")
+                if sends, !draft.wrappedValue.isEmpty {
+                    Button { host.send(key) } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.title2).foregroundStyle(Theme.accent)
+                            .opacity(sending ? 0 : 1)
+                            .overlay { if sending { ProgressView().controlSize(.small) } }
+                            .frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(sending)
+                    .accessibilityLabel(sending ? "Sending" : "Send")
+                }
             }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .frame(maxWidth: 784)
+            .frame(maxWidth: .infinity)
         }
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .frame(maxWidth: 784)
-        .frame(maxWidth: .infinity)
         .background(Color(Theme.background))
     }
 
@@ -287,7 +357,7 @@ struct ReadView<Host: PageHost>: View {
             .onKeyPress(keys: [.return, .escape], phases: .down) { press in
                 newLine = !press.modifiers.isDisjoint(with: [.shift, .option])
                 guard press.key == .escape else { return .ignored }
-                host.stop()
+                host.interrupt()
                 return .handled
             }
             // Also when the keyboard comes later: iOS reports one a moment
@@ -304,7 +374,7 @@ struct ReadView<Host: PageHost>: View {
             .font(PageFonts(size: fontSize + 1).body)
             .returnSends { host.enter(key) }
             .onKeyPress(.escape) {
-                host.stop()
+                host.interrupt()
                 return .handled
             }
             .takesKeys($writing)

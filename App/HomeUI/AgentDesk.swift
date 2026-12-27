@@ -52,7 +52,11 @@ extension AgentDesk {
     /// moved on opens, so the owner sees where it is; with `keep`, the answer
     /// goes under its page, to send or change (Board #174).
     func answer(_ row: AgentFeed.Row, _ ask: AgentFeed.Ask, with text: String, keep: Bool = false) async -> AnswerResult {
-        let result = await answer(machine: row.machine, name: row.name, askID: ask.id, text: text)
+        let result = if let session = feed.live.session(machine: row.machine, name: row.name) {
+            await answerLive(row, session, text)
+        } else {
+            await answer(machine: row.machine, name: row.name, askID: ask.id, text: text)
+        }
         switch result {
         case .sent:
             feed.settled(ask.id)
@@ -68,6 +72,26 @@ extension AgentDesk {
             flash(why)
         }
         return result
+    }
+
+    /// The answer to a live agent goes as a prompt through etd, never as
+    /// keys (plans/011). One that may have arrived is not sent again by
+    /// itself: the sheet keeps it, and says so.
+    private func answerLive(_ row: AgentFeed.Row, _ session: Live.Session, _ text: String) async -> AnswerResult {
+        guard session.can(.prompt) else { return .failed("This device can only watch \(row.displayTitle).") }
+        let sent = await feed.live.send(.prompt(text), to: session, on: row.machine)
+        // It went on working: the owner looks at its page first.
+        if case .answered(let command) = sent, command.state == "refused", command.why == "busy" { return .movedOn }
+        let status: LiveOutbox.Status = switch sent {
+        case .answered(let command): LiveOutbox.status(command)
+        case .failed(let failure): .rejected(failure.message)
+        case .uncertain(let why): .uncertain(why)
+        }
+        switch status {
+        case .rejected(let why): return .failed(why)
+        case .uncertain(let why): return .failed("Nobody can say if it arrived (\(why)). Look at its page before you send it again.")
+        default: return .sent
+        }
     }
 
     /// A message to an agent through the Board, which also wakes an idle one.
@@ -160,9 +184,106 @@ extension PageHost {
     /// The message being written.
     var draft: String { desk.reader.draft(of: page) }
 
+    // MARK: - Live (plans/011)
+
+    /// The agent here reports live: what the owner writes goes to it as a
+    /// command through etd, never as keys, whatever the terminal shows.
+    var liveSession: Live.Session? { row.flatMap { desk.feed.live.session(machine: $0.machine, name: $0.name) } }
+
+    /// What is known of it now: the feed's, else the list's word.
+    var live: Live.Snapshot? {
+        guard let row, let session = liveSession else { return nil }
+        return desk.feed.live.snapshot(machine: row.machine, name: row.name) ?? Live.Snapshot(machine: row.machine, session: session)
+    }
+
+    /// Esc: stops a live agent through etd, else Esc to the terminal.
+    func interrupt() {
+        guard let live else { return stop() }
+        guard live.stops else { return }
+        stopLive()
+    }
+
+    /// Ends its run. What waited in its queue goes back into the editor of
+    /// its terminal, which the notice says.
+    func stopLive() {
+        guard let row, let session = liveSession else { return }
+        let note = live?.pending == true || desk.feed.live.outbox(machine: row.machine, name: row.name)?.queued ?? 0 > 0
+        Task {
+            switch await desk.feed.live.send(.stop, to: session, on: row.machine) {
+            case .answered(let command):
+                switch LiveOutbox.status(command) {
+                case .rejected(let why): desk.flash(why)
+                case .uncertain(let why): desk.flash("Nobody can say if it stopped: \(why)")
+                default: desk.flash(note ? "Stopping. What waited in its queue goes back into the editor of its terminal, unsent." : "Stopping.")
+                }
+            case .failed(let failure): desk.flash(failure.message)
+            case .uncertain(let why): desk.flash("Nobody can say if it stopped: \(why)")
+            }
+        }
+    }
+
+    /// Sends the field to a live agent: `order` makes the command of its
+    /// words (Send, Steer or Queue next). The words stay in the field until
+    /// etd has them. One that got no answer is uncertain, and only the
+    /// owner sends it again: never to the terminal.
+    func sendLive(_ order: @escaping (String) -> Live.Order, _ transcript: LogbookKey, again: Bool = false) {
+        guard let row, let session = liveSession else { return }
+        if desk.reader.field(of: page).moved {
+            desk.reader.change(page) { $0.confirmMove() }
+            return desk.flash("The session moved to another conversation or branch since you wrote this. Nothing was sent: check it, then send again.")
+        }
+        let message = again ? desk.reader.change(page, { $0.beginAgain() })?.text : desk.reader.change(page, { $0.begin(structured: true) })
+        guard let message else { return }
+        let reader = desk.reader, live = desk.feed.live, flash = desk.flash
+        Task {
+            let text = ReplyDraft.outgoing(message)
+            let command = order(text)
+            let sent = await live.send(command, to: session, on: row.machine)
+            let status: LiveOutbox.Status = switch sent {
+            case .answered(let command): LiveOutbox.status(command)
+            case .failed(let failure): .rejected(failure.message)
+            case .uncertain(let why): .uncertain(why)
+            }
+            let page = page
+            switch status {
+            case .rejected(let why):
+                reader.change(page) { $0.end(.notSent) }
+                flash(why)
+            case .uncertain:
+                reader.change(page) { $0.end(.unsure) }
+            default:
+                reader.change(page) { $0.end(.sent) }
+                if case .prompt = command { reader.answered(transcript, text) }
+            }
+            if !showsPage, let unsent = reader.field(of: page).unsent {
+                reader.lose(unsent, of: page, title: self.row?.displayTitle ?? page.pageID)
+            }
+        }
+    }
+
+    /// The command that Send or Return makes now: a prompt while it is idle;
+    /// while it works a steer, as Pi's own Enter does, else a follow-up.
+    /// nil: it takes none now (why in the flash).
+    func liveOrder() -> ((String) -> Live.Order)? {
+        guard let live else { return nil }
+        switch live.offer {
+        case .send: return { .prompt($0) }
+        case .busy(let steer, _): return steer ? { .steer($0) } : { .followUp($0) }
+        case .none(let why):
+            desk.flash(why)
+            return nil
+        }
+    }
+
+    // MARK: - Writing
+
     /// Return: sends the message, or an empty line to the agent.
     func enter(_ transcript: LogbookKey) {
-        if !draft.isEmpty {
+        if liveSession != nil {
+            // An empty line to a live agent is nothing: it could pick an item
+            // of a menu in its terminal.
+            if !draft.isEmpty { send(transcript) }
+        } else if !draft.isEmpty {
             send(transcript)
         } else if showsMenu {
             desk.flash("A menu is open in the terminal. Nothing was sent.")
@@ -175,6 +296,10 @@ extension PageHost {
     /// field keeps its text until the terminal has it (Board #343).
     func send(_ transcript: LogbookKey) {
         guard !ReplyDraft.outgoing(draft).isEmpty else { return }
+        if liveSession != nil {
+            if let order = liveOrder() { sendLive(order, transcript) }
+            return
+        }
         guard !showsMenu else { return desk.flash("A menu is open in the terminal. Nothing was sent.") }
         // Never to another conversation or branch than it was written for
         // without a look: the next Send sends it here.
@@ -189,6 +314,12 @@ extension PageHost {
     /// The message that did not get there. If the agent can have it already,
     /// it goes to the terminal's prompt, and the owner looks there first.
     func sendAgain(_ transcript: LogbookKey) {
+        if desk.reader.field(of: page).unsent?.structured == true {
+            // The owner's word: once more, as a new command. Never typed.
+            guard liveSession != nil else { return desk.flash("The agent does not report live now. Copy the text instead.") }
+            if let order = liveOrder() { sendLive(order, transcript, again: true) }
+            return
+        }
         guard !showsMenu else { return desk.flash("A menu is open in the terminal. Nothing was sent.") }
         if desk.reader.field(of: page).moved {
             desk.reader.change(page) { $0.confirmMove() }

@@ -115,9 +115,14 @@ struct Sidebar: View {
                 ForEach(feed.confirms) { ConfirmCard(confirm: $0, answer: board).card() }
                 ForEach(feed.rows(in: .asks)) { row in
                     item(row) {
-                        AskCard(row: row, open: { selection = SessionRef(row) }, yes: { await yes(row, $0) },
-                                reply: { replyTo = $0 }, notNow: { notNow(row) })
-                            .card()
+                        if row.asksLive, !feed.live.asks(machine: row.machine, name: row.name).isEmpty {
+                            LiveAskCards(live: feed.live, row: row) { selection = SessionRef(row) }
+                                .padding(.vertical, 2)
+                        } else {
+                            AskCard(row: row, open: { selection = SessionRef(row) }, yes: { await yes(row, $0) },
+                                    reply: { replyTo = $0 }, notNow: { notNow(row) })
+                                .card()
+                        }
                     }
                 }
                 ForEach(feed.review) { task in
