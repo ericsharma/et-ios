@@ -13,7 +13,8 @@ public enum AppRoute: Hashable, Sendable {
     case boardChanges(UInt32)
     /// A change that waits for Confirm (its own ids, not a task's).
     case boardConfirm(UInt32)
-    /// A manymux session's terminal.
+    /// A session: a manymux session's terminal or page, or a managed
+    /// session's page (plans/012).
     case session(machine: String, session: String)
     /// The newest Logbook transcript of a manymux session.
     case logbook(machine: String, session: String)
@@ -23,7 +24,7 @@ public enum AppRoute: Hashable, Sendable {
     /// `et://home`, `et://board`, `et://board/task/12`, `et://board/changes/12`, `et://board/confirm/3`,
     /// `et://session?machine=…&session=…`, `et://logbook?machine=…&session=…`
     /// and `et://pair…`. Nil for anything else: another scheme, an id that is
-    /// not a number, a name with `/` or `..` in it.
+    /// not a number, a name with `/` (but a managed session's) or `..` in it.
     public init?(url: URL) {
         guard url.scheme?.lowercased() == "et",
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
@@ -72,7 +73,7 @@ public enum AppRoute: Hashable, Sendable {
         }
         guard let mm = info["manymux"] as? [String: Any],
               let machine = mm["machine"] as? String, let session = mm["session"] as? String,
-              Self.isName(machine), Self.isName(session) else { return nil }
+              Self.isName(machine), Self.isSessionName(session) else { return nil }
         self = .session(machine: machine, session: session)
     }
 
@@ -122,7 +123,7 @@ public enum AppRoute: Hashable, Sendable {
     /// `anyone`, a shell, or a name a link may not carry.
     public static func agent(_ who: String) -> (machine: String, session: String)? {
         let parts = who.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 2, isName(parts[0]), isName(parts[1]) else { return nil }
+        guard parts.count == 2, isName(parts[0]), isSessionName(parts[1]) else { return nil }
         return (parts[0], parts[1])
     }
 
@@ -133,11 +134,16 @@ public enum AppRoute: Hashable, Sendable {
             && !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 
+    /// A session's name as a link may carry it: a manymux session's, or a
+    /// managed one's ("managed/" and 8 hex digits, plans/012). Opening it
+    /// shows what is there; it never starts anything.
+    public static func isSessionName(_ name: String) -> Bool { isName(name) || Live.isManaged(name) }
+
     /// `machine` and `session`, each once.
     private static func names(_ items: [URLQueryItem]) -> (String, String)? {
         let machines = items.filter { $0.name == "machine" }.compactMap(\.value)
         let sessions = items.filter { $0.name == "session" }.compactMap(\.value)
-        guard machines.count == 1, sessions.count == 1, isName(machines[0]), isName(sessions[0]) else { return nil }
+        guard machines.count == 1, sessions.count == 1, isName(machines[0]), isSessionName(sessions[0]) else { return nil }
         return (machines[0], sessions[0])
     }
 

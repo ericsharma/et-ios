@@ -65,6 +65,10 @@ final class WindowPage: Identifiable {
     /// The nickname, else the name.
     var displayName: String { mmNickname ?? name }
 
+    /// A managed session's page (plans/012): etd runs it with no terminal,
+    /// so this page never attaches, peeks or types.
+    var isManaged: Bool { mm != nil && Live.isManaged(name) }
+
     init(mm: MmPage, id: WindowID, terminal: TerminalHost) {
         self.id = id
         name = mm.name
@@ -675,7 +679,8 @@ final class SessionController {
     /// "etd on trigkey".
     func place(of page: WindowPage) -> String {
         guard let link = page.mm else { return "" }
-        return feed.row(machine: link.machine, name: link.name)?.place ?? Nicknames.shared.machine(link.machine)
+        let place = feed.row(machine: link.machine, name: link.name)?.place ?? Nicknames.shared.machine(link.machine)
+        return page.isManaged ? place + " · managed, no terminal" : place
     }
 
     private func markOpened(_ id: WindowID?) {
@@ -749,6 +754,7 @@ final class SessionController {
     /// deleted after.
     func sendFiles(_ urls: [URL], to page: WindowPage, staged: Bool) {
         guard !urls.isEmpty else { return }
+        guard !page.isManaged else { return flash("A managed Pi has no prompt to type the paths at. Nothing was sent.") }
         let label = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files"
         Task {
             // The machine reads the files during the send.
@@ -1749,6 +1755,15 @@ extension SessionController {
                 pages.append(page)
             }
         }
+        // Managed sessions that run: a page each, with no terminal under it
+        // (plans/012).
+        for row in feed.rows where row.managed && row.ended == nil {
+            guard keep.insert(row.id).inserted else { continue }
+            let page = mmPage(machine: row.machine, name: row.name)
+            take(row.transcript, for: page)
+            if page.currentCommand != "pi" { page.currentCommand = "pi" }
+            pages.append(page)
+        }
         if let current = currentWindow, !pages.contains(where: { $0 === current }) { pages.append(current) }
         for (key, page) in mmPages where !keep.contains(key) && page !== currentWindow && !isAttached(page) { mmPages[key] = nil }
         if currentWindow == nil {
@@ -1855,7 +1870,7 @@ extension SessionController {
 
     /// The cached screen now, then a fresh one, until the attach's first output.
     private func paintPeek(_ page: WindowPage) {
-        guard let link = page.mm, let (host, machine) = try? route(link.machine) else { return }
+        guard let link = page.mm, !page.isManaged, let (host, machine) = try? route(link.machine) else { return }
         if let screen = link.peek {
             page.terminal.setSize(cols: screen.cols, rows: screen.rows)
             page.terminal.reset(with: screen.bytes)
@@ -1877,7 +1892,7 @@ extension SessionController {
         let ring = ring
         guard ring.count > 1, let i = ring.firstIndex(where: { $0 === page }) else { return }
         let neighbours = [ring[(i + 1) % ring.count], ring[(i - 1 + ring.count) % ring.count]]
-            .filter { !isAttached($0) }
+            .filter { !isAttached($0) && !$0.isManaged }
         var byMachine: [String: [WindowPage]] = [:]
         for neighbour in neighbours where neighbour.mm != nil {
             if byMachine[neighbour.mm!.machine]?.contains(where: { $0 === neighbour }) == true { continue }
@@ -1919,7 +1934,9 @@ extension SessionController {
     }
 
     private func attachMm(_ page: WindowPage) {
-        guard let hub = connection, let link = page.mm, state == .connected else { return }
+        // A managed session has no manymux session: attaching to its name
+        // could make one (plans/012).
+        guard let hub = connection, let link = page.mm, !page.isManaged, state == .connected else { return }
         let host: IrohHost, machine: String?
         do {
             (host, machine) = try route(link.machine)
@@ -2148,7 +2165,7 @@ extension SessionController {
     /// the page); others through `mmRename`.
     func renameMm(machine: String, name: String, to newName: String) {
         let newName = Manymux.sessionName(newName)
-        guard !newName.isEmpty, newName != name else { return }
+        guard !newName.isEmpty, newName != name, !Live.isManaged(name) else { return }
         if let link = mmAttachedPages.compactMap(\.mm).first(where: { $0.machine == machine && $0.name == name }),
            let attachment = link.attachment {
             Task {
@@ -2171,6 +2188,8 @@ extension SessionController {
 
     /// Ends the session (kills its program). An attached page gets `exit`.
     func endMm(machine: String, name: String) {
+        // A managed session is no manymux session (plans/012).
+        guard !Live.isManaged(name) else { return closeManaged(machine: machine, name: name) }
         Task {
             do {
                 let (host, api) = try route(machine)

@@ -33,6 +33,10 @@ final class Logbook {
     /// Each machine's live sessions (`Agents`' `live`, etd 0.0.52, plans/011),
     /// by machine: the agents that report what they do now.
     private(set) var live: [String: [Live.Session]] = [:]
+    /// Each machine's managed sessions (`Agents`' `live.managed`, etd 007,
+    /// plans/012), by machine: whether one can start there, and those that
+    /// ran. None: an older etd.
+    private(set) var managed: [String: Live.Managed] = [:]
     /// The Logbook window's place and open transcript (one window per app).
     var place: LogbookPlace = .now
     var selected: LogbookKey?
@@ -43,6 +47,9 @@ final class Logbook {
     var revealSelected = false
     /// A session to open once the list has it (`open(machine:mmSession:)`).
     @ObservationIgnored var pendingOpen: PendingOpen?
+    /// The transcript the next `open(machine:mmSession:)` of its machine
+    /// opens instead of the newest (a fork's original, plans/012).
+    @ObservationIgnored var pendingTranscript: LogbookKey?
     /// ⌘I: machine, folder, ids of the open transcript.
     var inspector = false
     /// A turn the open transcript scrolls to once it has it (evidence links).
@@ -72,6 +79,10 @@ final class Logbook {
     @ObservationIgnored private var installedAsked: [String: Date] = [:]
     /// Machines whose etd has no live sessions: asked again with the agents.
     @ObservationIgnored private var liveUnknown: Set<String> = []
+    /// The managed conversations that ran live at the last ask of
+    /// `managed`, by machine: another one (a start, an end, a fork) asks
+    /// again.
+    @ObservationIgnored private var managedSeen: [String: Set<String>] = [:]
     @ObservationIgnored private var askingRuns = false
     /// When the list came.
     @ObservationIgnored private var listed = Date.distantPast
@@ -276,20 +287,64 @@ final class Logbook {
                 if let agents, installed[machine] != agents { installed[machine] = agents }
             }
         }
+        // Managed sessions: with the agents, and when one starts, ends or
+        // forks.
+        for (machine, _) in due where !liveUnknown.contains(machine) {
+            let running = Set((live[machine] ?? []).filter { $0.managed != nil }.map { $0.name + "/" + $0.sessionId })
+            if installedAsked[machine] == now || managedSeen[machine] != running { await reloadManaged(machine) }
+        }
         // Machines that left.
         let hosts = hosts()
         if runs.keys.contains(where: { hosts[$0] == nil }) { runs = runs.filter { hosts[$0.key] != nil } }
         if live.keys.contains(where: { hosts[$0] == nil }) { live = live.filter { hosts[$0.key] != nil } }
+        if managed.keys.contains(where: { hosts[$0] == nil }) { managed = managed.filter { hosts[$0.key] != nil } }
+    }
+
+    /// Asks `machine` for its live sessions now, and its managed ones: after
+    /// a start, a resume or a close from this device.
+    func reloadLive(_ machine: String) async {
+        guard let host = hosts()[machine] else { return }
+        do {
+            if let sessions = try await host.liveSessions() {
+                liveUnknown.remove(machine)
+                if live[machine] != sessions { live[machine] = sessions }
+            }
+        } catch {
+            log("Live \(machine): \(Logbook.describe(error))")
+        }
+        await reloadManaged(machine)
+    }
+
+    /// Asks `machine` for its managed sessions now: the + sheet, a page of
+    /// one that ended, and when the live list shows another one. Only a
+    /// look: it starts nothing.
+    func reloadManaged(_ machine: String) async {
+        guard let host = hosts()[machine] else { return }
+        managedSeen[machine] = Set((live[machine] ?? []).filter { $0.managed != nil }.map { $0.name + "/" + $0.sessionId })
+        do {
+            let found = try await host.liveManaged()
+            if managed[machine] != found { managed[machine] = found }
+        } catch {
+            // No answer now: the last list stays.
+            log("Managed \(machine): \(Logbook.describe(error))")
+        }
     }
 
     /// The machine's own connection, for its live sessions.
     func host(_ machine: String) -> IrohHost? { hosts()[machine] }
 
-    /// The live session in a manymux session now. nil: none reports there
-    /// (an older etd, an agent without it, or no agent).
+    /// The live session in a manymux session, or the managed one of that
+    /// name, now. nil: none reports there (an older etd, an agent without
+    /// it, no agent, or a managed one that ended).
     func live(machine: String, mmSession: String) -> Live.Session? {
         guard !mmSession.isEmpty else { return nil }
-        return live[machine]?.first { $0.mmSession == mmSession }
+        return live[machine]?.first { $0.name == mmSession }
+    }
+
+    /// The machines' managed sessions that run now, by machine: Home lists
+    /// them beside the manymux sessions.
+    func runningManaged() -> [(machine: String, session: Live.Session)] {
+        live.flatMap { machine, sessions in sessions.filter { $0.managed != nil }.map { (machine, $0) } }
     }
 
     /// The owner said Do not record for this manymux session here: its live

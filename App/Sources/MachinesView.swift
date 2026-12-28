@@ -81,9 +81,40 @@ struct SessionActions {
     var nicknaming: NicknameTarget?
     var messaging: Target?
     var moving: MoveTarget?
+    /// A managed session to close (plans/012).
+    var closing: Target?
 
     @MainActor @ViewBuilder
     func menu(_ actions: Binding<SessionActions>, session: SessionController, machine: String, name: String) -> some View {
+        if Live.isManaged(name) {
+            managedMenu(actions, session: session, machine: machine, name: name)
+        } else {
+            terminalMenu(actions, session: session, machine: machine, name: name)
+        }
+    }
+
+    /// A managed session has no terminal: no view-only, rename on the
+    /// machine, move or end, but Close while it runs.
+    @MainActor @ViewBuilder
+    private func managedMenu(_ actions: Binding<SessionActions>, session: SessionController, machine: String, name: String) -> some View {
+        Button("Rename…", systemImage: "pencil") {
+            actions.wrappedValue.nicknaming = .session(machine: machine, name: name)
+        }
+        if session.logbook.newest(machine: machine, mmSession: name) != nil {
+            Button("Open in Logbook", systemImage: "book.pages") {
+                session.requested = .logbook(machine: machine, session: name)
+            }
+        }
+        Button("Copy name", systemImage: "doc.on.doc") { Clipboard.copy(machine + "/" + name) }
+        if session.feed.live.session(machine: machine, name: name)?.can(.close) == true {
+            Button("Close…", systemImage: "xmark.circle", role: .destructive) {
+                actions.wrappedValue.closing = Target(machine: machine, name: name)
+            }
+        }
+    }
+
+    @MainActor @ViewBuilder
+    private func terminalMenu(_ actions: Binding<SessionActions>, session: SessionController, machine: String, name: String) -> some View {
         if session.feed.isOnBoard(machine: machine, name: name) {
             Button("Message…", systemImage: "text.bubble") {
                 actions.wrappedValue.messaging = Target(machine: machine, name: name)
@@ -154,6 +185,12 @@ private struct SessionActionDialogs: ViewModifier {
                 Button("End session", role: .destructive) { if let t = ending { session.endMm(machine: t.machine, name: t.name) } }
             } message: {
                 Text("This stops the program in \(ending?.name ?? "the session") on \(ending?.machine ?? "its machine").")
+            }
+            .confirmationDialog("Close this managed Pi?", isPresented: Binding(get: { actions.closing != nil }, set: { if !$0 { actions.closing = nil } }),
+                                titleVisibility: .visible) {
+                Button("Close", role: .destructive) { if let t = actions.closing { session.closeManaged(machine: t.machine, name: t.name) } }
+            } message: {
+                Text(ManagedWords.close)
             }
     }
 }

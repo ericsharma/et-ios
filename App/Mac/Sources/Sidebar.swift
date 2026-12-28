@@ -205,6 +205,27 @@ struct Sidebar: View {
     }
 
     @ViewBuilder private func menu(_ row: AgentFeed.Row) -> some View {
+        if row.managed { managedMenu(row) } else { terminalMenu(row) }
+    }
+
+    /// A managed session has no terminal: no rename on the machine, move or
+    /// end, but Close while it runs (plans/012).
+    @ViewBuilder private func managedMenu(_ row: AgentFeed.Row) -> some View {
+        let ref = SessionRef(row)
+        Button("Open in New Window") { openWindow(value: ref) }
+        if logbook.newest(machine: row.machine, mmSession: row.name) != nil {
+            Button("Open in Logbook") { showRoute(.logbook(machine: row.machine, session: row.name), fleet: fleet, openWindow: openWindow) }
+        }
+        Divider()
+        Button("Rename…") { act(.rename, ref) }
+        Button("Copy Name") { Clipboard.copy(ref.id) }
+        if feed.live.session(machine: row.machine, name: row.name)?.can(.close) == true {
+            Divider()
+            Button("Close…", role: .destructive) { act(.close, ref) }
+        }
+    }
+
+    @ViewBuilder private func terminalMenu(_ row: AgentFeed.Row) -> some View {
         let ref = SessionRef(row)
         Button("Open in New Window") { openWindow(value: ref) }
         if row.ask != nil { Button("Not Now") { notNow(row) } }

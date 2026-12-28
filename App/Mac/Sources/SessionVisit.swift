@@ -46,13 +46,17 @@ final class SessionVisit: PageHost {
     var takesText: Bool { if case .ended = terminal.status { false } else { true } }
     var showsMenu: Bool { terminal.showsMenu }
     var showsPage: Bool { !isOver && isReading }
-    var isReading: Bool { transcript != nil && !terminalOnly && desk.reader.isOn(page) }
+    var isReading: Bool {
+        // A managed session has its page only (plans/012).
+        if isManaged { return transcript != nil }
+        return transcript != nil && !terminalOnly && desk.reader.isOn(page)
+    }
 
     // MARK: - What it shows
 
     /// The owner's choice, kept for this session.
     func toggle() {
-        guard transcript != nil else { return }
+        guard transcript != nil, !isManaged else { return }
         let reading = !isReading
         desk.reader.set(reading, page)
         terminalOnly = false
@@ -61,12 +65,14 @@ final class SessionVisit: PageHost {
     }
 
     func openTerminal() {
+        guard !isManaged else { return }
         terminalOnly = true
         terminal.focus()
     }
 
     /// At a menu or a permission prompt, which only the terminal has.
     private var waitsAtMenu: Bool {
+        guard !isManaged else { return false }
         // A question of its agent's side, which Pi shows in its terminal
         // too: the page has it (plans/011).
         if let row, desk.feed.live.asksOwner(machine: row.machine, name: row.name) { return false }
@@ -89,16 +95,19 @@ final class SessionVisit: PageHost {
 
     /// Runs while the session is on the screen.
     func follow() async {
-        guard connected, await PageVisit.meetsMenu(while: { isReading }, hasScreen: { terminal.hasScreen }, atMenu: { waitsAtMenu })
+        guard connected, !isManaged,
+              await PageVisit.meetsMenu(while: { isReading }, hasScreen: { terminal.hasScreen }, atMenu: { waitsAtMenu })
         else { return }
         withAnimation(.snappy) { openTerminal() }
     }
 
     // MARK: - What the owner writes
 
-    func type(_ text: String, pressEnter: Bool) async -> SendResult { await terminal.type(text, pressEnter: pressEnter) }
-    func typeReturn() { if terminal.status == .live { terminal.send([0x0D]) } }
-    func stop() { terminal.send([0x1B]) }
+    func type(_ text: String, pressEnter: Bool) async -> SendResult {
+        isManaged ? .notSent : await terminal.type(text, pressEnter: pressEnter)
+    }
+    func typeReturn() { if !isManaged, terminal.status == .live { terminal.send([0x0D]) } }
+    func stop() { if !isManaged { terminal.send([0x1B]) } }
 
     /// It detaches while the Mac is idle (`holdOnlyWhileUsed`); the first key
     /// brings it back, so the message can go.
@@ -109,16 +118,16 @@ final class SessionVisit: PageHost {
     /// Dictated or pasted words: under the page, or at the terminal's prompt.
     func write(_ text: String) {
         guard !text.isEmpty else { return }
-        if isReading { desk.reader.write(text, to: page) } else { terminal.send(Array(text.utf8)) }
+        if isReading || isManaged { desk.reader.write(text, to: page) } else { terminal.send(Array(text.utf8)) }
     }
 
     func pressReturn() {
-        if isReading, let transcript { enter(transcript) } else { terminal.send([0x0D]) }
+        if isReading, let transcript { enter(transcript) } else if !isManaged { terminal.send([0x0D]) }
     }
 
     /// The Paste button: words, or a picture.
     func paste() {
-        guard isReading else { return terminal.view.paste(terminal.view) }
+        guard isReading else { return isManaged ? () : terminal.view.paste(terminal.view) }
         if let text = NSPasteboard.general.string(forType: .string) { write(text) } else { pastePicture() }
     }
 
@@ -132,11 +141,13 @@ final class SessionVisit: PageHost {
     }
 
     private func pastePicture() {
+        guard !isManaged else { return desk.flash("A managed Pi takes no pictures from here.") }
         guard let png = ETTerminalView.png(from: .general) else { return }
         terminal.pasteImage(png) { [self] in sent("Picture") }
     }
 
     func send(_ files: [URL]) {
+        guard !isManaged else { return desk.flash("A managed Pi has no prompt to type the paths at. Nothing was sent.") }
         terminal.sendFiles(files) { [self] in sent(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items") }
     }
 
@@ -148,6 +159,6 @@ final class SessionVisit: PageHost {
     /// The keys go back to the terminal after a click on a button. A page's
     /// field keeps them.
     func focus() {
-        if !isReading { terminal.focus() }
+        if !isReading, !isManaged { terminal.focus() }
     }
 }

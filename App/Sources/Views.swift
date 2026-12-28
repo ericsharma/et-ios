@@ -389,7 +389,7 @@ struct SessionView: View {
                 mmTitle
                 Spacer(minLength: 4)
                 if let page = session.currentWindow {
-                    if page.transcript != nil { readButton(page) }
+                    if page.transcript != nil, !page.isManaged { readButton(page) }
                     speakerButton
                 }
                 // In a session: ⋯ → New session….
@@ -654,6 +654,11 @@ struct SessionView: View {
                         .overlay {
                             if reading, let page = session.currentWindow, let key = page.transcript {
                                 ReadView(host: SessionPage(desk: session, page: page), key: key).id(key).transition(.opacity)
+                            } else if let page = session.currentWindow, page.isManaged, let link = page.mm {
+                                let newest = session.logbook.newest(machine: link.machine, mmSession: link.name)
+                                ManagedNoPage(row: session.row(for: page), openLogbook: newest.map { found in
+                                    { session.openTranscript(found.key, of: link.name) }
+                                })
                             }
                         }
                 }
@@ -662,7 +667,7 @@ struct SessionView: View {
                 .overlay { if session.state != .connected, !reading { Color.black.opacity(0.3) } }
                 .allowsHitTesting(session.state == .connected || reading)
                 .animation(.snappy, value: session.copilotMode)
-            if let page = session.currentWindow, session.state == .connected {
+            if let page = session.currentWindow, session.state == .connected, !page.isManaged {
                 if page.readOnly {
                     HStack {
                         Label("View only", systemImage: "eye").font(.subheadline).foregroundStyle(.secondary)
@@ -813,9 +818,11 @@ struct WindowPager: View {
             ForEach(session.windows) { page in
                 let current = page.id == session.currentWindowID
                 TerminalPane(host: page.terminal)
+                    // A managed page has no terminal under it (plans/012).
+                    .opacity(page.isManaged ? 0 : 1)
                     .opacity(current ? 1 : 0)
-                    .allowsHitTesting(current)
-                    .accessibilityHidden(!current)
+                    .allowsHitTesting(current && !page.isManaged)
+                    .accessibilityHidden(!current || page.isManaged)
             }
         }
         .onChange(of: session.currentWindowID) {

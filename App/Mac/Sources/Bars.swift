@@ -17,9 +17,12 @@ struct InputBar: View {
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: 8) {
-                barButton(systemName: "photo") { pickFiles() }
-                    .help("Send files to \(terminal.ref.machine), for \(terminal.ref.name) (⇧⌘U)")
-                    .keyboardShortcut("u", modifiers: [.command, .shift])
+                // A managed Pi has no prompt for the paths (plans/012).
+                if !visit.isManaged {
+                    barButton(systemName: "photo") { pickFiles() }
+                        .help("Send files to \(terminal.ref.machine), for \(terminal.ref.name) (⇧⌘U)")
+                        .keyboardShortcut("u", modifiers: [.command, .shift])
+                }
             }
             .frame(width: sideWidth, alignment: .leading)
             Spacer(minLength: 4)

@@ -1,7 +1,8 @@
 import Foundation
 
-/// What an agent in a manymux session does now, and the owner's commands to it
-/// (et-ios plans/011; etd plans/006, docs/PROTOCOL.md "Live sessions"). This
+/// What an agent in a manymux session, or a managed one without a terminal,
+/// does now, and the owner's commands to it (et-ios plans/011 and 012; etd
+/// plans/006 and 007, docs/PROTOCOL.md "Live sessions"). This
 /// mirrors et-link's live types, so ETCore and its tests need no EtLink: the
 /// app's adapter (EtLinkLive.swift) copies them in, the tests read etd's
 /// live.json. None of it is written to a file: live text is only in memory,
@@ -12,6 +13,12 @@ public enum Live {
         case prompt, steer
         case followUp = "follow_up"
         case stop, answer
+        /// The next ones only in a managed session (plans/012).
+        case answerText = "answer_text"
+        case dismiss
+        case setModel = "set_model"
+        case setThinking = "set_thinking"
+        case fork, close
     }
 
     /// A running agent that reports what it does (`Agents`' `live`).
@@ -33,9 +40,13 @@ public enum Live {
         public var can: [String]
         /// Not recorded: none of its text is sent.
         public var withheld: Bool
+        /// etd started it and it has no terminal: its name, "managed/…",
+        /// which the Logbook has as its manymux session. `mmSession` is empty
+        /// then. nil: an agent in a manymux session.
+        public var managed: String?
 
         public init(instance: String, generation: UInt64, agent: String, pid: UInt32 = 0, mmSession: String, sessionId: String,
-                    state: String, can: [String], withheld: Bool = false) {
+                    state: String, can: [String], withheld: Bool = false, managed: String? = nil) {
             self.instance = instance
             self.generation = generation
             self.agent = agent
@@ -45,9 +56,13 @@ public enum Live {
             self.state = state
             self.can = can
             self.withheld = withheld
+            self.managed = managed
         }
 
         public func can(_ action: Action) -> Bool { can.contains(action.rawValue) }
+
+        /// Its name in the app: the manymux session's, or the managed one's.
+        public var name: String { managed ?? mmSession }
     }
 
     /// The reply that the agent writes now, or wrote last in this run.
@@ -105,15 +120,19 @@ public enum Live {
         public var title: String
         public var text: String?
         public var choices: [String]
+        /// It asks for a text (a managed session's `input` or `editor`).
+        public var input: Input?
         /// By the machine's clock. No answer after it.
         public var expires: Date
 
-        public init(id: String, origin: String, title: String, text: String? = nil, choices: [String], expires: Date) {
+        public init(id: String, origin: String, title: String, text: String? = nil, choices: [String], input: Input? = nil,
+                    expires: Date) {
             self.id = id
             self.origin = origin
             self.title = title
             self.text = text
             self.choices = choices
+            self.input = input
             self.expires = expires
         }
 
@@ -123,12 +142,103 @@ public enum Live {
         }
     }
 
+    /// The text a question asks for.
+    public struct Input: Equatable, Sendable {
+        public var placeholder: String?
+        /// What is in the field at first.
+        public var prefill: String?
+        /// More than one line.
+        public var lines: Bool
+
+        public init(placeholder: String? = nil, prefill: String? = nil, lines: Bool = false) {
+            self.placeholder = placeholder
+            self.prefill = prefill
+            self.lines = lines
+        }
+    }
+
+    /// A model that a managed agent can use now. Nothing of what it costs:
+    /// etd does not know.
+    public struct Model: Equatable, Identifiable, Hashable, Sendable {
+        /// "<provider>/<model>", as `Snapshot.model`.
+        public var id: String
+        public var name: String
+        public var provider: String
+        public var window: UInt64?
+
+        public init(id: String, name: String, provider: String, window: UInt64? = nil) {
+            self.id = id
+            self.name = name
+            self.provider = provider
+            self.window = window
+        }
+    }
+
+    /// A message of the owner before which a fork can begin.
+    public struct ForkPoint: Equatable, Sendable {
+        /// The transcript's entry.
+        public var entry: String
+        /// Its start, on one line.
+        public var text: String
+
+        public init(entry: String, text: String) {
+            self.entry = entry
+            self.text = text
+        }
+    }
+
+    /// Tokens of the whole conversation, as the agent counts them: no limit
+    /// of an account.
+    public struct Total: Equatable, Sendable {
+        public var input: UInt64
+        public var output: UInt64
+        public var cacheRead: UInt64
+        public var cacheWrite: UInt64
+
+        public init(input: UInt64, output: UInt64, cacheRead: UInt64 = 0, cacheWrite: UInt64 = 0) {
+            self.input = input
+            self.output = output
+            self.cacheRead = cacheRead
+            self.cacheWrite = cacheWrite
+        }
+    }
+
+    /// Something the agent's side says that asks for nothing.
+    public struct Notice: Equatable, Sendable {
+        /// "info", "warning" or "error".
+        public var level: String
+        public var text: String
+        public var at: Date
+
+        public init(level: String, text: String, at: Date) {
+            self.level = level
+            self.text = text
+            self.at = at
+        }
+    }
+
+    /// Where a forked conversation comes from.
+    public struct Source: Equatable, Hashable, Sendable {
+        public var sessionId: String
+        /// The owner's message before which it left the source; nil: all of
+        /// it.
+        public var entry: String?
+        /// The entry of the source's branch that was selected then.
+        public var leaf: String?
+
+        public init(sessionId: String, entry: String? = nil, leaf: String? = nil) {
+            self.sessionId = sessionId
+            self.entry = entry
+            self.leaf = leaf
+        }
+    }
+
     /// How one command stands (any device's, without its text).
     public struct Command: Equatable, Sendable {
         public var id: String
         /// The device that sent it.
         public var by: String
-        /// "prompt", "steer", "follow_up", "stop" or "answer".
+        /// As `Session.can` names it.
         public var kind: String
         /// "refused", "sent", "queued", "started", "done", "dropped" or
         /// "unknown".
@@ -156,6 +266,10 @@ public enum Live {
         public var cwd: String
         /// The last run was stopped.
         public var aborted: Bool
+        /// The last run ended with this error.
+        public var failed: String?
+        /// This conversation is a fork of that one.
+        public var source: Source?
         public var leaf: String?
         public var model: String?
         /// Tokens in its context, and how many go in.
@@ -170,15 +284,28 @@ public enum Live {
         public var questions: [Question]
         /// The last commands of every device.
         public var commands: [Command]
+        /// The thinking level, and those that the model has.
+        public var thinking: String?
+        public var levels: [String]
+        /// The rest only in a managed session: the models it can use now,
+        /// where a fork can begin, its tokens, and its last notice.
+        public var models: [Model]
+        public var forks: [ForkPoint]
+        public var total: Total?
+        public var notice: Notice?
 
-        public init(machine: String, session: Session, cwd: String = "", aborted: Bool = false, leaf: String? = nil,
+        public init(machine: String, session: Session, cwd: String = "", aborted: Bool = false, failed: String? = nil,
+                    source: Source? = nil, leaf: String? = nil,
                     model: String? = nil, context: UInt64? = nil, window: UInt64? = nil, pending: Bool = false,
                     dialog: String? = nil, text: Text? = nil, tools: [Tool] = [], questions: [Question] = [],
-                    commands: [Command] = []) {
+                    commands: [Command] = [], thinking: String? = nil, levels: [String] = [], models: [Model] = [],
+                    forks: [ForkPoint] = [], total: Total? = nil, notice: Notice? = nil) {
             self.machine = machine
             self.session = session
             self.cwd = cwd
             self.aborted = aborted
+            self.failed = failed
+            self.source = source
             self.leaf = leaf
             self.model = model
             self.context = context
@@ -189,6 +316,12 @@ public enum Live {
             self.tools = tools
             self.questions = questions
             self.commands = commands
+            self.thinking = thinking
+            self.levels = levels
+            self.models = models
+            self.forks = forks
+            self.total = total
+            self.notice = notice
         }
     }
 
@@ -231,6 +364,20 @@ public enum Live {
         case stop
         /// `choice`: the place in the question's choices, from 0.
         case answer(question: String, choice: Int)
+        /// The next ones only in a managed session. For a question with
+        /// `input`.
+        case answerText(question: String, text: String)
+        /// Closes a question with no answer.
+        case dismiss(question: String)
+        /// One of `Snapshot.models`, for this session only. Only while idle,
+        /// as the next two.
+        case setModel(String)
+        case setThinking(String)
+        /// Goes on in a copy of the conversation: before that message of
+        /// `Snapshot.forks`; nil: all of it. The files stay as they are.
+        case fork(entry: String?)
+        /// Ends the session, and what it does now.
+        case close
 
         public var action: Action {
             switch self {
@@ -239,13 +386,20 @@ public enum Live {
             case .followUp: .followUp
             case .stop: .stop
             case .answer: .answer
+            case .answerText: .answerText
+            case .dismiss: .dismiss
+            case .setModel: .setModel
+            case .setThinking: .setThinking
+            case .fork: .fork
+            case .close: .close
             }
         }
 
+        /// The owner's words in it, which the outbox shows.
         public var text: String? {
             switch self {
-            case .prompt(let text), .steer(let text), .followUp(let text): text
-            case .stop, .answer: nil
+            case .prompt(let text), .steer(let text), .followUp(let text), .answerText(_, let text): text
+            case .stop, .answer, .dismiss, .setModel, .setThinking, .fork, .close: nil
             }
         }
     }
@@ -298,7 +452,9 @@ extension Live.Snapshot {
     public var offer: Offer {
         let session = session
         if session.can.isEmpty { return .none("View only: this device can watch, not send.") }
-        if session.state == "detached" { return .none("etd hears nothing from it now. Open the terminal to type to it.") }
+        if session.state == "detached" {
+            return .none(session.managed == nil ? "etd hears nothing from it now. Open the terminal to type to it." : "etd hears nothing from it now.")
+        }
         if working {
             let steer = session.can(.steer), queue = session.can(.followUp)
             return steer || queue ? .busy(steer: steer, queue: queue) : .none("It works. Send when it is done.")
@@ -311,9 +467,10 @@ extension Live.Snapshot {
 
     /// What Stop does to what waits.
     public var stopNote: String {
-        pending
+        guard pending else { return "Stop ends the current run." }
+        return session.managed == nil
             ? "Stop ends the current run. What waits in its queue is not sent: it goes back into the editor of its terminal."
-            : "Stop ends the current run."
+            : "Stop ends the current run and closes its dialogs. What waits in its queue is dropped, unsent."
     }
 
     /// "52k of 200k tokens (26%)".
@@ -514,6 +671,10 @@ extension Live {
         case "answered": "Someone answered first, on another device or in the terminal."
         case "bad_choice": "That choice is not one of the question's."
         case "withheld": "The session is not recorded, so it takes no answer from here."
+        case "no_model": "Pi does not offer that model now. Nothing changed."
+        case "no_level": "That model has no such thinking level. Nothing changed."
+        case "no_entry": "That message is not on the branch Pi is at now. Nothing was forked."
+        case "cancelled": "Pi cancelled it. Nothing changed."
         case let why?: "Refused: \(why)."
         case nil: "Refused."
         }
@@ -628,13 +789,14 @@ extension Live.Snapshot {
 
 extension Live.Snapshot: Decodable {
     private enum Keys: String, CodingKey {
-        case machine, instance, generation, agent, pid, cwd, can, withheld, view
+        case machine, instance, generation, agent, pid, cwd, can, withheld, view, managed, source
         case sessionId = "session_id"
     }
 
     private struct View: Decodable {
         let status: String
         let aborted: Bool
+        let failed: String?
         let mm_session: String
         let leaf: String?
         let model: String?
@@ -646,6 +808,12 @@ extension Live.Snapshot: Decodable {
         let tools: [Live.Tool]
         let questions: [Live.Question]
         let commands: [Live.Command]
+        let thinking: String?
+        let levels: [String]?
+        let models: [Live.Model]?
+        let forks: [Live.ForkPoint]?
+        let total: Live.Total?
+        let notice: Live.Notice?
     }
 
     public init(from decoder: any Decoder) throws {
@@ -661,10 +829,71 @@ extension Live.Snapshot: Decodable {
                                   agent: try c.decode(String.self, forKey: .agent), pid: try c.decode(UInt32.self, forKey: .pid),
                                   mmSession: view.mm_session, sessionId: try c.decode(String.self, forKey: .sessionId),
                                   state: state, can: try c.decode([String].self, forKey: .can),
-                                  withheld: try c.decode(Bool.self, forKey: .withheld)),
-            cwd: try c.decode(String.self, forKey: .cwd), aborted: view.aborted, leaf: view.leaf, model: view.model,
+                                  withheld: try c.decode(Bool.self, forKey: .withheld),
+                                  managed: try c.decodeIfPresent(String.self, forKey: .managed)),
+            cwd: try c.decode(String.self, forKey: .cwd), aborted: view.aborted, failed: view.failed,
+            source: try c.decodeIfPresent(Live.Source.self, forKey: .source), leaf: view.leaf, model: view.model,
             context: view.context, window: view.window, pending: view.pending, dialog: view.dialog, text: view.text,
-            tools: view.tools, questions: view.questions, commands: view.commands)
+            tools: view.tools, questions: view.questions, commands: view.commands, thinking: view.thinking,
+            levels: view.levels ?? [], models: view.models ?? [], forks: view.forks ?? [], total: view.total, notice: view.notice)
+    }
+}
+
+extension Live.Session: Decodable {
+    private enum Keys: String, CodingKey {
+        case instance, generation, agent, pid, state, can, withheld, managed
+        case mmSession = "mm_session"
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        self.init(instance: try c.decode(String.self, forKey: .instance), generation: try c.decode(UInt64.self, forKey: .generation),
+                  agent: try c.decode(String.self, forKey: .agent), pid: try c.decode(UInt32.self, forKey: .pid),
+                  mmSession: try c.decode(String.self, forKey: .mmSession), sessionId: try c.decode(String.self, forKey: .sessionId),
+                  state: try c.decode(String.self, forKey: .state), can: try c.decode([String].self, forKey: .can),
+                  withheld: try c.decode(Bool.self, forKey: .withheld), managed: try c.decodeIfPresent(String.self, forKey: .managed))
+    }
+}
+
+extension Live.Model: Decodable {}
+extension Live.ForkPoint: Decodable {}
+extension Live.Input: Decodable {}
+
+extension Live.Total: Decodable {
+    private enum Keys: String, CodingKey {
+        case input, output
+        case cacheRead = "cache_read"
+        case cacheWrite = "cache_write"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        self.init(input: try c.decode(UInt64.self, forKey: .input), output: try c.decode(UInt64.self, forKey: .output),
+                  cacheRead: try c.decode(UInt64.self, forKey: .cacheRead), cacheWrite: try c.decode(UInt64.self, forKey: .cacheWrite))
+    }
+}
+
+extension Live.Notice: Decodable {
+    private enum Keys: String, CodingKey { case level, text, at }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        self.init(level: try c.decode(String.self, forKey: .level), text: try c.decode(String.self, forKey: .text),
+                  at: date(ms: try c.decode(UInt64.self, forKey: .at)))
+    }
+}
+
+extension Live.Source: Decodable {
+    private enum Keys: String, CodingKey {
+        case entry, leaf
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        self.init(sessionId: try c.decode(String.self, forKey: .sessionId), entry: try c.decodeIfPresent(String.self, forKey: .entry),
+                  leaf: try c.decodeIfPresent(String.self, forKey: .leaf))
     }
 }
 
@@ -685,13 +914,14 @@ extension Live.Tool: Decodable {
 }
 
 extension Live.Question: Decodable {
-    private enum Keys: String, CodingKey { case id, origin, title, text, choices, expires }
+    private enum Keys: String, CodingKey { case id, origin, title, text, choices, input, expires }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         self.init(id: try c.decode(String.self, forKey: .id), origin: try c.decode(String.self, forKey: .origin),
                   title: try c.decode(String.self, forKey: .title), text: try c.decodeIfPresent(String.self, forKey: .text),
-                  choices: try c.decode([String].self, forKey: .choices), expires: date(ms: try c.decode(UInt64.self, forKey: .expires)))
+                  choices: try c.decode([String].self, forKey: .choices), input: try c.decodeIfPresent(Live.Input.self, forKey: .input),
+                  expires: date(ms: try c.decode(UInt64.self, forKey: .expires)))
     }
 }
 

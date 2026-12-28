@@ -21,6 +21,8 @@ struct MainWindow: View {
     @State private var renaming: SessionRef?
     @State private var newName = ""
     @State private var ending: SessionRef?
+    /// A managed session to close (plans/012).
+    @State private var closing: SessionRef?
     @State private var moving: MoveTarget?
     @State private var nicknaming: NicknameTarget?
     @State private var columns: NavigationSplitViewVisibility = .all
@@ -72,6 +74,11 @@ struct MainWindow: View {
         } message: {
             Text("This stops the program in \(ending?.name ?? "the session") on \(ending?.machine ?? "its machine").")
         }
+        .confirmationDialog("Close this managed Pi?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
+            Button("Close", role: .destructive) { if let ref = closing { fleet.closeManaged(machine: ref.machine, name: ref.name) } }
+        } message: {
+            Text(ManagedWords.close)
+        }
         .overlay(alignment: .bottom) {
             if let notice = fleet.notice {
                 Text(notice)
@@ -111,7 +118,8 @@ struct MainWindow: View {
 
     private var subtitle: String {
         guard let selection else { return fleet.phase == .ready ? fleet.feed.headline : "" }
-        return row?.place ?? Nicknames.shared.machine(selection.machine)
+        let place = row?.place ?? Nicknames.shared.machine(selection.machine)
+        return Live.isManaged(selection.name) ? place + " · managed, no terminal" : place
     }
 
     @ViewBuilder private var detail: some View {
@@ -160,7 +168,9 @@ struct MainWindow: View {
             newName = ref.name
             renaming = ref
         case .move: moving = MoveTarget(machine: ref.machine, name: ref.name)
-        case .end: ending = ref
+        // A managed session has no terminal to end: it closes (plans/012).
+        case .end: if Live.isManaged(ref.name) { closing = ref } else { ending = ref }
+        case .close: closing = ref
         }
     }
 
@@ -175,7 +185,8 @@ struct MainWindow: View {
     private func step(_ by: Int) {
         let order = (walk?.at == selection ? walk?.order : nil)
             ?? fleet.feed.listed(by: byMachine ? fleet.machines : nil).map(SessionRef.init)
-        let all = order.filter { fleet.info(for: $0) != nil }
+        // A managed Pi has no manymux session, but a page (plans/012).
+        let all = order.filter { fleet.info(for: $0) != nil || Live.isManaged($0.name) }
         guard !all.isEmpty else { return }
         let i = selection.flatMap { all.firstIndex(of: $0) } ?? (by > 0 ? -1 : 0)
         let next = all[(i + by + all.count) % all.count]
@@ -185,7 +196,7 @@ struct MainWindow: View {
 }
 
 /// What the menu of a session asks its window for.
-enum SessionAction { case page, message, rename, renameOnMachine, move, end }
+enum SessionAction { case page, message, rename, renameOnMachine, move, end, close }
 
 /// What the menus act on: the front window's selection and sheets.
 struct WindowActions {
@@ -281,7 +292,7 @@ struct TerminalScreen<NewAgent: View>: View {
                 Color(nsColor: Theme.background)
                 if let visit {
                     // It stays under the page: attached, and at the right size.
-                    if visit.hasTerminal {
+                    if visit.hasTerminal, !visit.isManaged {
                         TerminalPane(visit: visit, takesKeys: !reading)
                             // Another terminal needs its own container.
                             .id(ObjectIdentifier(visit.terminal))
@@ -296,7 +307,14 @@ struct TerminalScreen<NewAgent: View>: View {
                             }
                             .transition(.opacity)
                     }
-                    if visit.hasTerminal {
+                    if visit.isManaged {
+                        // No terminal under its page (plans/012).
+                        if !reading {
+                            let ref = visit.page
+                            let newest = fleet.logbook.newest(machine: ref.machine, mmSession: ref.name)
+                            ManagedNoPage(row: visit.row, openLogbook: newest.map { session in { fleet.openTranscript(session.key, of: ref.name) } })
+                        }
+                    } else if visit.hasTerminal {
                         overlay(for: visit.terminal, reading: reading)
                     } else if !reading {
                         Banner(text: "Another window shows this terminal", button: "Show Here") { visit.takeTerminal() }
@@ -309,7 +327,7 @@ struct TerminalScreen<NewAgent: View>: View {
             if let visit { InputBar(visit: visit, voice: voice) }
         }
         .toolbar {
-            if let visit, visit.transcript != nil {
+            if let visit, visit.transcript != nil, !visit.isManaged {
                 ToolbarItem(placement: .primaryAction) {
                     Button { withAnimation(.snappy) { visit.toggle() } } label: {
                         Label(reading ? "Show Terminal" : "Show Page", systemImage: reading ? "terminal" : "doc.plaintext")
@@ -447,7 +465,7 @@ struct ETCommands: Commands {
             let visit = actions?.selection.flatMap { fleet.terminals[$0]?.visit }
             Button(visit?.isReading == true ? "Show Terminal" : "Show Page") { actions?.act(.page) }
                 .keyboardShortcut("r")
-                .disabled(visit?.transcript == nil)
+                .disabled(visit?.transcript == nil || visit?.isManaged == true)
             Button("Open in New Window") { if let ref = actions?.selection { openWindow(value: ref) } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(actions?.selection == nil)
@@ -457,14 +475,15 @@ struct ETCommands: Commands {
                 .disabled(actions?.selection == nil)
             Button("Rename Machine…") { actions?.renameMachine() }
                 .disabled(actions?.selection == nil)
+            let managed = actions?.selection.map { Live.isManaged($0.name) } ?? false
             Button("Rename on Machine…") { actions?.act(.renameOnMachine) }
-                .disabled(actions?.selection == nil)
+                .disabled(actions?.selection == nil || managed)
             Button("Fit to Window") {
                 if let ref = actions?.selection { fleet.terminals[ref]?.fitToWindow() }
             }
-            .disabled(actions?.selection == nil)
+            .disabled(actions?.selection == nil || managed)
             Divider()
-            Button("End Session…") { actions?.act(.end) }
+            Button(managed ? "Close Managed Pi…" : "End Session…") { actions?.act(.end) }
                 .disabled(actions?.selection == nil)
             Divider()
             Button("Refresh") {

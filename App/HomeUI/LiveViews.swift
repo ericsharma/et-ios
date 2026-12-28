@@ -14,6 +14,10 @@ struct LiveAskCard: View {
     /// Opens its session (Home).
     var open: (() -> Void)?
     let answer: @MainActor (Int) async -> Void
+    /// A managed Pi's text answer, or no answer (nil): only where the
+    /// agent offers them (plans/012).
+    var answerText: (@MainActor @Sendable (String?) async -> Void)?
+    @State private var typed: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -51,6 +55,12 @@ struct LiveAskCard: View {
     @ViewBuilder private var state: some View {
         let choices = ask.question.choices
         switch ask.state {
+        case .open where ask.question.input != nil:
+            if let answerText, let input = ask.question.input {
+                textAnswer(input, answerText)
+            } else {
+                Text("It asks for a text, which only a managed Pi takes from here.").font(.footnote).foregroundStyle(.secondary)
+            }
         case .open:
             let wide = choices.count > 2 || choices.contains { $0.count > 14 }
             let layout = wide ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
@@ -66,21 +76,49 @@ struct LiveAskCard: View {
                     .tint(.orange)
                     .accessibilityLabel("Answer: \(choice)")
                 }
+                if let answerText {
+                    Button("No answer") { Task { await answerText(nil) } }
+                        .buttonStyle(.borderless).font(.footnote)
+                        .accessibilityHint("Closes the question without an answer. It never means yes.")
+                }
             }
         case .answering(let i):
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Checking it is still open, then answering “\(Self.choice(choices, i))”…")
+                Text(i < 0 ? "Checking it is still open, then answering…" : "Checking it is still open, then answering “\(Self.choice(choices, i))”…")
             }
             .font(.footnote).foregroundStyle(.secondary)
         case .answered(let i):
-            Label("You answered “\(Self.choice(choices, i))”", systemImage: "checkmark.circle.fill")
+            Label(i < 0 ? "You answered" : "You answered “\(Self.choice(choices, i))”", systemImage: "checkmark.circle.fill")
                 .font(.footnote.weight(.semibold)).foregroundStyle(.green)
         case .stale(let why):
             Label(why, systemImage: "clock.badge.xmark").font(.footnote).foregroundStyle(.secondary)
         case .uncertain(let i, let why):
-            Label("Nobody can say if “\(Self.choice(choices, i))” arrived: \(why)", systemImage: "exclamationmark.triangle")
+            Label(i < 0 ? "Nobody can say if your answer arrived: \(why)" : "Nobody can say if “\(Self.choice(choices, i))” arrived: \(why)",
+                  systemImage: "exclamationmark.triangle")
                 .font(.footnote).foregroundStyle(.orange)
+        }
+    }
+
+    /// A field with the agent's own first text, Send, and No answer.
+    private func textAnswer(_ input: Live.Input, _ send: @escaping @MainActor @Sendable (String?) async -> Void) -> some View {
+        let text = Binding(get: { typed ?? input.prefill ?? "" }, set: { typed = $0 })
+        return VStack(alignment: .leading, spacing: 8) {
+            TextField(input.placeholder ?? "Answer", text: text, axis: .vertical)
+                .lineLimit(input.lines ? 2...8 : 1...1)
+                .textFieldStyle(.roundedBorder)
+            HStack(spacing: 10) {
+                Button {
+                    let words = text.wrappedValue
+                    Task { await send(words) }
+                } label: {
+                    Text("Send").fontWeight(.semibold).frame(minHeight: CardButton.height)
+                }
+                .buttonStyle(.borderedProminent).tint(.orange)
+                Button("No answer") { Task { await send(nil) } }
+                    .buttonStyle(.borderless).font(.footnote)
+                    .accessibilityHint("Closes the question without an answer. It never means yes.")
+            }
         }
     }
 
@@ -96,8 +134,16 @@ struct LiveAskCards: View {
 
     var body: some View {
         ForEach(live.asks(machine: row.machine, name: row.name)) { ask in
-            LiveAskCard(ask: ask, from: "\(row.displayTitle) · \(row.place)", open: open) { await live.answer(ask, choice: $0) }
+            LiveAskCard(ask: ask, from: "\(row.displayTitle) · \(row.place)", open: open,
+                        answer: { await live.answer(ask, choice: $0) }, answerText: reply(ask))
         }
+    }
+
+    /// A managed Pi's text answer, or no answer.
+    private func reply(_ ask: LiveAsk) -> (@MainActor @Sendable (String?) async -> Void)? {
+        guard live.session(machine: row.machine, name: row.name)?.managed != nil else { return nil }
+        let live = live
+        return { await live.answer(ask, text: $0) }
     }
 }
 
@@ -122,23 +168,33 @@ struct LivePanel: View {
     let asks: [LiveAsk]
     let sent: [LiveOutbox.Item]
     let answer: @MainActor (LiveAsk, Int) async -> Void
-    let openTerminal: () -> Void
+    /// A managed Pi's text answer, or no answer.
+    var answerText: (@MainActor @Sendable (LiveAsk, String?) async -> Void)?
+    /// nil: there is no terminal (a managed Pi).
+    let openTerminal: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let dialog = live.dialog {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("A \(dialog) dialog waits in the terminal. Only the terminal can answer it.", systemImage: "hand.raised.fill")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
-                    Button("Open the terminal", action: openTerminal).buttonStyle(.borderedProminent)
+                    if let openTerminal {
+                        Label("A \(dialog) dialog waits in the terminal. Only the terminal can answer it.", systemImage: "hand.raised.fill")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
+                        Button("Open the terminal", action: openTerminal).buttonStyle(.borderedProminent)
+                    } else {
+                        Label("A \(dialog) dialog waits that this app cannot answer.", systemImage: "hand.raised.fill")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
+                    }
                 }
                 .padding(12)
                 .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
             }
             ForEach(asks) { ask in
-                ScrollView { LiveAskCard(ask: ask) { await answer(ask, $0) } }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: 320)
+                ScrollView {
+                    LiveAskCard(ask: ask, answer: { await answer(ask, $0) }, answerText: reply(ask))
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 320)
             }
             ForEach(sent) { SentLine(item: $0) }
             LiveStatus(live: live)
@@ -146,6 +202,12 @@ struct LivePanel: View {
         .padding(.horizontal, 12).padding(.top, 6)
         .frame(maxWidth: 784)
         .frame(maxWidth: .infinity)
+    }
+
+    /// A text answer where a managed Pi takes one.
+    private func reply(_ ask: LiveAsk) -> (@MainActor @Sendable (String?) async -> Void)? {
+        guard live.session.managed != nil, live.session.can(.answerText), let answerText else { return nil }
+        return { await answerText(ask, $0) }
     }
 }
 
@@ -187,7 +249,10 @@ private struct SentLine: View {
             case .steer: "Steering: it gets this before its next model call."
             case .followUp: "Queued next: it gets this after the current work."
             case .stop: "Stopping…"
-            case .answer: "Answer sent."
+            case .answer, .answerText: "Answer sent."
+            case .dismiss: "Closing the question…"
+            case .setModel, .setThinking, .fork: "Asked Pi."
+            case .close: "Closing…"
             }
         case .queued: item.action == .steer ? "Steering: waits for its next model call." : "Queued: waits until the current work is done."
         case .rejected(let why): "Not sent. \(why)"

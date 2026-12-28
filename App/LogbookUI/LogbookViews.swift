@@ -66,12 +66,14 @@ struct LogbookTranscriptView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if let showTerminal, let session, !session.mmSession.isEmpty {
+                    // A managed Pi has no terminal, only its page (plans/012).
+                    let managed = Live.isManaged(session.mmSession)
                     Button {
                         showTerminal(session)
                     } label: {
-                        Label("Show Terminal", systemImage: "terminal")
+                        Label(managed ? "Open Page" : "Show Terminal", systemImage: managed ? "doc.plaintext" : "terminal")
                     }
-                    .help(session.isLive ? "Show this session's terminal" : "The session has ended")
+                    .help(session.isLive ? (managed ? "Open this managed Pi's page" : "Show this session's terminal") : "The session has ended")
                     .disabled(!session.isLive)
                 }
                 if let session {
@@ -207,12 +209,21 @@ struct LogbookTranscriptView: View {
         }
     }
 
+    /// A managed Pi's fork and its original open each other (plans/012).
+    private var forkLinks: some View {
+        let list = logbook.managed[key.machine]
+        return ManagedForkLinks(source: list?.session(id: key.sessionId)?.source, forks: list?.forks(of: key.sessionId) ?? []) { id in
+            logbook.open(LogbookKey(machine: key.machine, sessionId: id))
+        }
+    }
+
     private func turns(_ transcript: LogbookTranscript) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 // Not lazy: a LazyVStack draws nothing in the headless Mac
                 // mini's offscreen window, and tool calls are folded anyway.
                 VStack(alignment: .leading, spacing: 14) {
+                    forkLinks
                     if transcript.isPartial {
                         HStack {
                             Text("\(ByteCountFormatter.string(fromByteCount: Int64(transcript.startOffset), countStyle: .file)) earlier")

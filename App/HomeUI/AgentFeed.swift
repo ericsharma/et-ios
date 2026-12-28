@@ -30,12 +30,18 @@ final class AgentFeed {
         /// Its agent's side asks the owner (a live question, plans/011): the
         /// card has it, from memory only.
         var asksLive = false
+        /// A managed session that ended (plans/012): how. Its page shows the
+        /// transcript, and Resume only on a tap.
+        var ended: String?
 
         var id: String { machine + "/" + name }
         var isAgent: Bool { profile != nil || said != nil }
         /// It waits at a permission prompt or a menu, which only the terminal
         /// has.
-        var atPrompt: Bool { group == .asks && ask == nil && !asksLive }
+        var atPrompt: Bool { group == .asks && ask == nil && !asksLive && !managed }
+        /// etd runs it with no terminal (plans/012): nothing of a terminal
+        /// is offered for it.
+        var managed: Bool { Live.isManaged(name) }
     }
 
     /// What an agent's last reply asks. `id`: that message.
@@ -101,6 +107,16 @@ final class AgentFeed {
 
     func transcriptBytes(_ key: LogbookKey) -> UInt64 { logbook.bytes(key) }
 
+    /// The Logbook has this transcript: a managed Pi's page loads it only
+    /// then (plans/012).
+    func hasTranscript(_ key: LogbookKey) -> Bool { logbook.session(key) != nil }
+
+    /// The owner said Do not record for this session.
+    func isPaused(machine: String, name: String) -> Bool { logbook.isPaused(machine: machine, mmSession: name) }
+
+    /// The git branch of the checkout a transcript works in, when known.
+    func gitBranch(_ key: LogbookKey) -> String? { logbook.session(key)?.branch }
+
     func transcriptAgent(_ key: LogbookKey) -> String? { logbook.agent(key) }
 
     /// The branch of a transcript to read: where Pi is now; nil: the last
@@ -125,7 +141,8 @@ final class AgentFeed {
 
     /// The agents a file can go to, in this order.
     var picks: [SessionPick] {
-        rows.filter { $0.isAgent && $0.group != .quiet }.map {
+        // A managed session has no prompt to type a path at (plans/012).
+        rows.filter { $0.isAgent && $0.group != .quiet && !$0.managed }.map {
             SessionPick(machine: $0.machine, name: $0.name, title: $0.displayTitle, place: $0.place)
         }
     }
@@ -237,6 +254,10 @@ final class AgentFeed {
                     active: active, attached: info.attached, profile: profile, asksLive: asksLive)
             }
         }
+        for (id, row, fact) in managedRows(newest: newest, now: now) where made[id] == nil {
+            facts.append(fact)
+            made[id] = row
+        }
         self.output = output
         let ranked = rank.order(facts, now: now).compactMap { id, group -> Row? in
             guard var row = made[id] else { return nil }
@@ -244,6 +265,58 @@ final class AgentFeed {
             return row
         }
         if ranked != rows { rows = ranked }
+    }
+
+    /// The managed sessions (plans/012), which no machine's manymux lists:
+    /// those that run, and for a while those that ended, so a restart of etd
+    /// or a crash is seen and nothing starts again by itself.
+    private func managedRows(newest: [String: LogbookSession], now: Date) -> [(String, Row, AgentFacts)] {
+        var rows: [(String, Row, AgentFacts)] = []
+        var names: Set<String> = []
+        let profile = AgentProfile.matching(command: "pi", name: "pi", title: "", verified: "pi")
+        func add(machine: String, name: String, cwd: String, live: Live.Session?, ended: Live.ManagedSession?, started: Date) {
+            let id = machine + "/" + name
+            guard names.insert(id).inserted else { return }
+            let session = newest[id]
+            let entry = session.flatMap { logbook.entry($0) }
+            let paused = logbook.isPaused(machine: machine, mmSession: name)
+            // Running: its conversation now, also before the Logbook has it.
+            let key = live.map { LogbookKey(machine: machine, sessionId: $0.sessionId) } ?? session?.key
+            let asksLive = self.live.asksOwner(machine: machine, name: name)
+            // A question its last reply ends with: only while it runs, as a
+            // prompt through etd.
+            let ask = live == nil ? nil : entry.flatMap { entry -> Ask? in
+                guard let text = entry.ask, let askID = entry.askID, !Self.answered.contains(askID), aside[id] != askID else { return nil }
+                return Ask(id: askID, text: text, yes: entry.askYes)
+            }
+            let active = session?.last ?? ended?.ended ?? started
+            let folder = (cwd as NSString).lastPathComponent
+            rows.append((id,
+                         Row(machine: machine, name: name, group: .quiet,
+                             title: AgentRank.title(task: nil, terminal: "", headline: entry?.headline, name: "Pi in \(folder)", program: "Pi"),
+                             // Not recorded: the page shows no words, but takes
+                             // a message, as there is no terminal.
+                             said: paused ? nil : entry?.said, ask: paused ? nil : ask, transcript: key,
+                             project: session.flatMap { AgentRank.project(repo: $0.repo, cwd: $0.cwd) } ?? (folder.isEmpty ? nil : folder),
+                             active: active, attached: 0, profile: profile, asksLive: asksLive, ended: live == nil ? ended?.endedNote : nil),
+                         AgentFacts(id: id, isAgent: true, working: live?.state == "busy", asked: nil, question: ask != nil || asksLive,
+                                    active: active,
+                                    opened: opened[id], bell: false)))
+        }
+        for (machine, live) in logbook.runningManaged() {
+            let known = self.live.managedSession(machine: machine, name: live.name)
+            add(machine: machine, name: live.name, cwd: known?.cwd ?? newest[machine + "/" + live.name]?.cwd ?? "", live: live, ended: nil,
+                started: known?.started ?? now)
+        }
+        for (machine, list) in logbook.managed {
+            for ended in list.sessions where !ended.running {
+                // Closed by the owner: an hour; else two days.
+                let keep: TimeInterval = ended.state == "closed" ? 3600 : 2 * 86400
+                guard now.timeIntervalSince(ended.ended ?? ended.started) < keep else { continue }
+                add(machine: machine, name: ended.name, cwd: ended.cwd, live: nil, ended: ended, started: ended.started)
+            }
+        }
+        return rows
     }
 
     // MARK: - Opened

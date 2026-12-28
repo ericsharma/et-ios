@@ -181,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let info = response.notification.request.content.userInfo
         var route = AppRoute(push: info)
         if route == nil, let machine = info["machine"] as? String, let session = info["session"] as? String,
-           AppRoute.isName(machine), AppRoute.isName(session) {
+           AppRoute.isName(machine), AppRoute.isSessionName(session) {
             route = .session(machine: machine, session: session)
         }
         guard let route else { return }

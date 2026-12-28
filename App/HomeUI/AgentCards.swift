@@ -33,6 +33,7 @@ struct HomeRow: View {
                 }
                 HStack(spacing: 6) {
                     if let profile = row.profile { AgentMark(profile: profile, size: 13) }
+                    if row.managed { ManagedBadge(ended: row.ended != nil) }
                     if let place { Text(place).lineLimit(1) }
                     let others = others ?? (here ? 0 : row.attached)
                     if others > 0 { Label("\(others)", systemImage: "person.fill") }
@@ -50,6 +51,20 @@ struct HomeRow: View {
     }
 
     private var said: String? { row.group == .asks ? row.wants : row.said }
+}
+
+/// A managed session (plans/012): etd runs it, with no terminal.
+struct ManagedBadge: View {
+    var ended = false
+
+    var body: some View {
+        Text(ended ? "Managed · ended" : "Managed")
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(Color.secondary.opacity(0.18), in: Capsule())
+            .accessibilityLabel(ended ? "Managed session, ended: no terminal" : "Managed session: no terminal")
+            .help("etd runs this Pi without a terminal. Its page is all there is.")
+    }
 }
 
 /// Orange waits, green works, blue finished; a ring for what is read.

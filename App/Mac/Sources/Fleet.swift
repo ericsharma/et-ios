@@ -736,6 +736,12 @@ final class Fleet: AgentDesk {
     /// In the front window.
     func show(machine: String, name: String) { requestedRef = SessionRef(machine: machine, name: name) }
 
+    /// In the Logbook window.
+    func openTranscript(_ key: LogbookKey, of name: String) {
+        logbook.open(key)
+        AppDelegate.openWindow?(id: "logbook")
+    }
+
     /// Who else has it open: not this app.
     func others(_ row: AgentFeed.Row) -> Int {
         max(0, row.attached - (terminals[SessionRef(row)]?.isAttached == true ? 1 : 0))
@@ -799,6 +805,9 @@ final class Fleet: AgentDesk {
     }
 
     func reattach(_ terminal: SessionTerminal) {
+        // A managed session has no manymux session: attaching to its name
+        // could make one (plans/012).
+        guard !Live.isManaged(terminal.ref.name) else { return }
         do {
             let (host, machine) = try route(terminal.ref.machine)
             terminal.attach(host: host, machine: machine)
@@ -844,7 +853,7 @@ final class Fleet: AgentDesk {
 
     func rename(_ ref: SessionRef, to newName: String) {
         let newName = Manymux.sessionName(newName)
-        guard !newName.isEmpty, newName != ref.name else { return }
+        guard !newName.isEmpty, newName != ref.name, !Live.isManaged(ref.name) else { return }
         if let terminal = terminals[ref], terminal.isAttached {
             terminal.rename(to: newName)
             return
@@ -862,6 +871,8 @@ final class Fleet: AgentDesk {
     }
 
     func end(_ ref: SessionRef) {
+        // A managed session is no manymux session (plans/012).
+        guard !Live.isManaged(ref.name) else { return closeManaged(machine: ref.machine, name: ref.name) }
         Task {
             do {
                 let (host, api) = try route(ref.machine)

@@ -30,6 +30,11 @@ struct StartSheet: View {
     /// The agent of the last start.
     @AppStorage(StartSheet.agentKey) private var agent = "claude"
     @AppStorage(SkipPermissionsToggle.key) private var asking = ""
+    /// Pi runs managed, with no terminal: the owner's choice for this start
+    /// only (plans/012).
+    @State private var managed = false
+    /// The project's own .pi settings and extensions load (managed only).
+    @State private var trustProject = false
 
     static let agentKey = "start.agent"
     /// So many projects before "more".
@@ -78,9 +83,22 @@ struct StartSheet: View {
                 keepProject()
             }
             .task(id: place?.machine) {
-                if let machine = place?.machine { _ = await agents?.loadInstalled(on: machine) }
+                if let machine = place?.machine {
+                    _ = await agents?.loadInstalled(on: machine)
+                    await desk.feed.live.reload(machine)
+                }
             }
     }
+
+    /// Where the project's machine stands on managed Pi; nil: its etd has
+    /// none, and the choice is not shown.
+    private var managedInfo: Live.Managed? {
+        guard profile?.id == "pi", let place else { return nil }
+        return desk.feed.live.managed(on: place.machine)
+    }
+
+    /// It starts managed: chosen, and the machine can.
+    private var startsManaged: Bool { managed && managedInfo?.ready == true }
 
     #if os(iOS)
     private var sheet: some View {
@@ -133,9 +151,10 @@ struct StartSheet: View {
             projectSection
             Section {
                 agentRow
-                if let profile { SkipPermissionsToggle(agent: profile.id) }
+                if let profile, !startsManaged { SkipPermissionsToggle(agent: profile.id) }
                 machineRow
             }
+            if let managedInfo { managedSection(managedInfo) }
             Section { other() }
         }
         .toolbar {
@@ -247,6 +266,33 @@ struct StartSheet: View {
         }
     }
 
+    // MARK: - Managed Pi (plans/012)
+
+    /// In a terminal, as always, or managed: the owner picks it each time.
+    private func managedSection(_ info: Live.Managed) -> some View {
+        Section {
+            Picker("Run Pi", selection: $managed) {
+                Text("In a terminal").tag(false)
+                Text("Managed, no terminal").tag(true)
+            }
+            .disabled(!info.ready)
+            if managed, info.ready {
+                Toggle(isOn: $trustProject) {
+                    Text("Load the project's Pi settings")
+                    Text("Its .pi extensions run as programs on \(Nicknames.shared.machine(place?.machine ?? "")).")
+                }
+            }
+        } footer: {
+            if let why = info.whyNot(on: Nicknames.shared.machine(place?.machine ?? "")) {
+                Text(why)
+            } else if managed {
+                Text("etd runs Pi without a terminal, with your Pi login on \(Nicknames.shared.machine(place?.machine ?? "")): the app gets model names only. Its page is all there is: choose the model, fork and answer there. Leave the message empty to choose a model first.")
+            } else {
+                Text("Managed: etd runs Pi without a terminal, and the app can choose its model and fork it.")
+            }
+        }
+    }
+
     // MARK: - Start
 
     /// While it listens, the dictation ends first. After an error the sheet
@@ -257,6 +303,19 @@ struct StartSheet: View {
         defer { starting = false }
         prompt.mention = profile.mention
         await prompt.finish()
+        if startsManaged {
+            switch await desk.startManaged(on: place.machine, folder: place.folder, prompt: prompt.text, trustProject: trustProject) {
+            case .success(let name):
+                opened(place.machine, name)
+                store.didStart(project, on: place.machine)
+                agent = profile.id
+                prompt.text = ""
+                dismiss()
+            case .failure(let error):
+                self.error = desk.startFailed(error, prompt)
+            }
+            return
+        }
         do {
             let command = AgentLaunch.command(agent: profile.id, launch: profile.launch, prompt: prompt.text,
                                               skipPermissions: SkipPermissionsToggle.skips(profile.id, asking: asking))

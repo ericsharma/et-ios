@@ -193,6 +193,26 @@ final class IrohHost: @unchecked Sendable {
         try await mapped { try await host.liveSessions()?.map(Live.Session.init) }
     }
 
+    /// The agents etd there can start without a terminal, and those it
+    /// started (etd 007, plans/012). nil: the etd there is too old for it.
+    /// Only a look: it starts nothing.
+    func liveManaged() async throws -> Live.Managed? {
+        try await mapped { try await host.liveManaged().map(Live.Managed.init) }
+    }
+
+    /// Starts an agent without a terminal, or goes on with one that ended:
+    /// on the owner's tap only, never for a link or a restore. The same
+    /// `start.id` again is the same start.
+    func liveStart(_ start: Live.Start) async throws -> Live.Session {
+        do {
+            return Live.Session(try await host.liveStart(start: LiveStart(id: start.id, agent: start.agent, cwd: start.cwd,
+                                                                          model: start.model, trustProject: start.trustProject,
+                                                                          resume: start.resume)))
+        } catch {
+            throw Self.live(error)
+        }
+    }
+
     /// One session as it is now.
     func liveSnapshot(_ instance: String) async throws -> Live.Snapshot {
         do {
@@ -221,6 +241,12 @@ final class IrohHost: @unchecked Sendable {
         case .followUp(let text): .followUp(text: text)
         case .stop: .stop
         case .answer(let question, let choice): .answer(question: question, choice: UInt32(max(0, choice)))
+        case .answerText(let question, let text): .answerText(question: question, text: text)
+        case .dismiss(let question): .dismiss(question: question)
+        case .setModel(let model): .setModel(model: model)
+        case .setThinking(let level): .setThinking(level: level)
+        case .fork(let entry): .fork(entry: entry)
+        case .close: .close
         }
         do {
             return Live.Command(try await host.liveCommand(instance: instance, generation: generation, id: id, command: command,
@@ -584,7 +610,22 @@ private func date(ms: UInt64) -> Date { Date(timeIntervalSince1970: Double(ms) /
 extension Live.Session {
     fileprivate init(_ s: LiveSession) {
         self.init(instance: s.instance, generation: s.generation, agent: s.agent, pid: s.pid, mmSession: s.mmSession,
-                  sessionId: s.sessionId, state: s.state, can: s.can, withheld: s.withheld)
+                  sessionId: s.sessionId, state: s.state, can: s.can, withheld: s.withheld, managed: s.managed)
+    }
+}
+
+extension Live.Source {
+    fileprivate init(_ s: LiveSource) { self.init(sessionId: s.sessionId, entry: s.entry, leaf: s.leaf) }
+}
+
+extension Live.Managed {
+    fileprivate init(_ m: LiveManaged) {
+        self.init(agent: m.agent, ready: m.ready, why: m.why, sessions: m.sessions.map {
+            Live.ManagedSession(name: $0.name, sessionId: $0.sessionId, cwd: $0.cwd, source: $0.source.map(Live.Source.init),
+                                leaf: $0.leaf, state: $0.state, instance: $0.instance, resumable: $0.resumable,
+                                trustProject: $0.trustProject, started: Date(timeIntervalSince1970: Double($0.started)),
+                                ended: $0.ended.map { Date(timeIntervalSince1970: Double($0)) })
+        })
     }
 }
 
@@ -597,7 +638,8 @@ extension Live.Command {
 extension Live.Snapshot {
     fileprivate init(_ s: LiveSnapshot) {
         self.init(
-            machine: s.machine, session: Live.Session(s.session), cwd: s.cwd, aborted: s.aborted, leaf: s.leaf, model: s.model,
+            machine: s.machine, session: Live.Session(s.session), cwd: s.cwd, aborted: s.aborted, failed: s.failed,
+            source: s.source.map(Live.Source.init), leaf: s.leaf, model: s.model,
             context: s.context, window: s.window, pending: s.pending, dialog: s.dialog,
             text: s.text.map { Live.Text(id: $0.id, text: $0.text, skipped: $0.skipped, done: $0.done, entry: $0.entry) },
             tools: s.tools.map {
@@ -606,9 +648,14 @@ extension Live.Snapshot {
             },
             questions: s.questions.map {
                 Live.Question(id: $0.id, origin: $0.origin, title: $0.title, text: $0.text, choices: $0.choices,
+                              input: $0.input.map { Live.Input(placeholder: $0.placeholder, prefill: $0.prefill, lines: $0.lines) },
                               expires: date(ms: $0.expires))
             },
-            commands: s.commands.map(Live.Command.init))
+            commands: s.commands.map(Live.Command.init), thinking: s.thinking, levels: s.levels,
+            models: s.models.map { Live.Model(id: $0.id, name: $0.name, provider: $0.provider, window: $0.window) },
+            forks: s.forks.map { Live.ForkPoint(entry: $0.entry, text: $0.text) },
+            total: s.total.map { Live.Total(input: $0.input, output: $0.output, cacheRead: $0.cacheRead, cacheWrite: $0.cacheWrite) },
+            notice: s.notice.map { Live.Notice(level: $0.level, text: $0.text, at: date(ms: $0.at)) })
     }
 }
 

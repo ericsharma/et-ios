@@ -30,6 +30,9 @@ import Foundation
     func newsInSession() async
     func flash(_ text: String)
     func show(machine: String, name: String)
+    /// Opens one transcript of a session in the Logbook: a fork's original,
+    /// or the fork of an original (plans/012).
+    func openTranscript(_ key: LogbookKey, of name: String)
 }
 
 extension AgentDesk {
@@ -54,6 +57,9 @@ extension AgentDesk {
     func answer(_ row: AgentFeed.Row, _ ask: AgentFeed.Ask, with text: String, keep: Bool = false) async -> AnswerResult {
         let result = if let session = feed.live.session(machine: row.machine, name: row.name) {
             await answerLive(row, session, text)
+        } else if row.managed {
+            // No terminal to type it into (plans/012).
+            AnswerResult.failed("\(row.displayTitle) has ended. Nothing was sent.")
         } else {
             await answer(machine: row.machine, name: row.name, askID: ask.id, text: text)
         }
@@ -142,12 +148,91 @@ extension AgentDesk {
         return nil
     }
 
+    // MARK: - Managed sessions (plans/012)
+
+    /// Ends a managed session from its menu or page, after the owner said so.
+    func closeManaged(machine: String, name: String) {
+        guard let session = feed.live.session(machine: machine, name: name) else { return flash("It has ended already.") }
+        let live = feed.live
+        Task {
+            switch await live.close(session, on: machine) {
+            case .answered(let command):
+                switch LiveOutbox.status(command) {
+                case .rejected(let why): flash(why)
+                case .uncertain(let why): flash("Nobody can say if it closed: \(why)")
+                default: flash("Closed. Its conversation stays in the Logbook.")
+                }
+            case .failed(let failure): flash(failure.message)
+            case .uncertain(let why): flash("Nobody can say if it closed: \(why)")
+            }
+            rerank()
+        }
+    }
+
+    /// Starts a managed Pi from the + sheet, then gives it the first message
+    /// once. A message that may not have arrived stays under its page, never
+    /// sent again by itself. Returns its name; nil: nothing started (why in
+    /// `failure`).
+    func startManaged(on machine: String, folder: String, prompt: String, trustProject: Bool) async -> Result<String, ManagedStartError> {
+        switch await feed.live.start(on: machine, folder: folder, trustProject: trustProject) {
+        case .refused(let why):
+            return .failure(ManagedStartError(message: why))
+        case .uncertain(let why):
+            return .failure(ManagedStartError(message: "Nobody can say if it started (\(why)). Look at Home before you start another one."))
+        case .started(let session):
+            rerank()
+            let text = ReplyDraft.outgoing(prompt)
+            guard !text.isEmpty else { return .success(session.name) }
+            let page = PageName(machine: machine, name: session.name)
+            let sent = await feed.live.send(.prompt(text), to: session, on: machine)
+            switch sent {
+            case .answered(let command) where command.state != "refused" && command.state != "unknown":
+                break
+            default:
+                // Under its page, to look at and send by hand.
+                reader.write(prompt, to: page)
+                flash("It started, but your message may not have arrived. It is under its page: look before you send it.")
+            }
+            return .success(session.name)
+        }
+    }
+
+    /// Goes on with a managed conversation that ended, in a new Pi: only on
+    /// the owner's tap. Nothing is sent to it.
+    func resumeManaged(machine: String, sessionId: String) async -> String? {
+        switch await feed.live.start(on: machine, folder: nil, resume: sessionId) {
+        case .started(let session):
+            rerank()
+            flash("Resumed. Nothing was sent to it.")
+            return session.name
+        case .refused(let why):
+            flash(why)
+        case .uncertain(let why):
+            flash("Nobody can say if it resumed (\(why)). Look at Home before you try again.")
+        }
+        return nil
+    }
+
     // MARK: - Pages
 
     func page(_ key: LogbookKey) -> ReadPage {
         reader.page(key, agent: feed.transcriptAgent(key), archive: { [weak self] in self?.archiveHost() },
                     log: { [weak self] in self?.log.add($0) })
     }
+}
+
+/// Why a managed Pi did not start, for the + sheet.
+struct ManagedStartError: Error, LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+/// A page by its name only: the field of a session that has no page on
+/// the screen yet.
+struct PageName: PageSession {
+    let machine: String
+    let name: String
+    var pageID: String { machine + "/" + name }
 }
 
 /// A session behind its page (docs/PLAN-focus.md §3.3): the iPhone's
@@ -184,6 +269,15 @@ extension PageHost {
     /// The message being written.
     var draft: String { desk.reader.draft(of: page) }
 
+    /// A managed session (plans/012): there is no terminal under the page,
+    /// also when the list does not have it any more (an old link).
+    var isManaged: Bool {
+        row?.managed ?? page.pageID.split(separator: "/", maxSplits: 1).last.map { Live.isManaged(String($0)) } ?? false
+    }
+
+    /// A terminal can be opened under the page.
+    var hasTerminalBelow: Bool { !isManaged }
+
     // MARK: - Live (plans/011)
 
     /// The agent here reports live: what the owner writes goes to it as a
@@ -198,7 +292,7 @@ extension PageHost {
 
     /// Esc: stops a live agent through etd, else Esc to the terminal.
     func interrupt() {
-        guard let live else { return stop() }
+        guard let live else { return isManaged ? () : stop() }
         guard live.stops else { return }
         stopLive()
     }
@@ -208,13 +302,16 @@ extension PageHost {
     func stopLive() {
         guard let row, let session = liveSession else { return }
         let note = live?.pending == true || desk.feed.live.outbox(machine: row.machine, name: row.name)?.queued ?? 0 > 0
+        let queue = session.managed == nil
+            ? "Stopping. What waited in its queue goes back into the editor of its terminal, unsent."
+            : "Stopping. What waited in its queue is dropped, unsent."
         Task {
             switch await desk.feed.live.send(.stop, to: session, on: row.machine) {
             case .answered(let command):
                 switch LiveOutbox.status(command) {
                 case .rejected(let why): desk.flash(why)
                 case .uncertain(let why): desk.flash("Nobody can say if it stopped: \(why)")
-                default: desk.flash(note ? "Stopping. What waited in its queue goes back into the editor of its terminal, unsent." : "Stopping.")
+                default: desk.flash(note ? queue : "Stopping.")
                 }
             case .failed(let failure): desk.flash(failure.message)
             case .uncertain(let why): desk.flash("Nobody can say if it stopped: \(why)")
@@ -279,7 +376,7 @@ extension PageHost {
 
     /// Return: sends the message, or an empty line to the agent.
     func enter(_ transcript: LogbookKey) {
-        if liveSession != nil {
+        if liveSession != nil || isManaged {
             // An empty line to a live agent is nothing: it could pick an item
             // of a menu in its terminal.
             if !draft.isEmpty { send(transcript) }
@@ -300,6 +397,8 @@ extension PageHost {
             if let order = liveOrder() { sendLive(order, transcript) }
             return
         }
+        // No terminal to type it into: it waits in the field (plans/012).
+        guard !isManaged else { return desk.flash("This managed Pi does not run now. Nothing was sent: resume it first.") }
         guard !showsMenu else { return desk.flash("A menu is open in the terminal. Nothing was sent.") }
         // Never to another conversation or branch than it was written for
         // without a look: the next Send sends it here.
@@ -320,6 +419,7 @@ extension PageHost {
             if let order = liveOrder() { sendLive(order, transcript, again: true) }
             return
         }
+        guard !isManaged else { return desk.flash("This managed Pi does not run now. Nothing was sent: resume it first.") }
         guard !showsMenu else { return desk.flash("A menu is open in the terminal. Nothing was sent.") }
         if desk.reader.field(of: page).moved {
             desk.reader.change(page) { $0.confirmMove() }

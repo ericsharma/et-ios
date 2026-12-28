@@ -15,6 +15,9 @@ struct ReadView<Host: PageHost>: View {
     /// new text came.
     @State private var follows = true
     @FocusState private var writing: Bool
+    /// A fork from one of the owner's messages, before the owner says yes
+    /// (plans/012).
+    @State private var forkAsk: ForkAsk?
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     /// The Return that submits now is one with Shift or Option.
@@ -55,6 +58,76 @@ struct ReadView<Host: PageHost>: View {
         let instance: String
     }
 
+    private struct ForkAsk: Identifiable {
+        let id: String
+        let plan: Live.ForkPlan
+    }
+
+    /// The session's name, also without a row (an old link).
+    private var name: String { row?.name ?? String(host.page.pageID.split(separator: "/", maxSplits: 1).last ?? "") }
+
+    /// Why a managed Pi's conversation is not loaded: the Logbook does not
+    /// have it yet, or the owner said Do not record (plans/012). nil: it is.
+    private var noTranscript: (title: String, text: String)? {
+        guard host.isManaged else { return nil }
+        let feed = host.desk.feed
+        if feed.isPaused(machine: key.machine, name: name) {
+            return ("Not recorded", "You said Do not record for this session, so its words are not shown here. You can still write to it.")
+        }
+        if !feed.hasTranscript(key) {
+            return ("New conversation", "Your next message starts it. The page shows the conversation once the Logbook has it.")
+        }
+        return nil
+    }
+
+    /// A fork from the owner's message `turn`: offered where Pi can fork
+    /// from it, and, while the page shows another branch, to say why not.
+    private func forkPlan(_ turn: ReadTurn) -> Live.ForkPlan? {
+        guard let live = host.live, live.session.managed != nil, live.session.can(.fork),
+              case .owner(let text)? = turn.prompt else { return nil }
+        let at = live.forks.firstIndex { $0.entry == turn.id }
+        let elsewhere = !read.transcript.onBranch
+        guard at != nil || elsewhere else { return nil }
+        let before = live.forks.prefix(at ?? 0).map { Live.OwnerMessage(entry: $0.entry, text: $0.text) }
+        return live.forkPlan(at: Live.OwnerMessage(entry: turn.id, text: text), before: before,
+                             pageLeaf: elsewhere ? read.transcript.branch ?? "" : nil, branch: host.desk.feed.gitBranch(key))
+    }
+
+    /// Goes on in a copy of the conversation once Pi says it did; then the
+    /// message is in the field, to change and send by hand. Nothing else.
+    private func fork(_ preview: Live.ForkPreview) async {
+        guard let row, let session = host.liveSession else { return }
+        let desk = host.desk, page = host.page, live = desk.feed.live
+        var setting = await live.change(.fork(entry: preview.entry), of: session, on: row.machine)
+        // Sent, not done yet: Pi's word comes in the feed.
+        for _ in 0..<30 where setting.status == .asking {
+            try? await Task.sleep(for: .seconds(1))
+            setting = live.setting(machine: row.machine, name: row.name) ?? setting
+        }
+        guard setting.status == .done else { return }
+        live.forgetSetting(of: session)
+        // The page goes to the fork first, so the field is for it.
+        await live.reload(row.machine)
+        desk.rerank()
+        desk.reader.change(page) {
+            $0.confirmMove()
+            $0.text = MessageDraft.adding(preview.draft, to: $0.text)
+        }
+        desk.flash("Forked. The original stays as it was. Your message is in the field: change it, then send it.")
+    }
+
+    /// Where this conversation came from, and where it went on.
+    @ViewBuilder private var forkLinks: some View {
+        let list = host.desk.feed.live.managed(on: key.machine)
+        let source = host.live?.source ?? list?.session(id: key.sessionId)?.source
+        let forks = list?.forks(of: key.sessionId) ?? []
+        if source != nil || !forks.isEmpty {
+            ManagedForkLinks(source: source, forks: forks) { id in
+                host.desk.openTranscript(LogbookKey(machine: key.machine, sessionId: id), of: name)
+            }
+        }
+    }
+
     /// The reply as it is written, until the transcript has it.
     private var liveReply: Live.Text? {
         guard !read.cleared, let live = host.live else { return nil }
@@ -69,9 +142,14 @@ struct ReadView<Host: PageHost>: View {
                 // Not lazy: the heights are known, so it opens at the right
                 // place. Only the last turns are here.
                 VStack(alignment: .leading, spacing: 22) {
-                    if !read.cleared {
+                    if host.isManaged { forkLinks }
+                    // Not loaded: none of a session that is not recorded.
+                    if !read.cleared, noTranscript == nil {
                         if read.hasEarlier, !read.turns.isEmpty { earlier }
-                        ForEach(read.turns) { ReadTurnView(turn: $0) }
+                        ForEach(read.turns) { turn in
+                            let plan = forkPlan(turn)
+                            ReadTurnView(turn: turn, fork: plan.map { plan in { forkAsk = ForkAsk(id: turn.id, plan: plan) } })
+                        }
                     }
                     if let pending = read.pending { PromptBox(text: pending, time: nil).opacity(0.6) }
                     if let liveReply { LiveReplyView(text: liveReply) }
@@ -127,13 +205,26 @@ struct ReadView<Host: PageHost>: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 unsentNotice
+                if let live = host.live, live.session.managed != nil { managedBar(live) }
                 if let live = host.live, let row { livePanel(live, row) }
-                // View only: it can watch, not send.
-                if host.connected, host.takesText, host.live?.session.can.isEmpty != true { message }
+                if host.isManaged, host.liveSession == nil {
+                    // It does not run: Resume, on a tap only (plans/012).
+                    endedBar
+                } else if host.connected, host.takesText, host.live?.session.can.isEmpty != true {
+                    // View only: it can watch, not send.
+                    message
+                }
             }
             .background(Color(Theme.background))
         }
-        .overlay { if read.turns.isEmpty || read.cleared { empty } }
+        .overlay { if read.turns.isEmpty || read.cleared || noTranscript != nil { empty } }
+        .sheet(item: $forkAsk) { ask in
+            ForkSheet(plan: ask.plan) { await fork($0) }
+        }
+        // An ended managed Pi: whether it can be resumed.
+        .task(id: host.isManaged && host.liveSession == nil) {
+            if host.isManaged, host.liveSession == nil { await host.desk.feed.live.reload(key.machine) }
+        }
         .background(Color(Theme.background))
         #if os(macOS)
         // View → Bigger and Smaller are for the page too.
@@ -160,8 +251,9 @@ struct ReadView<Host: PageHost>: View {
             while !Task.isCancelled {
                 let shows = host.showsMenu
                 if shows != menu { withAnimation { menu = shows } }
-                // Starts it, and again if the archive closed the stream.
-                if seconds % 5 == 0 { read.transcript.resume(size: host.desk.feed.transcriptBytes(key)) }
+                // Starts it, and again if the archive closed the stream. Not
+                // a managed Pi's that the Logbook does not have or record.
+                if seconds % 5 == 0, noTranscript == nil { read.transcript.resume(size: host.desk.feed.transcriptBytes(key)) }
                 seconds += 1
                 if seconds % (read.cleared ? 3 : 10) == 0 { await host.desk.newsInSession() }
                 try? await Task.sleep(for: .seconds(1))
@@ -211,7 +303,7 @@ struct ReadView<Host: PageHost>: View {
     @ViewBuilder private var footer: some View {
         // A live agent's dialog, questions and tools are over the field.
         let live = host.live
-        if live == nil, menu || row?.atPrompt == true {
+        if live == nil, host.hasTerminalBelow, menu || row?.atPrompt == true {
             VStack(alignment: .leading, spacing: 10) {
                 Label("It waits for a choice in the terminal", systemImage: "hand.raised.fill")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
@@ -239,7 +331,12 @@ struct ReadView<Host: PageHost>: View {
     }
 
     @ViewBuilder private var empty: some View {
-        if read.isNew {
+        if let none = noTranscript {
+            // Not over the first message and its reply.
+            if read.pending == nil, liveReply == nil {
+                ContentUnavailableView(none.title, systemImage: "square.and.pencil", description: Text(none.text))
+            }
+        } else if read.isNew {
             if read.pending == nil {
                 ContentUnavailableView("New conversation", systemImage: "square.and.pencil", description: Text("Your next message starts it."))
             }
@@ -247,7 +344,9 @@ struct ReadView<Host: PageHost>: View {
             ContentUnavailableView {
                 Label("Can't load the page", systemImage: "exclamationmark.triangle")
             } description: { Text(error) } actions: {
-                Button("Show the terminal") { host.openTerminal() }.buttonStyle(.borderedProminent)
+                if host.hasTerminalBelow {
+                    Button("Show the terminal") { host.openTerminal() }.buttonStyle(.borderedProminent)
+                }
             }
         } else if read.transcript.loading {
             ProgressView()
@@ -279,7 +378,35 @@ struct ReadView<Host: PageHost>: View {
         return LivePanel(live: live, asks: desk.asks(machine: row.machine, name: row.name),
                          sent: desk.outbox(machine: row.machine, name: row.name)?.shown() ?? [],
                          answer: { await desk.answer($0, choice: $1) },
-                         openTerminal: { withAnimation(.snappy) { host.openTerminal() } })
+                         answerText: { await desk.answer($0, text: $1) },
+                         openTerminal: host.hasTerminalBelow ? { withAnimation(.snappy) { host.openTerminal() } } : nil)
+    }
+
+    /// A managed Pi's model, thinking level and usage (plans/012).
+    private func managedBar(_ live: Live.Snapshot) -> some View {
+        let desk = host.desk.feed.live, machine = live.machine, session = live.session
+        return ManagedBar(live: live, setting: desk.setting(machine: machine, name: session.name),
+                          change: { _ = await desk.change($0, of: session, on: machine) },
+                          forget: { desk.forgetSetting(of: session) })
+            .padding(.horizontal, 16).padding(.top, 6)
+            .frame(maxWidth: 784)
+            .frame(maxWidth: .infinity)
+    }
+
+    /// How it ended, and Resume where etd says it can.
+    private var endedBar: some View {
+        let managed = host.desk.feed.live.managedSession(machine: key.machine, name: name)
+        let this = host.desk.feed.live.managed(on: key.machine)?.session(id: key.sessionId) ?? managed
+        let desk = host.desk, machine = key.machine
+        var resume: (@MainActor () async -> Void)?
+        if let this, this.resumable {
+            let sessionId = this.sessionId
+            resume = {
+                if let name = await desk.resumeManaged(machine: machine, sessionId: sessionId) { desk.show(machine: machine, name: name) }
+            }
+        }
+        let ended: String = row?.ended ?? this?.endedNote ?? "This managed Pi does not run now."
+        return ManagedEndedBar(ended: ended, resume: resume)
     }
 
     /// While a live agent works: what Steer and Queue next do; when it takes
@@ -404,11 +531,25 @@ private struct YesButton: View {
 
 private struct ReadTurnView: View {
     let turn: ReadTurn
+    /// A managed Pi forks from this message (plans/012).
+    var fork: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             switch turn.prompt {
-            case .owner(let text): PromptBox(text: text, time: turn.time)
+            case .owner(let text):
+                PromptBox(text: text, time: turn.time)
+                if let fork {
+                    Button(action: fork) {
+                        Label("Fork from here…", systemImage: "arrow.triangle.branch")
+                            .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            .frame(minHeight: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.top, -8)
+                    .accessibilityHint("Shows what a fork keeps and shares. Nothing is sent.")
+                }
             case .note(let text): Label(text, systemImage: "bell").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
             case nil: EmptyView()
             }

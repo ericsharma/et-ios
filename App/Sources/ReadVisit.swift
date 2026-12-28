@@ -7,16 +7,24 @@ extension WindowPage: PageSession {
 
 extension SessionController: AgentDesk {
     func show(machine: String, name: String) { openMm(machine: machine, name: name) }
+
+    func openTranscript(_ key: LogbookKey, of name: String) {
+        logbook.pendingTranscript = key
+        requested = .logbook(machine: key.machine, session: name)
+    }
 }
 
 // MARK: - What a visit shows (docs/PLAN-focus.md D3)
 
 extension SessionController {
     func isReading(_ page: WindowPage) -> Bool {
-        reader.isOn(page) && terminalVisit != page.id && page.transcript != nil
+        // A managed session has its page only (plans/012).
+        if page.isManaged { return page.transcript != nil }
+        return reader.isOn(page) && terminalVisit != page.id && page.transcript != nil
     }
 
     func setReading(_ on: Bool, _ page: WindowPage) {
+        guard !page.isManaged else { return }
         reader.set(on, page)
         terminalVisit = nil
         if on { _ = page.terminal.view.resignFirstResponder() }
@@ -30,6 +38,7 @@ extension SessionController {
 
     /// At a menu or a permission prompt, which only the terminal has.
     func waitsAtMenu(_ page: WindowPage) -> Bool {
+        guard !page.isManaged else { return false }
         let row = row(for: page)
         // A question of its agent's side, which Pi shows in its terminal
         // too: the page has it (plans/011).
@@ -65,6 +74,8 @@ extension SessionController {
         guard page.transcript != nil else {
             return await PageVisit.awaitPage(while: { awaitsPage(page) }, news: newsInSession)
         }
+        // No terminal, so no menu in one.
+        guard !page.isManaged else { return }
         if await PageVisit.meetsMenu(while: { isReading(page) }, hasScreen: { hasScreen(page) }, atMenu: { waitsAtMenu(page) }) {
             withAnimation(.snappy) { terminalVisit = page.id }
         }
@@ -81,12 +92,12 @@ struct SessionPage: PageHost {
     var showsMenu: Bool { page.terminal.showsMenu }
     var showsPage: Bool { desk.currentWindowID == page.id && desk.isReading(page) }
 
-    func openTerminal() { desk.terminalVisit = page.id }
+    func openTerminal() { if !page.isManaged { desk.terminalVisit = page.id } }
     func type(_ text: String, pressEnter: Bool) async -> SendResult {
         pressEnter ? await desk.sendComposed(text, to: page, pressEnter: true) : await desk.typeAgain(text, to: page)
     }
-    func typeReturn() { desk.send([0x0D], to: page) }
-    func stop() { desk.send([0x1b], to: page) }
+    func typeReturn() { if !page.isManaged { desk.send([0x0D], to: page) } }
+    func stop() { if !page.isManaged { desk.send([0x1b], to: page) } }
     func swipe(next: Bool) { desk.switchWindow(next: next) }
 }
 

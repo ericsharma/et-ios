@@ -138,6 +138,10 @@ extension Logbook {
     /// session's menu). Before the list came: once it comes (`reload`).
     func open(machine: String, mmSession: String) {
         pendingOpen = nil
+        if let key = pendingTranscript, key.machine == machine {
+            pendingTranscript = nil
+            return open(key)
+        }
         if let session = newest(machine: machine, mmSession: mmSession) {
             open(session.key)
         } else if loaded, error == nil {
