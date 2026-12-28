@@ -39,7 +39,11 @@ The token never leaves the machine. Only the answer (no token) goes to the app.
 - Mac: sidebar "Agents" row (under Files), toolbar buttons Agents and Logbook, the Agents page, and a line over the terminal of a session where Claude runs.
 - iOS: ⋯ → Agents, and the same line over the terminal.
 
-## 4. AG2: in etd (proposal for A)
+## 4. AG2: in etd (done)
+
+Done in etd 0.0.49 (`AgentStatus`, Board #337) and the app (et-ios plan 004
+Phase B, Board #370): `Agents.refresh` asks each machine's etd, and the
+script is gone. The proposal as it was:
 
 The script works, but etd can do it better:
 

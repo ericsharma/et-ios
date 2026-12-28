@@ -11,7 +11,7 @@ numbers are local to each repository. Board numbers are shared.
 | 001 | [E.T. is ready at once, also when a machine is asleep](001-start-without-sleeping-machines.md) | P1 | S | — | DONE |
 | 002 | [A composed message is sent, or it stays on the screen](002-keep-composed-text.md) | P1 | S | 001 | DONE |
 | 003 | [Unified deep-link graph across Home, Board, Logbook, Terminal, Push, and Mac](003-unified-deep-link-graph.md) | P1 | M | #304 (Board #308) | DONE |
-| 004 | [Universal agent plumbing (finish PLAN-multi-agent M2)](004-universal-agent-plumbing.md) | P1 | L | #337 for Phase B | BLOCKED (Phase A done in #309 and #326, account API pending in #337) |
+| 004 | [Universal agent plumbing (finish PLAN-multi-agent M2)](004-universal-agent-plumbing.md) | P1 | L | #337 for Phase B | DONE 2026-12-28 (Phase A #309 and #326, Phase B Board #370) |
 | 005 | [Autopilot Control Plane 2.0 & peer hub failover](005-autopilot-control-plane-2.md) | P2 | L | #304, 003/#308 | BLOCKED (release hold on #312) |
 | 006 | [Bidirectional context & file flow (Files Phase 2 + URL/text share)](006-bidirectional-context-and-files-phase-2.md) | P2 | M–L | #304, etd #288 | BLOCKED (release hold on #310) |
 | 007 | [Mac command-center parity (MenuBarExtra, Sparkle, revoke/relay UI & missing tools)](007-mac-command-center-parity.md) | P2 | L | #304, 004 Phase A/#309 | BLOCKED (release hold on #313) |
@@ -54,8 +54,8 @@ standing approval or provider spending change is included.
   Plans 005–009 still have explicit Board holds.
 - 005 and 009 build on 003's `AppRoute` deep links.
 - 007 shares 004's Logbook-backed `Copilot`.
-- #289 and #288 shipped. Phase B of 004 needs #337 and Phase B of 006
-  needs #318. #286 delivered retention and pagination. Phase B of 009
+- #289 and #288 shipped. Phase B of 004 shipped in #370 (etd #337). Phase B
+  of 006 needs #318. #286 delivered retention and pagination. Phase B of 009
   still needs an actual full-text search API. Check release holds separately.
 
 ## Found, not planned yet
@@ -68,7 +68,8 @@ standing approval or provider spending change is included.
 - Antigravity CLI 1.4.10 keeps its macOS login in the Keychain (zalando
   go-keyring). Its service name is not in the binary's strings, and the Mac
   mini has no agy login to look at, so the Agents page says "No usage report"
-  there (Plan 004 step 3, Board #309).
+  there (Plan 004 step 3, Board #309). etd 0.0.49 reads it from the Keychain
+  (service `gemini`, account `antigravity`), and the app shows it since #370.
 
 ## Findings considered and rejected
 

@@ -1,5 +1,10 @@
 # Plan 004: Universal Agent Plumbing (Finish `PLAN-multi-agent` M2)
 
+> **Done 2026-12-28.** Phase B landed in Board #370: `Agents.refresh` asks
+> each machine's etd for `AgentStatus` (etd 0.0.49), and `Agents.script`
+> with its `jq` and `curl` is gone. A machine on an older etd says
+> "update etd here".
+
 > **Remaining work under Board #337.** Phase A and the app readers shipped
 > in #309 and #326. The original baseline and steps 1–4 below are historical.
 > Start Phase B at step 5 against current main. #289 supplied Logbook readers.
