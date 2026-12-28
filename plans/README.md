@@ -19,7 +19,7 @@ numbers are local to each repository. Board numbers are shared.
 | 009 | [Logbook full-text search, bug fixes & friction-to-action flywheel](009-logbook-search-and-flywheel.md) | P2 | M–L | #304, 003/#308, etd #286 | BLOCKED (release hold on #314) |
 | 010 | [Use shared turns and open Pi in Read on iPhone, iPad and Mac](010-pi-read.md) | P1 | L | #359 | DONE 2026-12-27 (Board #360) |
 | 011 | [Add steering, follow-ups and native questions to Home and Read](011-live-agent-controls.md) | P1 | L | #361 | DONE 2026-12-27 (Board #362) |
-| 012 | [Choose managed Pi, switch models and fork a conversation](012-managed-pi.md) | P2 | L | #363 | TODO (Board #364) |
+| 012 | [Choose managed Pi, switch models and fork a conversation](012-managed-pi.md) | P2 | L | #363 | DONE 2026-12-28 (Board #364) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line reason)
 
