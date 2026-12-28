@@ -3,15 +3,15 @@ import EtLink
 import Foundation
 import Observation
 
-/// The Claude agents on every machine (PLAN-agents): each machine's Claude
-/// login with its usage limits (Claude's /status and /usage), and its
-/// running Claude processes. A script on each machine answers. The login
-/// token stays on that machine: the script sends it to api.anthropic.com
-/// only.
+/// The agents on every machine (PLAN-agents): each machine's logins with
+/// their usage limits (Claude's /status and /usage), and its running agent
+/// processes. Each machine's etd answers (`AgentStatus`, et-ios 004 Phase B).
+/// The login tokens stay on their machine: etd sends each to its agent's
+/// API only.
 @MainActor @Observable
 final class Agents {
     /// A Claude login (`oauthAccount` in ~/.claude.json).
-    struct Account: Equatable, Sendable, Decodable {
+    struct Account: Equatable, Sendable {
         var uuid: String
         var email: String?
         var name: String?
@@ -33,8 +33,10 @@ final class Agents {
             case "seven_day_opus": "Weekly · Opus"
             case "seven_day_sonnet": "Weekly · Sonnet"
             case "seven_day_oauth_apps": "Weekly · apps"
-            // Antigravity CLI's quota groups, and Grok's one weekly pool.
-            case "grok-weekly": "Weekly"
+            // Codex's windows, Antigravity CLI's quota groups, and Grok's one
+            // weekly pool.
+            case "codex-5h": "5-hour"
+            case "codex-weekly", "grok-weekly": "Weekly"
             case "gemini-5h": "Gemini · 5-hour"
             case "gemini-weekly": "Gemini · Weekly"
             case "3p-5h": "Claude + GPT · 5-hour"
@@ -67,25 +69,27 @@ final class Agents {
         }
     }
 
-    /// A login of an agent other than Claude (Antigravity CLI, Grok Build)
-    /// and its limits.
+    /// A login of an agent other than Claude (Codex, Gemini CLI, Grok Build,
+    /// Antigravity CLI) and its limits.
     struct AgentLogin: Equatable, Sendable {
-        /// The profile id: "antigravity", "grok".
+        /// The profile id: "codex", "antigravity", "grok".
         var agent: String
         var machine: String
         var email: String?
         var plan: String?
         var limits: [Limit] = []
+        /// Where `limits` came from: "api", "transcript", "skipped", "none".
+        var usage = ""
         var error: String?
         var rateLimited = false
-        /// When `limits` came from the API.
+        /// When `limits` were true (the API's answer, or Codex's transcript).
         var limitsFetched: Date?
 
         /// One card per login; a login with no email is one per machine.
         var key: String { agent + ":" + (email ?? "?@" + machine) }
     }
 
-    /// A running agent process: Claude Code or Antigravity CLI.
+    /// A running agent process.
     struct Agent: Identifiable, Equatable, Sendable {
         var machine: String
         /// Its profile id (PLAN-multi-agent).
@@ -94,8 +98,8 @@ final class Agents {
         var ppid: Int
         var sessionId: String
         var cwd: String
-        /// "busy", "waiting" (for the owner's answer), "idle" (Claude's
-        /// "shell" is busy); empty when the agent has no state E.T. can read.
+        /// "busy", "waiting" (for the owner's answer), "idle"; empty when
+        /// its machine cannot tell.
         var status: String
         var version: String?
         var updated: Date?
@@ -141,12 +145,12 @@ final class Agents {
         /// When `limits` came from the usage API; older limits are kept
         /// when a later ask fails or is skipped.
         var limitsFetched: Date?
-        /// Antigravity CLI and Grok Build logins.
+        /// The other agents' logins.
         var logins: [AgentLogin] = []
         var agents: [Agent] = []
-        /// The script failed or the machine did not answer.
+        /// The machine did not answer, or its etd is too old.
         var error: String?
-        /// No ~/.claude: Claude Code was never used here.
+        /// No Claude login: Claude Code is not installed or never used here.
         var noClaude = false
         var fetched: Date?
 
@@ -163,7 +167,7 @@ final class Agents {
         var machines: [String]
         /// When the limits came from the API.
         var fetched: Date?
-        /// "claude" or "antigravity".
+        /// The profile id: "claude", "codex", "antigravity", …
         var agent = "claude"
 
         var id: String { account.uuid }
@@ -213,8 +217,8 @@ final class Agents {
         if !hide { refreshed = nil }
     }
 
-    /// Claude logins, then Antigravity CLI and Grok logins, each once with
-    /// the machines that use it.
+    /// Claude logins, then the other agents' logins, each once with the
+    /// machines that use it.
     private var allAccounts: [AccountUsage] {
         var byId: [String: AccountUsage] = [:]
         var order: [String] = []
@@ -242,7 +246,7 @@ final class Agents {
             add(AccountUsage(account: account, plan: machine.plan, limits: machine.limits, usageError: machine.usageError,
                              machines: [machine.name], fetched: machine.limitsFetched), machine: machine.name)
         }
-        for agent in ["antigravity", "grok"] {
+        for agent in agentProfiles().map(\.id) where agent != "claude" {
             for machine in machines {
                 guard let login = machine.logins.first(where: { $0.agent == agent }) else { continue }
                 add(AccountUsage(account: Account(uuid: login.key, email: login.email, name: nil,
@@ -319,13 +323,12 @@ final class Agents {
                 }
             }
         }
-        await withTaskGroup(of: (String, Result<String, any Error>).self) { group in
+        await withTaskGroup(of: (String, Result<AgentStatus?, any Error>).self) { group in
             for (name, host) in hosts {
-                let skip = skips[name] ?? ""
+                let skip = skips[name] ?? []
                 group.addTask {
                     do {
-                        let answer = try await Self.withTimeout(.seconds(30)) { try await host.run(skip + Self.script) }
-                        return (name, .success(answer.output))
+                        return (name, .success(try await Self.withTimeout(.seconds(30)) { try await host.agentStatus(skipUsage: skip) }))
                     } catch {
                         return (name, .failure(error))
                     }
@@ -335,14 +338,11 @@ final class Agents {
                 let old = machine(name)
                 var machine = old ?? Machine(name: name)
                 switch result {
-                case .success(let output):
-                    do {
-                        machine = try Self.parse(output, machine: name)
-                        keepLimits(&machine, from: old)
-                    } catch {
-                        machine.error = "Unexpected answer: \(error)"
-                        log("Agents: \(name): \(error); output \(output.prefix(300))")
-                    }
+                case .success(let status?):
+                    machine = Self.read(status, machine: name)
+                    keepLimits(&machine, from: old)
+                case .success(nil):
+                    machine.error = "etd here is older than 0.0.49: update etd here to see its agents"
                 case .failure(let error):
                     machine.error = Self.describe(error)
                 }
@@ -361,8 +361,9 @@ final class Agents {
     /// Each login's usage is asked from one machine only, and not while
     /// the API rate-limits it: the first by name whose last answer for that
     /// login had no error (an expired token on one machine must not stop
-    /// the others). Returns the shell lines that turn the asks off.
-    private func usageSkips(hosts: [String: IrohHost]) -> [String: String] {
+    /// the others). Returns, by machine, the agents (profile ids) whose usage
+    /// it must not ask.
+    private func usageSkips(hosts: [String: IrohHost]) -> [String: [String]] {
         var asker: [String: String] = [:]
         for failedLast in [false, true] {
             for machine in machines where hosts[machine.name] != nil {
@@ -378,14 +379,16 @@ final class Agents {
             let id = key.hasPrefix("claude:") ? String(key.dropFirst(7)) : key
             return hidden.contains(id) || asker[key] != name || (backoff[key] ?? .distantPast) > Date()
         }
-        var skips: [String: String] = [:]
+        var skips: [String: [String]] = [:]
         for machine in machines {
-            var lines = ""
-            if skip(machine.claudeKey, machine.name) { lines += "SKIP_CLAUDE_USAGE=1\n" }
-            for login in machine.logins where skip(login.key, machine.name) {
-                lines += login.agent == "grok" ? "SKIP_GROK_USAGE=1\n" : "SKIP_AGY_QUOTA=1\n"
+            var agents: [String] = []
+            if skip(machine.claudeKey, machine.name) { agents.append("claude") }
+            // Codex's limits are in each machine's own transcripts: no API
+            // call to spare, and the newest wins.
+            for login in machine.logins where login.usage != "transcript" && skip(login.key, machine.name) {
+                agents.append(login.agent)
             }
-            skips[machine.name] = lines
+            skips[machine.name] = agents
         }
         return skips
     }
@@ -418,124 +421,50 @@ final class Agents {
         }
     }
 
-    // MARK: - The script's answer
+    // MARK: - etd's answer
 
-    private struct Answer: Decodable {
-        var error: String?
-        var noClaude: Bool?
-        var account: Account?
-        var plan: Plan?
-        var usage: Usage?
-        var agents: [RawAgent]?
-        var agy: Login?
-        var grok: Login?
-
-        struct Login: Decodable {
-            var email: String?
-            var plan: String?
-            var quota: Usage?
-        }
-
-        struct Plan: Decodable {
-            var plan: String?
-            var tier: String?
-        }
-
-        struct Usage: Decodable {
-            var limits: [RawLimit]?
-            var error: String?
-            var rateLimited: Bool?
-        }
-
-        struct RawLimit: Decodable {
-            var name: String
-            var percent: Double
-            var resets: String?
-        }
-
-        struct RawAgent: Decodable {
-            var agent: String?
-            var pid: Int
-            var ppid: Int?
-            var sessionId: String?
-            var cwd: String?
-            var status: String?
-            var version: String?
-            var updatedAt: Double?
-            var mmSession: String?
-            var model: String?
-            var context: Int?
-        }
-    }
-
-    nonisolated static func parse(_ output: String, machine name: String) throws -> Machine {
-        // The JSON is the last line (a login shell may print before it).
-        let line = output.split(whereSeparator: \.isNewline).last { $0.hasPrefix("{") } ?? Substring(output)
-        let answer = try JSONDecoder().decode(Answer.self, from: Data(line.utf8))
+    /// One machine's `AgentStatus`. Claude's login is the machine's account;
+    /// the others are `logins`.
+    nonisolated static func read(_ status: AgentStatus, machine name: String) -> Machine {
         var machine = Machine(name: name)
-        machine.noClaude = answer.noClaude ?? false
-        if let error = answer.error {
-            machine.error = error
-            return machine
-        }
-        machine.account = answer.account
-        machine.plan = planName(answer.plan?.plan, tier: answer.plan?.tier)
-        machine.limits = (answer.usage?.limits ?? []).map {
-            Limit(name: $0.name, percent: $0.percent, resets: $0.resets.flatMap(date))
-        }
-        if !machine.limits.isEmpty { machine.limitsFetched = Date() }
-        machine.usageError = answer.usage?.error
-        machine.rateLimited = answer.usage?.rateLimited ?? false
-        for (agent, raw) in [("antigravity", answer.agy), ("grok", answer.grok)] {
-            guard let raw else { continue }
-            let limits = (raw.quota?.limits ?? []).map {
-                Limit(name: $0.name, percent: $0.percent, resets: $0.resets.flatMap(date))
+        machine.noClaude = !status.logins.contains { $0.agent == "claude" }
+        for login in status.logins {
+            var limits = login.limits.map { Limit(name: $0.name, percent: $0.percent, resets: $0.resets.map(date)) }
+            let fetched: Date? = limits.isEmpty ? nil : login.asOf.map(date) ?? Date()
+            // "none": no usage report, never an estimate.
+            let error = login.usage == "none" ? login.error ?? "No usage report" : login.error
+            if login.agent == "claude" {
+                machine.account = login.account.map { Account(uuid: $0, email: login.email, name: login.name, org: login.org) }
+                machine.plan = login.plan
+                machine.limits = limits
+                machine.limitsFetched = fetched
+                machine.usageError = error
+                machine.rateLimited = login.rateLimited
+                continue
             }
             // Gemini's first, and 5-hour before weekly in each group, as for Claude.
-            .enumerated().sorted { a, b in
+            limits = limits.enumerated().sorted { a, b in
                 let ga = a.element.name.hasPrefix("gemini") ? 0 : 1, gb = b.element.name.hasPrefix("gemini") ? 0 : 1
                 if ga != gb { return ga < gb }
                 if a.element.isFiveHour != b.element.isFiveHour { return a.element.isFiveHour }
                 return a.offset < b.offset
             }
             .map(\.element)
-            machine.logins.append(AgentLogin(agent: agent, machine: name, email: raw.email, plan: raw.plan, limits: limits,
-                                             error: raw.quota?.error, rateLimited: raw.quota?.rateLimited ?? false,
-                                             limitsFetched: limits.isEmpty ? nil : Date()))
+            machine.logins.append(AgentLogin(agent: login.agent, machine: name, email: login.email, plan: login.plan, limits: limits,
+                                             usage: login.usage, error: error, rateLimited: login.rateLimited, limitsFetched: fetched))
         }
-        machine.agents = (answer.agents ?? []).map {
-            let agent = $0.agent ?? "claude"
-            // Only Claude tells its state; no state is shown for the others.
-            return Agent(machine: name, agent: agent, pid: $0.pid, ppid: $0.ppid ?? 0, sessionId: $0.sessionId ?? "", cwd: $0.cwd ?? "",
-                  status: agent == "claude" ? status($0.status) : "", version: $0.version,
-                  updated: $0.updatedAt.map { Date(timeIntervalSince1970: $0 / 1000) },
-                  mmSession: $0.mmSession ?? "", model: $0.model, context: $0.context ?? 0)
+        machine.agents = status.processes.map {
+            Agent(machine: name, agent: $0.agent, pid: Int($0.pid), ppid: Int($0.ppid), sessionId: $0.sessionId, cwd: $0.cwd,
+                  status: $0.state, version: $0.version, updated: $0.updated.map(date), mmSession: $0.mmSession,
+                  model: $0.model, context: Int(clamping: $0.context))
         }
         .sorted { ($0.updated ?? .distantPast) > ($1.updated ?? .distantPast) }
         return machine
     }
 
-    /// Claude's "shell" (a command runs) is busy; "waiting" (for an answer)
-    /// stays waiting.
-    nonisolated static func status(_ raw: String?) -> String {
-        switch raw {
-        case "busy", "shell": "busy"
-        case "waiting": "waiting"
-        default: "idle"
-        }
-    }
-
-    /// "Pro", or "Max 20x" from plan "max" and tier "default_claude_max_20x".
-    nonisolated static func planName(_ plan: String?, tier: String?) -> String? {
-        guard let plan, !plan.isEmpty else { return nil }
-        let size = tier?.split(separator: "_").last.flatMap { $0.hasSuffix("x") && $0.dropLast().allSatisfy(\.isNumber) ? " \($0)" : nil } ?? ""
-        return plan.capitalized + size
-    }
-
-    /// "2026-10-28T23:00:00.138070+00:00" (the fraction has 6 digits).
-    nonisolated static func date(_ text: String) -> Date? {
-        let plain = text.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-        return try? Date(plain, strategy: .iso8601)
+    /// etd's times are Unix seconds.
+    nonisolated static func date(_ seconds: UInt64) -> Date {
+        Date(timeIntervalSince1970: TimeInterval(seconds))
     }
 
     nonisolated static func describe(_ error: any Error) -> String {
@@ -561,129 +490,4 @@ final class Agents {
             return try await group.next()!
         }
     }
-
-    /// Runs on each machine with etd's exec. Needs jq and curl.
-    nonisolated static let script = #"""
-    command -v jq >/dev/null || { echo '{"error":"Needs jq on this machine for its logins, limits and agents (brew install jq, or apt install jq)"}'; exit 0; }
-    noClaude=true acct=null plan=null usage=null agents='[]'
-    if [ -d ~/.claude ]; then
-    noClaude=false
-    acct=$(jq -c '.oauthAccount // null | if . == null then null else {uuid: .accountUuid, email: .emailAddress, name: .displayName, org: .organizationName} end' ~/.claude.json 2>/dev/null)
-    if [ "$(uname)" = Darwin ]; then
-      creds=$(security find-generic-password -s "Claude Code-credentials" -w 2>/dev/null)
-    else
-      creds=$(cat ~/.claude/.credentials.json 2>/dev/null)
-    fi
-    plan=$(printf %s "$creds" | jq -c '.claudeAiOauth | {plan: .subscriptionType, tier: .rateLimitTier}' 2>/dev/null)
-    token=$(printf %s "$creds" | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)
-    unset creds
-    usage='{"error":"not logged in with a Claude account"}'
-    if [ -n "$token" ] && [ -n "$SKIP_CLAUDE_USAGE" ]; then
-      usage='{}'
-    elif [ -n "$token" ]; then
-      # Tokens go to curl on standard input: in its arguments ps shows them
-      # to every account on the machine (Board #207).
-      usage=$(printf 'Authorization: Bearer %s\n' "$token" |
-        curl -s -m 8 https://api.anthropic.com/api/oauth/usage -H @- -H "anthropic-beta: oauth-2025-04-20" |
-        jq -c 'if type == "object" and has("five_hour") then {limits: [to_entries[] | select((.key | test("^(five_hour|seven_day)")) and (.value | type) == "object" and .value.utilization != null) | {name: .key, percent: .value.utilization, resets: .value.resets_at}]} else {error: (.error.message? // "no usage answer"), rateLimited: (.error.type? == "rate_limit_error")} end' 2>/dev/null)
-      [ -n "$usage" ] || usage='{"error":"usage request failed"}'
-    fi
-    unset token
-    agents=$(for f in ~/.claude/sessions/*.json; do
-      [ -f "$f" ] || continue
-      pid=$(jq -r .pid "$f" 2>/dev/null)
-      kill -0 "$pid" 2>/dev/null || continue
-      sid=$(jq -r .sessionId "$f")
-      ppid=$(ps -o ppid= -p "$pid" | tr -d ' ')
-      if [ "$(uname)" = Darwin ]; then
-        mm=$(ps -E -p "$pid" -o command= | tr ' ' '\n' | sed -n 's/^MM_SESSION=//p' | head -1)
-      else
-        mm=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^MM_SESSION=//p' | head -1)
-      fi
-      t=$(ls ~/.claude/projects/*/"$sid".jsonl 2>/dev/null | head -1)
-      last=
-      [ -n "$t" ] && last=$(tail -c 2000000 "$t" | grep '"type":"assistant"' | grep -v '"model":"<synthetic>"' | tail -1 |
-        jq -c '{model: .message.model, usage: .message.usage}' 2>/dev/null)
-      jq -c --arg mm "$mm" --argjson ppid "${ppid:-0}" --argjson last "${last:-null}" '{pid, sessionId, cwd, status, version, updatedAt, ppid: $ppid, mmSession: $mm, model: $last.model?, context: (($last.usage? // {}) | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0))}' "$f"
-    done | jq -s -c .)
-    fi
-    # Antigravity CLI: its login, its quota (the call its /usage makes; the
-    # token is agy's own and is never refreshed here) and its processes.
-    agy=null
-    f=~/.gemini/antigravity-cli/antigravity-oauth-token
-    if [ -f "$f" ] || command -v agy >/dev/null 2>&1; then
-      email=$(jq -r '.id_token_email // empty' "$f" 2>/dev/null)
-      quota='{}'
-      if [ ! -f "$f" ] && [ "$(uname)" = Darwin ]; then
-        quota='{"error":"No usage report: Antigravity keeps its login in the macOS Keychain here"}'
-      elif [ ! -f "$f" ]; then
-        quota='{"error":"Antigravity CLI is not logged in here: run agy to log in"}'
-      elif [ -z "$SKIP_AGY_QUOTA" ]; then
-        t=$(jq -r '.token.access_token // empty' "$f" 2>/dev/null)
-        project=$(cat ~/.gemini/antigravity-cli/cache/default_project_id.txt 2>/dev/null)
-        quota=$(printf 'Authorization: Bearer %s\n' "$t" |
-          curl -s -m 8 -X POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary \
-          -H @- -H "Content-Type: application/json" \
-          -H "User-Agent: antigravity/hub/2.9.1 $(uname -s | tr A-Z a-z)/$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" \
-          -d "{\"project\":\"${project:-default-cli-project}\"}" |
-          jq -c '(.response // .) as $r | if ($r.groups | type) == "array" then {limits: [$r.groups[].buckets[] | select(.remainingFraction != null) | {name: .bucketId, percent: ((1 - .remainingFraction) * 100), resets: .resetTime}]} elif .error.code? == 401 then {error: "Antigravity CLI login expired: open agy here to renew it"} else {error: (.error.message? // "no quota answer"), rateLimited: (.error.code? == 429)} end' 2>/dev/null)
-        unset t
-        [ -n "$quota" ] || quota='{"error":"quota request failed"}'
-      fi
-      agy=$(jq -n -c --arg email "$email" --argjson quota "$quota" '{email: (if $email == "" then null else $email end), quota: $quota}')
-      more=$(for pid in $(pgrep -x agy 2>/dev/null); do
-        ppid=$(ps -o ppid= -p "$pid" | tr -d ' ')
-        if [ "$(uname)" = Darwin ]; then
-          mm=$(ps -E -p "$pid" -o command= | tr ' ' '\n' | sed -n 's/^MM_SESSION=//p' | head -1)
-          cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
-        else
-          mm=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^MM_SESSION=//p' | head -1)
-          cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null)
-        fi
-        jq -n -c --argjson pid "$pid" --argjson ppid "${ppid:-0}" --arg mm "$mm" --arg cwd "$cwd" \
-          '{agent: "antigravity", pid: $pid, ppid: $ppid, mmSession: $mm, cwd: $cwd}'
-      done | jq -s -c .)
-      agents=$(jq -n -c --argjson a "${agents:-[]}" --argjson b "${more:-[]}" '$a + $b')
-    fi
-    # Grok Build: its login (~/.grok/auth.json), its weekly pool (the call
-    # its usage panel makes; the token is grok's own, never refreshed here)
-    # and its sessions (~/.grok/active_sessions.json).
-    grok=null
-    if [ -f ~/.grok/auth.json ]; then
-      email=$(jq -r 'to_entries[0].value.email // empty' ~/.grok/auth.json 2>/dev/null)
-      gplan=
-      quota='{}'
-      if [ -z "$SKIP_GROK_USAGE" ]; then
-        t=$(jq -r 'to_entries[0].value.key // empty' ~/.grok/auth.json 2>/dev/null)
-        quota=$(printf 'Authorization: Bearer %s\n' "$t" | curl -s -m 8 "https://cli-chat-proxy.grok.com/v1/billing?format=credits" -H @- \
-          -H "x-xai-token-auth: xai-grok-cli" -H "accept: application/json" -w '\n%{http_code}' |
-          jq -R -s -c 'split("\n") as $p | ($p[-1] | tonumber? // 0) as $code | ($p[:-1] | join("\n") | fromjson? // {}) as $b |
-            if $b.config.currentPeriod.type? == "USAGE_PERIOD_TYPE_WEEKLY" then {limits: [{name: "grok-weekly", percent: ($b.config.creditUsagePercent // 0), resets: $b.config.billingPeriodEnd}]}
-            elif $code == 401 then {error: "Grok login expired: open grok here to renew it"}
-            else {error: ($b.error.message? // $b.message? // "no usage answer (HTTP \($code))"), rateLimited: ($code == 429)} end' 2>/dev/null)
-        gplan=$(printf 'Authorization: Bearer %s\n' "$t" | curl -s -m 8 "https://cli-chat-proxy.grok.com/v1/settings" -H @- -H "x-xai-token-auth: xai-grok-cli" |
-          jq -r '.subscription_tier_display // empty' 2>/dev/null)
-        unset t
-        [ -n "$quota" ] || quota='{"error":"usage request failed"}'
-      fi
-      grok=$(jq -n -c --arg email "$email" --arg plan "$gplan" --argjson quota "$quota" \
-        '{email: (if $email == "" then null else $email end), plan: (if $plan == "" then null else $plan end), quota: $quota}')
-      more=$(jq -c '.[]' ~/.grok/active_sessions.json 2>/dev/null | while read -r s; do
-        pid=$(printf %s "$s" | jq -r .pid)
-        kill -0 "$pid" 2>/dev/null || continue
-        ppid=$(ps -o ppid= -p "$pid" | tr -d ' ')
-        if [ "$(uname)" = Darwin ]; then
-          mm=$(ps -E -p "$pid" -o command= | tr ' ' '\n' | sed -n 's/^MM_SESSION=//p' | head -1)
-        else
-          mm=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^MM_SESSION=//p' | head -1)
-        fi
-        printf %s "$s" | jq -c --argjson ppid "${ppid:-0}" --arg mm "$mm" \
-          '{agent: "grok", pid, ppid: $ppid, sessionId: .session_id, cwd, mmSession: $mm}'
-      done | jq -s -c .)
-      agents=$(jq -n -c --argjson a "${agents:-[]}" --argjson b "${more:-[]}" '$a + $b')
-    fi
-    jq -n -c --argjson noClaude "$noClaude" --argjson account "${acct:-null}" --argjson plan "${plan:-null}" --argjson usage "${usage:-null}" \
-      --argjson agents "${agents:-[]}" --argjson agy "${agy:-null}" --argjson grok "${grok:-null}" \
-      '{noClaude: $noClaude, account: $account, plan: $plan, usage: $usage, agents: $agents, agy: $agy, grok: $grok}'
-    """#
 }

@@ -168,14 +168,21 @@ final class IrohHost: @unchecked Sendable {
         }
     }
 
-    /// The agent processes on this machine (`Request::AgentStatus`, etd
-    /// 0.0.49). No usage API is asked: only who runs where. nil: an older etd.
+    /// The agent processes on this machine. No usage API is asked: only who
+    /// runs where. nil: an older etd.
     func agentRuns() async throws -> [AgentRun]? {
+        try await agentStatus(skipUsage: agentProfiles().map(\.id))?.processes.map {
+            AgentRun(agent: $0.agent, sessionId: $0.sessionId, mmSession: $0.mmSession, state: $0.state, leaf: $0.leaf,
+                     missing: $0.missing)
+        }
+    }
+
+    /// Each agent's login, limits and processes on this machine
+    /// (`Request::AgentStatus`, etd 0.0.49). `skipUsage`: the agents (profile
+    /// ids) whose usage API it must not ask now. nil: an older etd.
+    func agentStatus(skipUsage: [String]) async throws -> AgentStatus? {
         do {
-            return try await host.agentStatus(skipUsage: agentProfiles().map(\.id)).processes.map {
-                AgentRun(agent: $0.agent, sessionId: $0.sessionId, mmSession: $0.mmSession, state: $0.state, leaf: $0.leaf,
-                         missing: $0.missing)
-            }
+            return try await host.agentStatus(skipUsage: skipUsage)
         } catch LinkError.Protocol {
             return nil
         } catch LinkError.Remote(let message) where message.contains("does not know this request") {

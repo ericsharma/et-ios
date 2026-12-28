@@ -332,7 +332,7 @@ struct UsagePage: View {
             AgentsBlock(title: "Machines") {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(failed) { machine in
-                        AgentsNotice(text: "\(Nicknames.shared.machine(machine.name)): \(machine.error ?? "")" + Self.fix(for: machine.error))
+                        AgentsNotice(text: "\(Nicknames.shared.machine(machine.name)): \(machine.error ?? "")")
                     }
                     ForEach(orphaned) { machine in
                         let count = machine.agents.filter(\.isOrphan).count
@@ -343,13 +343,6 @@ struct UsagePage: View {
                 .agentsCard()
             }
         }
-    }
-
-    /// What to do about a machine's error, when there is a clear step.
-    private static func fix(for error: String?) -> String {
-        guard let error else { return "" }
-        if error.contains("jq is not installed") { return ". Install jq there to see its agents." }
-        return ""
     }
 
     // MARK: Usage
