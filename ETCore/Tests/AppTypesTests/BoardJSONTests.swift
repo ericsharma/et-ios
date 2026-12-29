@@ -61,7 +61,8 @@ import Testing
         #expect(agent.session == "task-7")
         #expect(agent.project == "etd")
         #expect(agent.seen == 1_766_650_000)
-        #expect(agent.state == "working")
+        #expect(agent.state == "needs-you")
+        #expect(agent.about == "Bash: git push origin main")
         #expect(agent.doing.map(\.id) == [7])
         #expect(agent.doing.map(\.title) == ["Fix the build"])
     }

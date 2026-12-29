@@ -93,6 +93,7 @@ struct AgentLook {
         switch state {
         case "working": (label, symbol, color) = ("Working", "bolt.fill", .green)
         case "needs-you": (label, symbol, color) = ("Needs you", "hand.raised.fill", .orange)
+        case "failed": (label, symbol, color) = ("Stopped by an error", "exclamationmark.triangle.fill", .red)
         case "done": (label, symbol, color) = ("Done", "checkmark.circle.fill", .blue)
         case "idle": (label, symbol, color) = ("Idle", "moon.zzz.fill", .gray)
         case "gone": (label, symbol, color) = ("Gone", "xmark.circle.fill", .gray)

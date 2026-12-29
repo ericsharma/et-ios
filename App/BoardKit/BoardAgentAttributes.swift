@@ -9,7 +9,7 @@ import Foundation
 /// type's name is the payload's `attributes-type`.
 struct BoardAgentAttributes: ActivityAttributes, Sendable {
     struct ContentState: Codable, Hashable, Sendable {
-        /// `working`, `needs-you`, `done` or `idle`; `gone` in the end of an
+        /// `working`, `needs-you`, `failed`, `done` or `idle`; `gone` in the end of an
         /// ended session.
         var state: String
         /// `#21 <title>`, or empty.

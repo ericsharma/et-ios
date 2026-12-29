@@ -15,7 +15,7 @@ extension AgentFeed {
                               until: Date(timeIntervalSince1970: Double($0.asked) + 600))
         }
         let asks = rows(in: .asks).map {
-            item($0, .asks, text: $0.wants, until: $0.ask == nil ? nil : $0.active.addingTimeInterval(AgentRank.quietAfter))
+            item($0, .asks, text: $0.wantsInWidget, until: $0.ask == nil ? nil : $0.active.addingTimeInterval(AgentRank.quietAfter))
         }
         let review = review.map {
             HomeSnapshot.Item(id: "review/\($0.id)", kind: .review, title: $0.title, text: $0.status.delivery, place: $0.project)

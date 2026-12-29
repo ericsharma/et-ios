@@ -107,6 +107,7 @@ One list, newest first in each group:
   as sent.
 - A permission prompt never gets Yes or Reply outside the terminal: a typed
   line can pick the wrong item. Its card and push have only **Open**.
+  The card says what the prompt wants (etd's `about`, Board #415).
 - On the lock screen, Yes and Reply need Face ID (as Accept does today).
 
 ### 3.5 Start

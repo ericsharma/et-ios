@@ -3,7 +3,7 @@ import Foundation
 /// Where a session stands on Home, the most urgent first (docs/PLAN-focus.md
 /// §3.1).
 public enum AgentGroup: Int, CaseIterable, Comparable, Sendable {
-    /// It waits for an answer.
+    /// It waits for an answer, or an error stopped it.
     case asks
     case working
     /// It finished, and this device has not opened it since.
@@ -25,6 +25,8 @@ public struct AgentFacts: Equatable, Sendable {
     public var working: Bool
     /// When it began to wait at a permission prompt.
     public var asked: Date?
+    /// When an error ended its turn.
+    public var failed: Date?
     /// Its last reply ends with a question that nobody answered.
     public var question: Bool
     /// Its last words; for a session with no transcript, its last output.
@@ -33,12 +35,13 @@ public struct AgentFacts: Equatable, Sendable {
     public var opened: Date?
     public var bell: Bool
 
-    public init(id: String, isAgent: Bool, working: Bool = false, asked: Date? = nil, question: Bool = false, active: Date,
-                opened: Date? = nil, bell: Bool = false) {
+    public init(id: String, isAgent: Bool, working: Bool = false, asked: Date? = nil, failed: Date? = nil, question: Bool = false,
+                active: Date, opened: Date? = nil, bell: Bool = false) {
         self.id = id
         self.isAgent = isAgent
         self.working = working
         self.asked = asked
+        self.failed = failed
         self.question = question
         self.active = active
         self.opened = opened
@@ -68,6 +71,10 @@ public struct AgentRank: Sendable {
         }
         // Words after the prompt: it was answered at the machine.
         if let asked = facts.asked, facts.active <= asked.addingTimeInterval(grace) { return .asks }
+        // The owner has seen the error once it was opened; words after it: it
+        // went on.
+        if let failed = facts.failed, !facts.working, facts.active <= failed.addingTimeInterval(grace),
+           now.timeIntervalSince(failed) <= quietAfter, facts.opened.map({ $0 < failed }) ?? true { return .asks }
         // A day old: the owner left it, so it is quiet like the others.
         if facts.question, now.timeIntervalSince(facts.active) <= quietAfter { return .asks }
         if facts.working { return .working }

@@ -102,9 +102,19 @@ struct GroupDot: View {
 // MARK: - Cards: what waits for an answer
 
 extension AgentFeed.Row {
-    /// What it waits for: its question, else a permission prompt.
-    /// A live question's words stay in memory: the widget gets none.
-    var wants: String { ask?.text ?? (asksLive ? "Waits for your choice" : "Needs your permission") }
+    /// What it waits for: its question, else a permission prompt or an error.
+    var wants: String {
+        guard ask == nil, !asksLive else { return wantsInWidget }
+        if let failure, !failure.isEmpty { return "Stopped by an error: \(failure)" }
+        if failure == nil, let wantsAtPrompt, !wantsAtPrompt.isEmpty { return wantsAtPrompt }
+        return wantsInWidget
+    }
+
+    /// The same for the Home Screen: a live question's words, a command and an
+    /// error stay in the app.
+    var wantsInWidget: String {
+        ask?.text ?? (asksLive ? "Waits for your choice" : failure != nil ? "Stopped by an error" : "Needs your permission")
+    }
 }
 
 /// Which question a reply sheet answers.

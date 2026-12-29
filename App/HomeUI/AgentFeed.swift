@@ -30,6 +30,11 @@ final class AgentFeed {
         /// Its agent's side asks the owner (a live question, plans/011): the
         /// card has it, from memory only.
         var asksLive = false
+        /// What it wants at its permission prompt or menu, as the Board says
+        /// it: a command, or a question with its choices.
+        var wantsAtPrompt: String?
+        /// An error ended its turn: why ("" when not known).
+        var failure: String?
         /// A managed session that ended (plans/012): how. Its page shows the
         /// transcript, and Resume only on a tap.
         var ended: String?
@@ -38,7 +43,7 @@ final class AgentFeed {
         var isAgent: Bool { profile != nil || said != nil }
         /// It waits at a permission prompt or a menu, which only the terminal
         /// has.
-        var atPrompt: Bool { group == .asks && ask == nil && !asksLive && !managed }
+        var atPrompt: Bool { group == .asks && ask == nil && !asksLive && !managed && failure == nil }
         /// etd runs it with no terminal (plans/012): nothing of a terminal
         /// is offered for it.
         var managed: Bool { Live.isManaged(name) }
@@ -235,13 +240,15 @@ final class AgentFeed {
                     guard let text = entry.ask, let askID = entry.askID, !Self.answered.contains(askID), aside[id] != askID else { return nil }
                     return Ask(id: askID, text: text, yes: entry.askYes)
                 }
-                let asked = agent?.state == "needs-you" ? agent.map { Date(timeIntervalSince1970: Double($0.seen)) } : nil
+                let reported = agent.map { Date(timeIntervalSince1970: Double($0.seen)) }
+                let asked = agent?.state == "needs-you" ? reported : nil
+                let failed = agent?.state == "failed" ? reported : nil
                 let liveSession = live.session(machine: machine.name, name: info.name)
                 let asksLive = live.asksOwner(machine: machine.name, name: info.name)
                 facts.append(AgentFacts(id: id, isAgent: profile != nil || session != nil || liveSession != nil,
                                         working: session?.status == "busy" || liveSession?.state == "busy",
-                                        asked: asked, question: ask != nil || asksLive, active: active, opened: opened[id],
-                                        bell: info.bells > 0))
+                                        asked: asked, failed: failed, question: ask != nil || asksLive, active: active,
+                                        opened: opened[id], bell: info.bells > 0))
                 made[id] = Row(
                     machine: machine.name, name: info.name, group: .quiet,
                     title: AgentRank.title(task: agent?.doing.first?.title, terminal: info.title, headline: entry?.headline,
@@ -251,7 +258,8 @@ final class AgentFeed {
                     transcript: session.flatMap { $0.paused ? nil : $0.key },
                     project: agent?.project.flatMap { $0.isEmpty ? nil : $0 }
                         ?? session.flatMap { AgentRank.project(repo: $0.repo, cwd: $0.cwd) },
-                    active: active, attached: info.attached, profile: profile, asksLive: asksLive)
+                    active: active, attached: info.attached, profile: profile, asksLive: asksLive,
+                    wantsAtPrompt: asked == nil ? nil : agent?.about, failure: failed == nil ? nil : agent?.about ?? "")
             }
         }
         for (id, row, fact) in managedRows(newest: newest, now: now) where made[id] == nil {

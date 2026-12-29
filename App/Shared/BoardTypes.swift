@@ -126,8 +126,11 @@ struct BoardAgent: Decodable, Identifiable, Hashable, Sendable {
     var machine: String
     var project: String?
     var seen: UInt64
-    /// `working`, `needs-you`, `done`, `idle`; nil or empty: unknown.
+    /// `working`, `needs-you`, `done`, `idle`, `failed`; nil or empty: unknown.
     var state: String?
+    /// What it asks in `needs-you`, the error in `failed`; nil: not known
+    /// (an etd before 0.0.52, or a session that is not recorded).
+    var about: String?
     /// The tasks it is doing.
     var doing: [Doing]
 
@@ -147,7 +150,7 @@ struct BoardAgent: Decodable, Identifiable, Hashable, Sendable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case name, machine, project, seen, state, doing }
+    enum CodingKeys: String, CodingKey { case name, machine, project, seen, state, about, doing }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -156,6 +159,7 @@ struct BoardAgent: Decodable, Identifiable, Hashable, Sendable {
         project = try c.decodeIfPresent(String.self, forKey: .project)
         seen = try c.decode(UInt64.self, forKey: .seen)
         state = try c.decodeIfPresent(String.self, forKey: .state)
+        about = try c.decodeIfPresent(String.self, forKey: .about)
         doing = try c.decodeIfPresent([Doing].self, forKey: .doing) ?? []
     }
 }

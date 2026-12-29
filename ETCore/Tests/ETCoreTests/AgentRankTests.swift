@@ -31,6 +31,19 @@ import Testing
         #expect(AgentRank.group(agent("a", 10, asked: 120, opened: 5), now: now) == .read)
     }
 
+    @Test func anErrorIsOnTopUntilItIsOpened() {
+        func group(active: TimeInterval, failed: TimeInterval, opened: TimeInterval? = nil, working: Bool = false) -> AgentGroup {
+            AgentRank.group(AgentFacts(id: "a", isAgent: true, working: working, failed: ago(failed), active: ago(active),
+                                       opened: opened.map(ago)), now: now)
+        }
+        #expect(group(active: 61, failed: 60) == .asks)
+        #expect(group(active: 61, failed: 60, opened: 300) == .asks) // opened before it
+        #expect(group(active: 61, failed: 60, opened: 30) == .read)
+        #expect(group(active: 10, failed: 60) == .done) // it went on
+        #expect(group(active: 61, failed: 60, working: true) == .working)
+        #expect(group(active: 25 * 3600, failed: 25 * 3600) == .quiet)
+    }
+
     @Test func lastWordsArriveLate() {
         // Closed just after the reply; the archive had it 2 s later.
         #expect(AgentRank.group(agent("a", 58, opened: 60), now: now) == .read)
