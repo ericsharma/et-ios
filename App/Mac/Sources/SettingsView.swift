@@ -1,4 +1,5 @@
 import CoreImage.CIFilterBuiltins
+import ETOnboarding
 import SwiftUI
 
 // MARK: - Settings (⌘,)
@@ -26,7 +27,12 @@ struct NetworkSettings: View {
         Form {
             Section("This Mac") {
                 LabeledContent("Machine name", value: setup.status?.machineName ?? fleet.hub?.name ?? "—")
-                LabeledContent("etd", value: setup.status.map { "\($0.version ?? "?"), managed by \(setup.manager?.label ?? "?")" } ?? "—")
+                LabeledContent("etd", value: etdLine)
+                if let bundled = bundledLine { LabeledContent("etd in this app", value: bundled) }
+                if let pending = setup.etdPending {
+                    Text(pending).font(.caption).foregroundStyle(.orange)
+                    Button("Restart etd Now") { setup.restartEtdNow() }
+                }
                 LabeledContent("Login item", value: Setup.describe(Setup.agent.status))
                 if fleet.hub != nil {
                     Button("Unpair E.T.…", role: .destructive) { confirmingUnpair = true }
@@ -76,7 +82,21 @@ struct NetworkSettings: View {
         }
     }
 
+    /// The running etd: its version and the commit it was built from.
+    private var etdLine: String {
+        guard let status = setup.status else { return "—" }
+        return "\(EtdRestart.describe(EtdRestart.build(of: status))), managed by \(setup.manager?.label ?? "?")"
+    }
+
+    /// The bundled etd, and a local etd in its place (Board #401).
+    private var bundledLine: String? {
+        guard let bundled = setup.bundledBuild else { return nil }
+        guard let override = setup.etdOverride else { return EtdRestart.describe(bundled) }
+        return "\(EtdRestart.describe(bundled)) · \(override)"
+    }
+
     private func makeInvite(machine: Bool) {
+
         inviteError = nil
         Task {
             do { invite = try await fleet.invite(machine: machine) } catch { inviteError = Fleet.describe(error) }

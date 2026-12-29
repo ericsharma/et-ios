@@ -12,11 +12,13 @@ public struct EtdBuild: Decodable, Sendable, Equatable {
         self.revision = revision
     }
 
-    /// Of another commit, also under the same version.
+    /// Of another commit, also under the same version. `self` is the new
+    /// build: without a revision (built from a source archive) only versions
+    /// count; an `other` without one is an older build (Board #401).
     public func differs(from other: EtdBuild) -> Bool {
         if version != other.version { return true }
-        guard let revision, let old = other.revision else { return false }
-        return revision != old
+        guard let revision else { return false }
+        return other.revision != revision
     }
 
     /// A later release. Two builds of one version have no order.

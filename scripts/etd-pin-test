@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# scripts/etd-pin against stand-ins: a temporary repository that pins a
+# temporary etd as its Vendor/etd submodule, an EtLink of plain files, a
+# scripts/build-link.sh that writes them, and bundled etds that print their
+# build. Never Rust, never Xcode.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+T=$(mktemp -d "${TMPDIR:-/tmp}/etd-pin-test.XXXX")
+trap 'rm -rf "$T"' EXIT
+export T
+g() { git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false -c protocol.file.allow=always "$@"; }
+
+# etd: two commits of one version.
+mkdir -p "$T/etd/crates" "$T/etd/apple/EtLink/Sources/EtLink"
+printf '[package]\nversion = "0.0.52"\n' > "$T/etd/Cargo.toml"
+printf '/apple/EtLink/EtLinkFFI.xcframework\n/apple/EtLink/Sources/EtLink/et_link.swift\n' > "$T/etd/.gitignore"
+echo one > "$T/etd/crates/lib.rs"
+g -C "$T/etd" init -q && g -C "$T/etd" add -A && g -C "$T/etd" commit -qm one
+OLD=$(g -C "$T/etd" rev-parse HEAD)
+echo two > "$T/etd/crates/lib.rs"
+g -C "$T/etd" commit -qam two
+NEW=$(g -C "$T/etd" rev-parse HEAD)
+
+# The app, pinning the second.
+A="$T/app"
+mkdir -p "$A/scripts"
+cp scripts/etd-pin "$A/scripts/"
+# Builds EtLink as scripts/build-link.sh does: the files, then the stamp.
+cat > "$A/scripts/build-link.sh" <<'EOF'
+#!/bin/sh
+cd "$(dirname "$0")/.."
+echo built >> "$T/builds"
+rev=$(scripts/etd-pin --revision)
+mkdir -p Vendor/etd/apple/EtLink/EtLinkFFI.xcframework Vendor/etd/apple/EtLink/Sources/EtLink
+/usr/libexec/PlistBuddy -c "Add :XCFrameworkFormatVersion string 1.0" Vendor/etd/apple/EtLink/EtLinkFFI.xcframework/Info.plist >/dev/null 2>&1 || true
+# As uniffi writes it: no newline at the end.
+printf '// swiftlint:enable all' > Vendor/etd/apple/EtLink/Sources/EtLink/et_link.swift
+scripts/etd-pin --stamp "$rev"
+EOF
+chmod +x "$A/scripts/build-link.sh"
+g -C "$A" init -q
+g -C "$A" submodule add -q "$T/etd" Vendor/etd 2>/dev/null
+g -C "$A" add -A && g -C "$A" commit -qm app
+
+fails=0
+run() { # <args…>: scripts/etd-pin in the app; output in $T/out, exit in $code
+  code=0
+  rm -f "$T/builds"
+  "$A/scripts/etd-pin" "$@" > "$T/out" 2>&1 || code=$?
+}
+check() { # <what> <expected exit> <words in the output>
+  if [ "$code" = "$2" ] && grep -qF -- "$3" "$T/out"; then echo "ok    $1"
+  else echo "FAIL  $1 (exit $code)"; sed 's/^/      /' "$T/out"; fails=1; fi
+}
+built() { # <what> <yes|no>
+  local did=no; [ -s "$T/builds" ] && did=yes
+  if [ "$did" = "$2" ]; then echo "ok    $1"; else echo "FAIL  $1 (built: $did)"; fails=1; fi
+}
+stamp() { # <framework revision> <API revision>: an EtLink of other builds
+  "$A/scripts/build-link.sh" > /dev/null
+  /usr/libexec/PlistBuddy -c "Set :EtdRevision $1" "$A/Vendor/etd/apple/EtLink/EtLinkFFI.xcframework/Info.plist"
+  sed -i.bak '$d' "$A/Vendor/etd/apple/EtLink/Sources/EtLink/et_link.swift" && rm -f "$A/Vendor/etd/apple/EtLink/Sources/EtLink/et_link.swift.bak"
+  echo "// Built from etd revision $2" >> "$A/Vendor/etd/apple/EtLink/Sources/EtLink/et_link.swift"
+}
+
+run --release
+check "no EtLink, a release: it is built" 0 "all of the pin ${NEW:0:7}"
+built "  by scripts/build-link.sh" yes
+run
+check "built from the pin: all of the pin" 0 "EtLink: XCFramework ${NEW:0:7}, Swift API ${NEW:0:7}"
+[ "$(head -1 "$A/Vendor/etd/apple/EtLink/Sources/EtLink/et_link.swift")" = "// swiftlint:enable all" ] \
+  && echo "ok    the Swift API's own last line stays whole" || { echo "FAIL  the stamp joined the last line"; fails=1; }
+"$A/scripts/etd-pin" --stamp > /dev/null
+[ "$(wc -l < "$A/Vendor/etd/apple/EtLink/Sources/EtLink/et_link.swift" | tr -d ' ')" = 2 ] \
+  && echo "ok    a second stamp replaces the first" || { echo "FAIL  two stamps"; fails=1; }
+
+run --release
+check "a release of the same: nothing to do" 0 "all of the pin"
+built "  nothing built again" no
+
+stamp "$OLD" "$NEW"
+run
+check "a stale XCFramework: a warning in a development build" 0 "warning: etd-pin: the XCFramework is of etd ${OLD:0:7}"
+run --release
+check "a release builds it again" 0 "all of the pin ${NEW:0:7}"
+built "  by scripts/build-link.sh" yes
+
+stamp "$OLD" "$OLD"
+run --release --no-build
+check "with --no-build (Xcode's phase), it stops" 1 "error: etd-pin: the Swift API is of etd ${OLD:0:7}"
+ET_ETD_OVERRIDE=1 "$A/scripts/etd-pin" --release --no-build > "$T/out" 2>&1 && code=0 || code=$?
+check "ET_ETD_OVERRIDE=1: a warning, not a stop" 0 "warning: etd-pin: the XCFramework is of etd ${OLD:0:7}"
+
+/usr/libexec/PlistBuddy -c "Delete :EtdRevision" "$A/Vendor/etd/apple/EtLink/EtLinkFFI.xcframework/Info.plist"
+run
+check "an EtLink of before Board #401 has no revision" 0 "the XCFramework has no revision"
+
+"$A/scripts/build-link.sh" > /dev/null
+echo changed > "$A/Vendor/etd/crates/lib.rs"
+run --release
+check "a dirty pin stops a release" 1 "Vendor/etd has changes in Cargo.toml, Cargo.lock or crates/"
+built "  and nothing is built from it" no
+run
+check "a development build says it is a local etd" 0 "warning: etd-pin: Vendor/etd has changes"
+g -C "$A/Vendor/etd" checkout -q -- crates/lib.rs
+
+g -C "$A/Vendor/etd" checkout -q "$OLD"
+run --release
+check "another commit than the pin stops a release" 1 "Vendor/etd is at ${OLD:0:7}, not the pin ${NEW:0:7}"
+built "  and nothing is built" no
+run
+check "a development build shows the override" 0 "warning: etd-pin: Vendor/etd is at ${OLD:0:7}, not the pin ${NEW:0:7}: a local etd"
+g -C "$A/Vendor/etd" checkout -q "$NEW"
+
+# Bundled etds: one of the pin, one of the other commit, one before 0.0.52.
+"$A/scripts/build-link.sh" > /dev/null
+bundle() { # <name> <script body>
+  mkdir -p "$T/$1.app/Contents/MacOS"
+  printf '#!/bin/sh\n%s\n' "$2" > "$T/$1.app/Contents/MacOS/etd"
+  chmod +x "$T/$1.app/Contents/MacOS/etd"
+}
+bundle pin "echo '{\"revision\": \"$NEW\", \"version\": \"0.0.52\"}'"
+bundle other "echo '{\"revision\": \"$OLD\", \"version\": \"0.0.52\"}'"
+bundle older "echo 'usage: etd …'; exit 1"
+run --release --app "$T/pin.app"
+check "the app's etd of the pin" 0 "the app's etd 0.0.52 (${NEW:0:7})"
+run --release --app "$T/other.app"
+check "an app's etd of another commit, same version, stops a release" 1 "the app's etd is of ${OLD:0:7}"
+run --release --app "$T/older.app"
+check "an etd without a revision stops a release" 1 "the app's etd is of none"
+run --app "$T/other.app"
+check "in a development build, Xcode's warning" 0 "warning: etd-pin: the app's etd is of ${OLD:0:7}"
+
+[ $fails = 0 ] && echo PASS
+exit $fails

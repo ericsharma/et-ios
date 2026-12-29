@@ -120,7 +120,7 @@ At each start the app compares its bundled etd with the one that runs:
 
 | etd is managed by | The app |
 |---|---|
-| E.T. | restarts its login item when the build (version or commit) differs, and updates an older `~/.local/bin/etd` |
+| E.T. | restarts its login item when the build differs: another version, another commit (`revision` of `etd status --json`), or a running etd with no revision; then updates an older `~/.local/bin/etd` |
 | `etd install` | puts its etd and etd-ssh in place of older ones, then runs `etd install` from there: the same service with its settings (relays, proxy), key and network. When the new one does not answer in 30 s, the old files are back |
 | Nix, or by hand | changes nothing |
 
@@ -128,6 +128,22 @@ At each start the app compares its bundled etd with the one that runs:
 - Then, once for each build, `etd hook install`, only where Claude Code already has etd's hooks.
 - **Let E.T. manage etd** is offered only when the service has no settings of its own: the login item's plist is fixed. The old etd stops only after launchd could start E.T.'s login item, and comes back when E.T.'s etd does not.
 - `scripts/check-etd` stops `mac-release` and `testflight` when `Vendor/etd` lacks the newest etd release.
+
+The login item's restart (Board #401, `EtdRestart` in ETOnboarding):
+
+- Only when the running etd is E.T.'s own: the login item is on, etd says the app manages it, and its program is in this app (or that app is gone). An etd of another copy of E.T., such as a build in Xcode's folder, is left alone.
+- It waits while managed sessions run on this Mac's etd (asked over the app's own connection; an etd without managed sessions has none), and tries again every 2 minutes. Settings shows why it waits, with **Restart etd Now**.
+- After the restart it waits 30 s for the bundled build: a new pid with its version and revision. If it does not come, the app logs it, Settings shows it, and that build is not tried again until another build or Restart etd Now.
+- A bundle without a revision (built from a source archive) compares versions only. Features are still asked of etd (`live.managed`), never read from the version or the revision.
+- Tested: `EtdRestartTests` (stand-ins: equal versions with other revisions, an unchanged build, an older status, managed sessions, a failed restart and kickstart, other etds), and section 13 of `scripts/mac-onboarding-test` (real etds: the same version built under another revision, restarted, checked, and a build that does not come up).
+
+
+Which etd each part comes from (`scripts/etd-pin`):
+
+- `scripts/build-link.sh` stamps EtLink with Vendor/etd's revision (etd's rule: the commit, `-dirty` for changes in Cargo.toml, Cargo.lock or crates/): the key `EtdRevision` of EtLinkFFI.xcframework's Info.plist, and the last line of et_link.swift. etd stamps its own binary (`etd version --json`).
+- `mac-release` and `testflight` need Vendor/etd at the commit's pin with no change, and build EtLink again when it is missing, unstamped or stale. `mac-release` checks the etd in the built app too.
+- The ET-mac build phase compares EtLink and the bundled etd with the pin: Xcode warnings in a Debug build, a stop in a Release build (`ET_ETD_OVERRIDE=1` makes it a warning, never in the release scripts). Settings shows "etd in this app … · a local etd, not the pin …" for a build from a local Vendor/etd.
+
 
 ## 5. Work
 

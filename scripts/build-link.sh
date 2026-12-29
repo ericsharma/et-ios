@@ -27,5 +27,9 @@ else
     fi
   fi
 fi
+# The revision it is built from, stamped on the XCFramework and the Swift API
+# after (scripts/etd-pin, Board #401).
+rev=$(scripts/etd-pin --revision)
 # No exec: hold-checkout still has to give the checkout back.
 Vendor/etd/scripts/build-ios.sh
+scripts/etd-pin --stamp "$rev"

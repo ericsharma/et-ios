@@ -6,6 +6,8 @@ set -eu
 . "$(dirname "$0")/xcode-lock"
 . "$(dirname "$0")/hold-checkout"
 "$(dirname "$0")/check-etd"
+# EtLink of the clean pin, built again when stale (Board #401).
+env -u ET_ETD_OVERRIDE "$(dirname "$0")/etd-pin" --release
 cd "$(dirname "$0")/../App"
 . ../scripts/asc.env
 ../scripts/unlock-signing
@@ -20,8 +22,6 @@ ARCHIVE=../.build-app/ET-$BUILD.xcarchive
 mkdir -p ../.build-app
 AUTH="-allowProvisioningUpdates -authenticationKeyPath $ASC_KEY_PATH -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
 
-[ -d ../Vendor/etd/apple/EtLink/EtLinkFFI.xcframework ] \
-  || { echo "EtLink not built: run scripts/build-link.sh first."; exit 1; }
 xcodegen generate -q
 echo "Archiving build $BUILD…"
 # shellcheck disable=SC2086

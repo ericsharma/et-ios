@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Which etd E.T.'s generated parts come from, against the Vendor/etd pin
+# (Board #401). A revision follows etd's own rule (Vendor/etd's
+# docs/ARCHITECTURE.md, "Build identity"): Vendor/etd's commit, "-dirty" when
+# Cargo.toml, Cargo.lock or crates/ have changes. etd puts it into its binary
+# itself (`etd version --json`); scripts/build-link.sh stamps EtLink with it:
+#   the XCFramework: key EtdRevision of EtLinkFFI.xcframework/Info.plist
+#   the Swift API:   the last line of Sources/EtLink/et_link.swift
+#
+#   scripts/etd-pin                   each part against the pin; an override
+#                                     or a stale part is a "warning:" line
+#   scripts/etd-pin --app <E.T..app>  also the etd bundled in that app
+#   scripts/etd-pin --release         for a release (scripts/mac-release,
+#     scripts/testflight): Vendor/etd must be the commit's pin with no change;
+#     EtLink missing, unstamped or of another revision is built again
+#     (scripts/build-link.sh) and checked again; anything else is an
+#     "error:" line and exit 1
+#   scripts/etd-pin --release --no-build  the same without building (an Xcode
+#     build phase of a Release build)
+#   scripts/etd-pin --revision        prints Vendor/etd's revision now
+#   scripts/etd-pin --stamp [<rev>]   stamps EtLink (scripts/build-link.sh)
+# ET_ETD_OVERRIDE=1: a Release build phase from a local etd warns instead of
+# stopping. scripts/mac-release and scripts/testflight never take it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+LINK=Vendor/etd/apple/EtLink
+FRAMEWORK=$LINK/EtLinkFFI.xcframework
+API=$LINK/Sources/EtLink/et_link.swift
+MARK="// Built from etd revision "
+
+release=0 build=1 app= action=check stamp_rev=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --release) release=1 ;;
+    --no-build) build=0 ;;
+    --app) app=$2; shift ;;
+    --revision) action=revision ;;
+    --stamp) action=stamp; [ $# -lt 2 ] || [ "${2#--}" != "$2" ] || { stamp_rev=$2; shift; } ;;
+    *) echo "usage: scripts/etd-pin [--release [--no-build]] [--app <E.T..app>] | --revision | --stamp [<rev>]" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+source_revision() {
+  local rev
+  rev=$(git -C Vendor/etd rev-parse HEAD)
+  git -C Vendor/etd diff --quiet HEAD -- Cargo.toml Cargo.lock crates || rev="$rev-dirty"
+  echo "$rev"
+}
+framework_revision() { /usr/libexec/PlistBuddy -c "Print :EtdRevision" "$FRAMEWORK/Info.plist" 2>/dev/null || true; }
+api_revision() { { tail -1 "$API" 2>/dev/null || true; } | sed -n "s|^$MARK||p"; }
+short() { case $1 in "") echo "none" ;; *-dirty) echo "${1:0:7}-dirty" ;; *) echo "${1:0:7}" ;; esac; }
+
+[ -e Vendor/etd/.git ] || { echo "error: etd-pin: Vendor/etd is not checked out (git submodule update --init Vendor/etd)"; exit 1; }
+
+case $action in
+  revision) source_revision; exit 0 ;;
+  stamp)
+    rev=${stamp_rev:-$(source_revision)}
+    /usr/libexec/PlistBuddy -c "Delete :EtdRevision" "$FRAMEWORK/Info.plist" >/dev/null 2>&1 || true
+    /usr/libexec/PlistBuddy -c "Add :EtdRevision string $rev" "$FRAMEWORK/Info.plist"
+    if [ -n "$(api_revision)" ]; then sed -i.bak '$d' "$API" && rm -f "$API.bak"; fi
+    # uniffi's file ends without a newline.
+    [ -z "$(tail -c1 "$API")" ] || echo >> "$API"
+    echo "$MARK$rev" >> "$API"
+    echo "etd-pin: EtLink stamped with etd $(short "$rev")"
+    exit 0
+    ;;
+esac
+
+# A release is a commit: its pin. Else the index's (a bump being made).
+if [ $release = 1 ]; then pin=$(git rev-parse HEAD:Vendor/etd); else pin=$(git rev-parse :Vendor/etd); fi
+src=$(source_revision)
+problems=()
+fixable=()
+say() { echo "etd-pin: $*"; }
+
+say "the pin ${pin:0:7}, Vendor/etd $(short "$src")"
+if [ "${src%-dirty}" != "$pin" ]; then
+  problems+=("Vendor/etd is at $(short "$src"), not the pin ${pin:0:7}: a local etd (keep it: git add Vendor/etd; back to the pin: git submodule update Vendor/etd)")
+elif [ "$src" != "$pin" ]; then
+  problems+=("Vendor/etd has changes in Cargo.toml, Cargo.lock or crates/: a local etd (git -C Vendor/etd status)")
+elif [ $release = 1 ] && ! git -C Vendor/etd diff --quiet HEAD; then
+  problems+=("Vendor/etd has changes: $(git -C Vendor/etd diff --name-only HEAD | head -3 | tr '\n' ' ')")
+fi
+
+check_link() {
+  fixable=()
+  local f a
+  f=$(framework_revision)
+  a=$(api_revision)
+  if [ ! -d "$FRAMEWORK" ] || [ ! -f "$API" ]; then
+    fixable+=("EtLink is not built")
+  else
+    [ -n "$f" ] || fixable+=("the XCFramework has no revision (built before Board #401, or not by scripts/build-link.sh)")
+    [ -n "$a" ] || fixable+=("the Swift API has no revision (built before Board #401, or not by scripts/build-link.sh)")
+    [ -z "$f" ] || [ "$f" = "$src" ] || fixable+=("the XCFramework is of etd $(short "$f"), Vendor/etd is $(short "$src"): stale")
+    [ -z "$a" ] || [ "$a" = "$src" ] || fixable+=("the Swift API is of etd $(short "$a"), Vendor/etd is $(short "$src"): stale")
+  fi
+  say "EtLink: XCFramework $(short "$f"), Swift API $(short "$a")"
+}
+check_link
+
+# Only from a clean pin: never a release's EtLink from a local etd.
+if [ $release = 1 ] && [ $build = 1 ] && [ ${#problems[@]} = 0 ] && [ ${#fixable[@]} -gt 0 ]; then
+  printf 'etd-pin: %s\n' "${fixable[@]}"
+  say "building EtLink again from the pin (scripts/build-link.sh)…"
+  mkdir -p .build-checks
+  scripts/build-link.sh > .build-checks/etd-pin-build-link.log 2>&1 \
+    || { tail -15 .build-checks/etd-pin-build-link.log; echo "error: etd-pin: scripts/build-link.sh failed (log: .build-checks/etd-pin-build-link.log)"; exit 1; }
+  check_link
+fi
+# bash 3.2 (an Xcode build phase's): an empty array is unset under set -u.
+[ ${#fixable[@]} = 0 ] || problems+=("${fixable[@]}")
+
+if [ -n "$app" ]; then
+  etd="$app/Contents/MacOS/etd"
+  want=$(sed -n 's/^version = "\(.*\)"$/\1/p' Vendor/etd/Cargo.toml | head -1)
+  if [ ! -x "$etd" ]; then
+    problems+=("$app has no etd")
+  else
+    # An etd before 0.0.52 answers `version --json` with its usage: none.
+    got=$("$etd" version --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("version") or "-", d.get("revision") or "")' 2>/dev/null) || got=
+    read -r v r <<< "${got:-- }"
+    say "the app's etd ${v:--} ($(short "${r:-}"))"
+    [ "${r:-}" = "$src" ] || problems+=("the app's etd is of $(short "${r:-}"), Vendor/etd is $(short "$src")")
+    [ "${v:-}" = "$want" ] || problems+=("the app's etd says version ${v:--}, Vendor/etd's Cargo.toml $want")
+  fi
+fi
+
+[ ${#problems[@]} -gt 0 ] || { say "all of the pin ${pin:0:7}"; exit 0; }
+level=warning
+[ $release = 0 ] || [ "${ET_ETD_OVERRIDE:-}" = 1 ] || level=error
+for p in "${problems[@]}"; do echo "$level: etd-pin: $p"; done
+[ $level = warning ]

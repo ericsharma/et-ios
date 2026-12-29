@@ -66,7 +66,11 @@ import ETOnboarding
         let new = EtdBuild(version: "0.0.52", revision: "b")
         #expect(new.differs(from: EtdBuild(version: "0.0.51", revision: "b")))
         #expect(new.differs(from: EtdBuild(version: "0.0.52", revision: "a")))
-        #expect(!new.differs(from: new) && !new.differs(from: EtdBuild(version: "0.0.52")))
+        #expect(!new.differs(from: new))
+        // An etd before 0.0.52 says no revision: another build (Board #401).
+        #expect(new.differs(from: EtdBuild(version: "0.0.52")))
+        // A bundle built without one: versions only.
+        #expect(!EtdBuild(version: "0.0.52").differs(from: new))
         #expect(new.isNewer(than: "0.0.9") && !new.isNewer(than: "0.1.0") && !new.isNewer(than: "0.0.52"))
         #expect(!new.isNewer(than: "?"))
     }

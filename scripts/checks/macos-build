@@ -14,5 +14,5 @@ for f in Contents/MacOS/etd Contents/MacOS/etd-ssh Contents/Resources/etd-versio
   [ -e "$app/$f" ] || fail "the bundle has no $f"
 done
 note "$(grep -c 'warning:' "$LOGS/macos-build.log" || true) warning lines"
-# Which etd the app carries: its version and the commit it was built from.
-echo "bundled etd: $("$app/Contents/MacOS/etd" version --json 2>/dev/null || "$app/Contents/MacOS/etd" --version)"
+# Which etd the app carries, and EtLink: of the pin, or a local etd.
+pin_note --app "$app"

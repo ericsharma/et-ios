@@ -8,6 +8,8 @@
 //   REAL_MM    the real `mm`
 //   ETD_VERSION  the version in Vendor/etd, as the app's bundle says it
 //   OLD_ETD_BIN  optional: a directory with an older etd (section 12)
+//   OTHER_REV_ETD_BIN  optional: the same etd built under another revision
+//              (section 13)
 import ETOnboarding
 import EtLink
 import Foundation
@@ -230,7 +232,58 @@ func run() async throws {
     } else {
         print("12. An older etd: not checked (no OLD_ETD_BIN)")
     }
+    if let other = env["OTHER_REV_ETD_BIN"], !other.isEmpty {
+        try await loginItemRestart(URL(fileURLWithPath: other).appendingPathComponent("etd"), link: link)
+    } else {
+        print("13. E.T.'s login item, by build: not checked (no OTHER_REV_ETD_BIN)")
+    }
 }
+
+// MARK: - The login item's restart (Board #401)
+
+/// An etd of the app's version but of another commit runs, as after an app
+/// update between two commits of one release. The app's restart (EtdRestart,
+/// with stop and start here in place of launchctl) puts the bundled build in
+/// its place and checks it; a build that does not come up is a failure.
+func loginItemRestart(_ program: URL, link: Link) async throws {
+    let old = Place(name: "rev", program: program)
+    let new = Place(name: "rev")
+    try startEtd(old)
+    let before = try old.cli.status()
+    let bundled = try EtdCLI(executable: etd).build()
+    print("13. E.T.'s login item, by build: etd \(EtdRestart.describe(EtdRestart.build(of: before))) runs, the app has \(EtdRestart.describe(bundled))")
+    check(before.version == bundled.version && before.revision != nil && before.revision != bundled.revision,
+          "the same version, another revision")
+    // What the app asks before a restart: managed sessions that run.
+    let host = try await link.pair(url: try old.cli.invite(machine: false), deviceName: "test-app").connect(link)
+    let managed = try await host.liveManaged()
+    host.close()
+    let running = managed?.sessions.filter { $0.state == "running" }.count ?? 0
+    check(running == 0, "managed sessions that run: \(running) (\(managed == nil ? "no live.managed" : "asked over the link"))")
+    let cli = old.cli
+    let restarted = await EtdRestart.run(running: before, bundled: bundled, own: true, failed: nil, managed: { running },
+                                         kickstart: { stopEtd(old); try startEtd(new) }, status: { try cli.status() })
+    check(restarted == .restarted(from: EtdRestart.describe(EtdRestart.build(of: before)), to: EtdRestart.describe(bundled)),
+          "restarted: \(restarted)")
+    let after = try cli.status()
+    check(after.revision == bundled.revision && after.id == before.id && after.pid != before.pid,
+          "it runs the bundled revision, same id, another pid")
+    let again = await EtdRestart.run(running: after, bundled: bundled, own: true, failed: nil, managed: { 0 },
+                                     kickstart: { throw EtdCLI.Failure(command: "kickstart", status: 1, output: "not expected") },
+                                     status: { try cli.status() })
+    check(again == .current, "the same build again: nothing to do (\(again))")
+    // The app's bundle says the other build, but launchd starts this one again.
+    let otherBuild = EtdRestart.build(of: before)
+    let failed = await EtdRestart.run(running: after, bundled: otherBuild, own: true, failed: nil, managed: { 0 },
+                                      kickstart: { stopEtd(new); try startEtd(new) }, status: { try cli.status() }, tries: 10)
+    if case .failed(let why) = failed {
+        check(why.contains("did not come up"), "a build that does not come up is a failure: \(why)")
+    } else {
+        check(false, "a build that does not come up is a failure: \(failed)")
+    }
+    stopEtd(new)
+}
+
 
 // MARK: - The Logbook (Board #346)
 

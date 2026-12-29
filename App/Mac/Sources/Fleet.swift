@@ -336,6 +336,21 @@ final class Fleet: AgentDesk {
         return host
     }
 
+    /// The managed sessions that run on this Mac's etd now: a restart of etd
+    /// ends them (Board #401). 0 from an etd without managed sessions; nil:
+    /// E.T. could not ask (not paired, or not connected within 15 s).
+    func runningManagedSessions() async -> Int? {
+        guard hub != nil else { return nil }
+        for _ in 0..<30 where hubHost == nil { try? await Task.sleep(for: .milliseconds(500)) }
+        guard let host = hubHost else { return nil }
+        do {
+            return try await host.liveManaged()?.sessions.filter { $0.state == "running" }.count ?? 0
+        } catch {
+            log.add("etd's managed sessions: \(Self.describe(error))")
+            return nil
+        }
+    }
+
     /// Every machine with its own connection (hub and network machines),
     /// by name: the Shared Files list asks each.
     func directHosts() -> [String: IrohHost] {

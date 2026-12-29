@@ -6,6 +6,10 @@ need cargo "rustup"
 need xcodebuild "Xcode"
 ready
 [ $# = 0 ] || fail "takes no arguments"
+# The stamps and the pin check itself, against stand-ins (stale, dirty, off the pin).
+scripts/etd-pin-test > "$LOGS/etd-pin-test.log" 2>&1 \
+  || { grep FAIL "$LOGS/etd-pin-test.log" | head -5 || true; fail "scripts/etd-pin-test failed"; }
+note "etd-pin: $(grep -c '^ok' "$LOGS/etd-pin-test.log") ok against stand-ins"
 code=0
 scripts/build-link.sh > "$LOGS/etlink-build.log" 2>&1 || code=$?
 report_skips "$LOGS/etlink-build.log" EtLink
@@ -15,4 +19,5 @@ if [ $code != 0 ]; then
   fail "scripts/build-link.sh exited $code (log: $LOGS/etlink-build.log)"
 fi
 grep -E '^build-link:' "$LOGS/etlink-build.log" || true
+pin_note
 tail -1 "$LOGS/etlink-build.log"

@@ -74,10 +74,33 @@ final class Setup {
     let cli: EtdCLI? = Bundle.main.url(forAuxiliaryExecutable: "etd").map { EtdCLI(executable: $0) }
 
     /// The bundled etd's version, written by scripts/bundle-etd-mac.sh.
-    static let bundledEtdVersion: String? = Bundle.main.url(forResource: "etd-version", withExtension: nil)
-        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .flatMap { $0.isEmpty ? nil : $0 }
+    static let bundledEtdVersion: String? = resource("etd-version")
+    /// The Vendor/etd commit this app was built with (scripts/bundle-etd-mac.sh).
+    static let pinnedEtd: String? = resource("etd-pin")
+
+    private static func resource(_ name: String) -> String? {
+        Bundle.main.url(forResource: name, withExtension: nil)
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The bundled etd's build (`etd version --json`).
+    private(set) var bundledBuild: EtdBuild?
+    /// Why E.T.'s login item does not run the bundled build yet: managed
+    /// sessions run, or its restart failed. Settings shows it, with Restart Now.
+    private(set) var etdPending: String?
+    @ObservationIgnored private var restartRetry: Task<Void, Never>?
+    /// A bundled build whose restart failed: not tried again until another
+    /// build, or the owner's Restart Now (Board #401).
+    private static let failedRestartKey = "etd.restartFailed"
+
+    /// A development build whose etd is not the pinned one: from a local
+    /// Vendor/etd, kept in sight (Board #401).
+    var etdOverride: String? {
+        guard let pin = Self.pinnedEtd, let revision = bundledBuild?.revision, revision != pin else { return nil }
+        return "a local etd, not the pin \(pin.prefix(7))"
+    }
 
     /// The app at its place, not a build in Xcode's folder or one that macOS
     /// runs from a copy: only this one changes the etd outside it.
@@ -116,6 +139,7 @@ final class Setup {
             return
         }
         stage = .looking
+        if bundledBuild == nil { bundledBuild = try? await Self.offMain { try cli.build() } }
         do {
             let status = try await Self.offMain { try cli.status() }
             self.status = status
@@ -233,28 +257,76 @@ final class Setup {
     }
 
     /// After an app update the login item still runs the etd it started
-    /// with; launchd restarts it on the new binary (KeepAlive). Only E.T.'s
-    /// own login item: an etd from Nix, brew or the CLI is left alone.
-    /// Another commit under the same version is another etd too.
-    private func restartIfOld(_ cli: EtdCLI, running status: EtdStatus) async {
-        let old = status.version
-        guard Self.agent.status == .enabled, let build = try? await Self.offMain({ try cli.build() }),
-              build.differs(from: EtdBuild(version: old ?? "?", revision: status.revision)) else { return }
-        let new = build.version
-        let oldPid = status.pid
-        stage = .working("Updating etd…")
-        do {
-            let label = Self.agentLabel
-            try await Self.offMain { try Self.kickstartAgent(label) }
-        } catch {
-            fleet.log.add("etd restart failed: \(error)")
+    /// with; launchd restarts it on the new binary (KeepAlive). By build, not
+    /// only by version: two commits of one version are two etds (Board #401).
+    /// Only E.T.'s own login item with its program in this bundle: an etd
+    /// from Nix, brew, the CLI or another copy of E.T. is left alone. It waits
+    /// while managed sessions run (a restart ends them), and a build that did
+    /// not come up is not tried again. `force`: the owner's Restart Now.
+    private func restartIfOld(_ cli: EtdCLI, running status: EtdStatus, force: Bool = false) async {
+        guard let build = try? await Self.offMain({ try cli.build() }) else { return }
+        bundledBuild = build
+        let own = EtdRestart.isOwn(status, loginItemOn: Self.agent.status == .enabled, bundlePath: Bundle.main.bundlePath)
+        let label = Self.agentLabel
+        let result = await EtdRestart.run(
+            running: status, bundled: build, own: own, force: force,
+            failed: UserDefaults.standard.string(forKey: Self.failedRestartKey),
+            managed: { [fleet] in await fleet.runningManagedSessions() },
+            starting: { [weak self] in await self?.updating() },
+            kickstart: { try await Self.offMain { try Self.kickstartAgent(label) } },
+            status: { try await Self.offMain { try cli.status() } })
+        etdPending = nil
+        switch result {
+        case .current: break
+        case .leftAlone(let why): fleet.log.add("etd not restarted: \(why)")
+        case .restarted(let from, let to):
+            UserDefaults.standard.removeObject(forKey: Self.failedRestartKey)
+            fleet.log.add("etd restarted: \(from) -> \(to)")
+            if let now = try? await Self.offMain({ try cli.status() }) {
+                self.status = now
+                manager = now.resolvedManager
+            }
+        case .waiting(let why):
+            etdPending = "etd \(EtdRestart.describe(build)) takes over when nothing holds it: \(why)."
+            fleet.log.add("etd restart waits: \(why)")
+            retryRestart(cli)
             return
+        case .failed(let why):
+            UserDefaults.standard.set(EtdRestart.mark(build), forKey: Self.failedRestartKey)
+            etdPending = "etd \(EtdRestart.describe(build)) didn't take over: \(why). See ~/Library/Logs/etd.log."
+            fleet.log.add("etd restart failed: \(why)")
         }
-        guard await waitForEtd(cli, version: new, not: oldPid) else {
-            fleet.log.add("etd restart: etd \(new) didn't come up. See ~/Library/Logs/etd.log.")
-            return
+        // After the run: cancelling the retry that called this ends nothing.
+        restartRetry?.cancel()
+        restartRetry = nil
+    }
+
+    /// While the restart waits: again every 2 minutes.
+    private func retryRestart(_ cli: EtdCLI) {
+        restartRetry?.cancel()
+        restartRetry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(120))
+            guard !Task.isCancelled, let status = try? await Self.offMain({ try cli.status() }) else { return }
+            await self?.restartIfOld(cli, running: status)
         }
-        fleet.log.add("etd restarted: \(old ?? "?") -> \(new)")
+    }
+
+    /// Settings' Restart Now: also while managed sessions run, and after a
+    /// failed try. Never an etd that is not E.T.'s own.
+    func restartEtdNow() {
+        guard let cli else { return }
+        restartRetry?.cancel()
+        restartRetry = nil
+        Task {
+            guard let status = try? await Self.offMain({ try cli.status() }) else { return }
+            await restartIfOld(cli, running: status, force: true)
+        }
+    }
+
+    /// The onboarding screen says so; Settings' Restart Now leaves the
+    /// Machines screen as it is.
+    private func updating() {
+        if stage != .done { stage = .working("Updating etd…") }
     }
 
     // MARK: - An etd outside the app (docs/PLAN-macos.md §4.4)

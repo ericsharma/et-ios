@@ -72,11 +72,25 @@ need_generated() {
   missing "App/Generated has no Info.plists (brew install xcodegen; cd App && xcodegen generate)"
 }
 
+# Which etd EtLink (and, with --app <E.T..app>, the bundled etd) come from,
+# against the pin (scripts/etd-pin, Board #401): its warnings are printed and
+# counted in the footer. A check of a development build does not stop on them.
+pin_note() {
+  local out warnings
+  out=$(scripts/etd-pin "$@" 2>&1) || true
+  warnings=$(printf '%s\n' "$out" | grep -c '^warning:' || true)
+  printf '%s\n' "$out" | grep -E '^warning:|EtLink:|the app.s etd' || true
+  if [ "$warnings" = 0 ]; then note "etd-pin: of the pin"; else note "etd-pin: $warnings warnings"; fi
+}
+
 # Swift Testing's and XCTest's skipped tests, from a log: listed, and counted
 # in the footer, so a pass with skips does not look like a full pass.
 report_skips() { # <log> <what>
   local log=$1 what=$2 lines skipped total
-  lines=$(grep -E '(Test|Suite) .*skipped' "$log" | grep -v 'Executed ' | sort -u || true)
+  # One line per test: Swift Testing's "Test name() skipped", XCTest's "Test
+  # Case '…' skipped" (not its "…: Test skipped - why" line before it).
+  lines=$(grep -E "Test Case '.*' skipped|Test .*\) skipped|Suite .* skipped" "$log" | grep -v 'Executed ' | sort -u || true)
+
   skipped=$(printf '%s' "$lines" | grep -c '' || true)
   total=$(sed -n 's/.*Test run with \([0-9]*\) tests\{0,1\} .*/\1/p' "$log" | tail -1)
   if [ -z "$total" ] || [ "$total" = 0 ]; then

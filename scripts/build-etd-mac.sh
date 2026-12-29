@@ -13,7 +13,8 @@ unset IPHONEOS_DEPLOYMENT_TARGET 2>/dev/null || true
 SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
 export SDKROOT MACOSX_DEPLOYMENT_TARGET=15.0
 cargo "+$TC" build --release -p etd --bin etd --bin etd-ssh --target aarch64-apple-darwin >&2
-OUT="$PWD/target/aarch64-apple-darwin/release"
+# CARGO_TARGET_DIR: another build of the same source (scripts/mac-onboarding-test).
+OUT="${CARGO_TARGET_DIR:-$PWD/target}/aarch64-apple-darwin/release"
 if [ $# -ge 1 ]; then
   DEST="$1/Contents/MacOS"
   mkdir -p "$DEST"

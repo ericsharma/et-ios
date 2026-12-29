@@ -29,10 +29,11 @@ real login item or service. Releases stay `scripts/mac-release` and
 |---|---|---|---|---|---|
 | `swift-tests` | `swift test` of ETCore: ETCoreTests, ETOnboardingTests, AppTypesTests | EtLink, the apps, anything with a UI | Swift (Xcode or its command line tools), Vendor/etd checked out (fixtures) | no | 10 s built, 2 min cold |
 | `protocol-contract` | Vendor/etd is the pin and unchanged in et-link and et-proto; etd's JSON fixtures read by the app's own types (AppTypesTests); which fixtures no app test reads | etd's own side of the fixtures (etd's checks) | as `swift-tests` | no | 10 s built |
-| `etlink-build` | `scripts/build-link.sh`: et-link built for iOS, the simulator and macOS, the XCFramework, the generated Swift API, the EtLink package's tests on this Mac | the apps | rustup with the toolchain `Vendor/etd/scripts/build-ios.sh` names, cargo, Xcode | yes | 10–25 min cold |
+| `etlink-build` | `scripts/build-link.sh`: et-link built for iOS, the simulator and macOS, the XCFramework, the generated Swift API (both stamped with Vendor/etd's revision), the EtLink package's tests on this Mac; `scripts/etd-pin-test` |
+ the apps | rustup with the toolchain `Vendor/etd/scripts/build-ios.sh` names, cargo, Xcode | yes | 10–25 min cold |
 | `ios-build` | E.T. for iPhone and iPad, its share extension and widget, built for the iOS Simulator (Debug, unsigned) | install, launch, a device build | Xcode with the iOS Simulator SDK, EtLink built, App/Generated | yes | 1 min built, 8 min cold |
 | `macos-build` | E.T. for Mac (Debug, ad-hoc signed `-`), with etd and etd-ssh built by cargo from Vendor/etd and bundled; prints the bundled etd's version and revision | launch, Release, Developer ID | Xcode, cargo, EtLink built, App/Generated | yes | 1 min built, 10 min cold |
-| `macos-onboarding` | `scripts/mac-onboarding-test`: onboarding without the UI against temporary etds (hub, join, pair, ExecOn, takeover, Logbook, an older etd's update); before and after, that no launchd job, LaunchAgent, process or folder of a run is left | the app's UI, the real login item | mm, with the Mac's node answering at `/tmp/manymux-<uid>/manymux.sock`; cargo; Swift; python3; EtLink built | no | 2–4 min |
+| `macos-onboarding` | `scripts/mac-onboarding-test`: onboarding without the UI against temporary etds (hub, join, pair, ExecOn, takeover, Logbook, an older etd's update, the login item's restart between two builds of one version); before and after, that no launchd job, LaunchAgent, process or folder of a run is left | the app's UI, the real login item | mm, with the Mac's node answering at `/tmp/manymux-<uid>/manymux.sock`; cargo; Swift; python3; EtLink built | no | 3–7 min (a second etd build, under another revision, the first time) |
 | `ui-smoke` | E.T. launched for real, each part on its own line: **ios-simulator** (a simulator device made for the run, then deleted: cold launch to the pairing screen, still running after 10 s, quit and launched again, no crash, screenshots) and **macos-app** (the Debug build with its own empty home: the onboarding Join screen drawn, no setup step run, nothing saved, a snapshot) | **device**: never a physical iPhone or iPad (that needs signing); the owner tries builds there | Xcode, an iOS Simulator runtime with an iPhone, python3, EtLink built, App/Generated | yes | 2 min after the builds |
 
 `ui-smoke` builds what it launches (incrementally, in `.build-ios-sim` and
@@ -62,6 +63,8 @@ The last two lines of each check are its footer, the part the Board keeps:
 - Several names: a line each at the end; the exit is the first failure, else 3 if one did not run.
 
 - The second line names the commit (and "+ uncommitted changes"), Vendor/etd's commit and whether it is the pin, and Xcode.
+- `etd-pin: of the pin`, or `etd-pin: N warnings` (`etlink-build`, `ios-build`, `macos-build`): EtLink's stamps and the bundled etd's revision against the pin (`scripts/etd-pin`). A warning is a local etd or a stale EtLink: the build is not of the pin.
+
 
 Full logs: `.build-checks/<name>.log`; screenshots: `.build-checks/ui-smoke/`.
 

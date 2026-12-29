@@ -31,6 +31,10 @@ AGENTS="$HOME/Library/LaunchAgents"
 agents_before=$(ls "$AGENTS" 2>/dev/null || true)
 
 ETD_BIN=$(scripts/build-etd-mac.sh)
+# Section 13 (Board #401): the same etd under another revision, as two
+# commits of one version are. Its own target folder keeps both builds.
+OTHER_REV_ETD_BIN=$(ETD_REVISION=1111111111111111111111111111111111111111 \
+  CARGO_TARGET_DIR="$PWD/Vendor/etd/target/other-revision" scripts/build-etd-mac.sh)
 # Short: Unix socket paths are limited to 104 bytes.
 T=$(mktemp -d /tmp/etdt.XXXX)
 # Who runs in it: scripts/onboarding-leftovers leaves a running test alone.
@@ -84,4 +88,5 @@ swift build -c release --package-path Tools/MacOnboardingTest > "$T/swift-build.
 # install --no-service finds mm on PATH: the wrapper.
 PATH="$T/bin:$PATH" T="$T" ETD_BIN="$ETD_BIN" LOGIN_SH="$T/bin/login-sh" REAL_MM="$REAL_MM" \
   ETD_VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Vendor/etd/Cargo.toml | head -1) OLD_ETD_BIN="${OLD_ETD_BIN:-}" \
+  OTHER_REV_ETD_BIN="$OTHER_REV_ETD_BIN" \
   Tools/MacOnboardingTest/.build/release/MacOnboardingTest

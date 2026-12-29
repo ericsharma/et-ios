@@ -9,4 +9,5 @@ ready
 [ $# = 0 ] || fail "takes no arguments"
 build_ios_sim
 note "$(grep -c 'warning:' "$LOGS/ios-build.log" || true) warning lines"
+pin_note
 echo "built: $(ls -d .build-ios-sim/Build/Products/Debug-iphonesimulator/*.app | tr '\n' ' ')"
