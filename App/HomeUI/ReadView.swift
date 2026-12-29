@@ -19,6 +19,13 @@ struct ReadView<Host: PageHost>: View {
     /// (plans/012).
     @State private var forkAsk: ForkAsk?
     @Environment(\.scenePhase) private var scenePhase
+    /// Find (⌘F, plans/008): open when this page is on top.
+    @Environment(\.findCommand) private var findCommand
+    @State private var findQuery = ""
+    @State private var found = TextFind.none
+    /// What each text `found` looked in is: its block (or turn, for a
+    /// prompt) to scroll to, its turn, and its length.
+    @State private var foundTexts: [FoundText] = []
     #if os(iOS)
     /// The Return that submits now is one with Shift or Option.
     @State private var newLine = false
@@ -61,6 +68,19 @@ struct ReadView<Host: PageHost>: View {
     private struct ForkAsk: Identifiable {
         let id: String
         let plan: Live.ForkPlan
+    }
+
+    private struct FoundText {
+        let id: String
+        let turn: String
+        let length: Int
+    }
+
+    /// Searched again when one of these changes.
+    private struct FindKey: Equatable {
+        let query: String
+        let open: Bool
+        let revision: Int
     }
 
     /// The session's name, also without a row (an old link).
@@ -149,6 +169,7 @@ struct ReadView<Host: PageHost>: View {
                         ForEach(read.turns) { turn in
                             let plan = forkPlan(turn)
                             ReadTurnView(turn: turn, fork: plan.map { plan in { forkAsk = ForkAsk(id: turn.id, plan: plan) } })
+                                .id(turn.id)
                         }
                     }
                     if let pending = read.pending { PromptBox(text: pending, time: nil).opacity(0.6) }
@@ -162,6 +183,29 @@ struct ReadView<Host: PageHost>: View {
             }
             .contentMargins(.top, 14, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
+            .environment(\.findWords, findWords)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let findCommand, findCommand.isOpen {
+                    FindBar(command: findCommand, query: $findQuery, position: found.position, hasMatches: found.current != nil) { next in
+                        if next { found.next() } else { found.previous() }
+                        showMatch(proxy)
+                    }
+                }
+            }
+            // New words: the newest match. New text from the agent: the
+            // matches again, from the same text on.
+            .task(id: FindKey(query: findQuery, open: findCommand?.isOpen == true, revision: read.transcript.revision)) {
+                guard findCommand?.isOpen == true, !findQuery.isEmpty else {
+                    found = .none
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                let again = found.query == findQuery ? found.currentMatch?.text : nil
+                search()
+                if let again { found.select(from: again) } else { showMatch(proxy) }
+            }
+            .onChange(of: findCommand?.isOpen) { _, open in if open != true { findQuery = "" } }
             .onScrollGeometryChange(for: ScrollPlace.self) { geometry in
                 ScrollPlace(top: geometry.visibleRect.minY, bottom: geometry.visibleRect.maxY, height: geometry.contentSize.height)
             } action: { old, new in
@@ -268,6 +312,52 @@ struct ReadView<Host: PageHost>: View {
         .onDisappear {
             read.transcript.stop()
             read.newVisit()
+        }
+    }
+
+    /// What Find marks, while its bar is open.
+    private var findWords: FindWords? {
+        guard findCommand?.isOpen == true, !found.query.isEmpty else { return nil }
+        return FindWords(query: found.query, current: found.currentMatch.map { foundTexts[$0.text].id })
+    }
+
+    /// The owner's prompts and the agent's text of the conversation as
+    /// loaded, on the branch the page shows (not the tool calls).
+    private func search() {
+        var texts: [String] = [], about: [FoundText] = []
+        if read.transcript.onBranch, !read.cleared {
+            for turn in read.transcript.turns {
+                if turn.id != Transcript.leadingTurnID, case .owner(let text) = PromptText(turn.prompt) {
+                    texts.append(text)
+                    about.append(FoundText(id: turn.id, turn: turn.id, length: (text as NSString).length))
+                }
+                for part in turn.parts {
+                    guard case .text(let id, let text) = part else { continue }
+                    texts.append(text)
+                    about.append(FoundText(id: id, turn: turn.id, length: (text as NSString).length))
+                }
+            }
+        }
+        foundTexts = about
+        found = TextFind(findQuery, in: texts, start: .last)
+    }
+
+    /// To the current match: its turn drawn if it is earlier than the page,
+    /// its block where the match is about the same height on the screen as
+    /// in the block, so a long block shows it too.
+    private func showMatch(_ proxy: ScrollViewProxy) {
+        guard let match = found.currentMatch, foundTexts.indices.contains(match.text) else { return }
+        let text = foundTexts[match.text]
+        follows = false
+        read.reveal(text.turn)
+        Task { @MainActor in
+            // After `build` draws it, and the layout.
+            for _ in 0..<20 where !read.turns.contains(where: { $0.id == text.turn }) {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            try? await Task.sleep(for: .milliseconds(30))
+            let height = min(max(Double(match.location) / Double(max(text.length, 1)), 0.1), 0.9)
+            withAnimation(.snappy) { proxy.scrollTo(text.id, anchor: UnitPoint(x: 0.5, y: height)) }
         }
     }
 
@@ -533,12 +623,14 @@ private struct ReadTurnView: View {
     let turn: ReadTurn
     /// A managed Pi forks from this message (plans/012).
     var fork: (() -> Void)?
+    @Environment(\.findWords) private var findWords
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             switch turn.prompt {
             case .owner(let text):
                 PromptBox(text: text, time: turn.time)
+                    .environment(\.findWords, findWords?.at(turn.id))
                 if let fork {
                     Button(action: fork) {
                         Label("Fork from here…", systemImage: "arrow.triangle.branch")
@@ -555,7 +647,7 @@ private struct ReadTurnView: View {
             }
             ForEach(turn.items) { item in
                 switch item.kind {
-                case .text(let blocks): MarkdownView(blocks: blocks).id(item.id)
+                case .text(let blocks): MarkdownView(blocks: blocks).id(item.id).environment(\.findWords, findWords?.at(item.id))
                 case .tools(let tools): ToolCallsView(tools: tools).tint(.secondary)
                 case .mark(let mark): MarkLine(mark: mark).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -584,10 +676,13 @@ private struct PromptBox: View {
     let time: Date?
     @State private var open = false
     @Environment(\.pageFonts) private var fonts
+    @Environment(\.findWords) private var findWords
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(text).font(fonts.body).lineLimit(open ? nil : 6).frame(maxWidth: .infinity, alignment: .leading)
+            // A match opens it, so the match shows.
+            Text(findWords?.mark(text) ?? AttributedString(text)).font(fonts.body).lineLimit(open || findWords?.here == true ? nil : 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let time { Text(time, format: .dateTime.hour().minute()).font(.caption2).foregroundStyle(.secondary) }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
@@ -651,6 +746,7 @@ extension EnvironmentValues {
 struct MarkdownView: View {
     let blocks: [MarkdownBlock]
     @Environment(\.pageFonts) private var fonts
+    @Environment(\.findWords) private var findWords
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -693,17 +789,18 @@ struct MarkdownView: View {
     }
 
     private func text(_ words: AttributedString) -> some View {
-        Text(Self.styled(words, fonts)).lineSpacing(3).textSelection(.enabled)
+        Text(Self.styled(words, fonts, find: findWords)).lineSpacing(3).textSelection(.enabled)
     }
 
-    /// `code` in a line gets a background, so it stands out from the text.
-    static func styled(_ words: AttributedString, _ fonts: PageFonts) -> AttributedString {
+    /// `code` in a line gets a background, so it stands out from the text;
+    /// Find's matches get theirs.
+    static func styled(_ words: AttributedString, _ fonts: PageFonts, find: FindWords? = nil) -> AttributedString {
         var words = words
         for run in words.runs where run.inlinePresentationIntent?.contains(.code) == true {
             words[run.range].backgroundColor = .white.opacity(0.1)
             words[run.range].font = fonts.word
         }
-        return words
+        return find?.mark(words) ?? words
     }
 }
 
@@ -712,6 +809,7 @@ private struct CodeBlock: View {
     let code: String
     let language: String?
     @Environment(\.pageFonts) private var fonts
+    @Environment(\.findWords) private var findWords
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -722,7 +820,7 @@ private struct CodeBlock: View {
             }
             .padding(.horizontal, 10)
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(code).font(fonts.code).textSelection(.enabled).fixedSize()
+                Text(findWords?.mark(code) ?? AttributedString(code)).font(fonts.code).textSelection(.enabled).fixedSize()
                     .padding(.horizontal, 10).padding(.bottom, 10)
             }
         }
@@ -733,6 +831,7 @@ private struct CodeBlock: View {
 private struct TableBlock: View {
     let rows: [[AttributedString]]
     @Environment(\.pageFonts) private var fonts
+    @Environment(\.findWords) private var findWords
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -741,7 +840,7 @@ private struct TableBlock: View {
                     if i > 0 { Divider().gridCellUnsizedAxes(.horizontal) }
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            AtMost(width: 220) { Text(MarkdownView.styled(cell, fonts)).font(fonts.cell).textSelection(.enabled) }
+                            AtMost(width: 220) { Text(MarkdownView.styled(cell, fonts, find: findWords)).font(fonts.cell).textSelection(.enabled) }
                                 .fontWeight(i == 0 ? .semibold : nil)
                                 .padding(.horizontal, 10).padding(.vertical, 8)
                         }

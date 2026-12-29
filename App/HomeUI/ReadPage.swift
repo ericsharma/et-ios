@@ -73,6 +73,13 @@ final class ReadPage {
         if transcript.turns.count > shown { shown += 10 } else { transcript.loadEarlier(); shown += 10 }
     }
 
+    /// Draws the turns back to `turn`: Find goes to a match earlier than
+    /// the page shows (plans/008).
+    func reveal(_ turn: String) {
+        guard let at = transcript.turns.firstIndex(where: { $0.id == turn }) else { return }
+        shown = max(shown, transcript.turns.count - at)
+    }
+
     func sent(_ text: String) {
         if let command = text.split(whereSeparator: \.isWhitespace).first, ["/clear", "/new", "/reset"].contains(command) {
             clearedAt = transcript.turns.last?.id

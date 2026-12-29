@@ -146,6 +146,11 @@ final class SelectModeModel {
         return (tv.text as NSString).substring(with: tv.selectedRange)
     }
 
+    /// Find's matches in the text, the current one in view (plans/008).
+    func highlight(_ find: TextFind) {
+        textView?.highlight(find.matches.map(\.range), current: find.currentMatch?.range)
+    }
+
     func selectScreen() {
         guard let tv = textView else { return }
         let length = (tv.text as NSString).length
@@ -175,6 +180,10 @@ struct SelectModeView: View {
     @State private var source = SelectSource.screen
     @State private var transcript: TerminalText?
     @State private var transcriptStatus: String?
+    /// Find (⌘F, plans/008).
+    @Environment(\.findCommand) private var findCommand
+    @State private var findQuery = ""
+    @State private var found = TextFind.none
 
     /// The Logbook has the session's transcript, or will once its agent
     /// is asked something. One set to Do not record falls back to the
@@ -201,6 +210,10 @@ struct SelectModeView: View {
                         Label("Select", systemImage: "text.cursor").font(.subheadline.weight(.semibold))
                     }
                     Spacer()
+                    if let findCommand {
+                        Button { findCommand.ask(.open) } label: { Image(systemName: "magnifyingglass") }
+                            .accessibilityLabel("Find")
+                    }
                     // Which end the scrub bar moves.
                     Picker("The scrub bar moves", selection: $model.movingStart) {
                         Text("Start").tag(true)
@@ -221,6 +234,12 @@ struct SelectModeView: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(Theme.surface)
+            if let findCommand, findCommand.isOpen {
+                FindBar(command: findCommand, query: $findQuery, position: found.position, hasMatches: found.current != nil) { next in
+                    if next { found.next() } else { found.previous() }
+                    model.highlight(found)
+                }
+            }
             if let shown {
                 SelectTextRepresentable(model: model, text: shown,
                                         initialSelection: source == .screen ? request.initialSelection : nil,
@@ -259,6 +278,15 @@ struct SelectModeView: View {
         }
         .onChange(of: shown?.screenStart, initial: true) { _, start in model.screenStart = start ?? 0 }
         .task { await loadTranscript() }
+        // The words, the other text, or the bar closed: the matches again.
+        .task(id: [findQuery, "\(source)", "\(shown?.text.count ?? -1)", "\(findCommand?.isOpen == true)"]) {
+            // After a new text view is made for the other text.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            if findCommand?.isOpen != true { findQuery = "" }
+            found = findCommand?.isOpen == true ? TextFind(findQuery, in: [shown?.text ?? ""], start: .last) : .none
+            model.highlight(found)
+        }
     }
 
     /// The session's transcript, from the Logbook (as Copilot reads it). On
@@ -535,6 +563,22 @@ final class SelectTextView: UITextView {
     /// A pinch on the terminal or Settings changed the text size.
     @objc private func fontSizeDidChange() {
         font = TerminalHost.font()
+    }
+
+    /// Find's matches (plans/008): all marked, the current one brighter and
+    /// in view. Not selected: that would copy it.
+    func highlight(_ ranges: [NSRange], current: NSRange?) {
+        let all = NSRange(location: 0, length: textStorage.length)
+        textStorage.beginEditing()
+        textStorage.removeAttribute(.backgroundColor, range: all)
+        for range in ranges where NSMaxRange(range) <= all.length {
+            textStorage.addAttribute(.backgroundColor, value: UIColor.systemYellow.withAlphaComponent(0.3), range: range)
+        }
+        if let current, NSMaxRange(current) <= all.length {
+            textStorage.addAttribute(.backgroundColor, value: UIColor.systemOrange.withAlphaComponent(0.8), range: current)
+        }
+        textStorage.endEditing()
+        if let current { scrollRangeToVisible(current) }
     }
 
     @objc private func swiped(_ g: UISwipeGestureRecognizer) {

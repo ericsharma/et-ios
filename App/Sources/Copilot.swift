@@ -52,6 +52,12 @@ struct CopilotView: View {
     @FocusState private var editing: Bool
     /// Ask was tapped with no question: the box asks for one.
     @State private var askHint = false
+    /// Find (⌘F, plans/008): the steps with a match, and a jump to each.
+    @Environment(\.findCommand) private var findCommand
+    @State private var findQuery = ""
+    @State private var found = TextFind.none
+    /// Changes on each jump, also to the same step.
+    @State private var jumps = 0
 
     enum Action { case summarize, ask, draft }
 
@@ -65,6 +71,13 @@ struct CopilotView: View {
         VStack(spacing: 0) {
             topBar
             Divider()
+            if let findCommand, findCommand.isOpen {
+                FindBar(command: findCommand, query: $findQuery, position: found.position, hasMatches: found.current != nil) { next in
+                    if next { found.next() } else { found.previous() }
+                    jump()
+                }
+                Divider()
+            }
             turnList
             Divider()
             bottomPanel
@@ -73,6 +86,15 @@ struct CopilotView: View {
         // Each visit: cached steps at once, then refreshed (ticks kept).
         .task(id: page.id) { await load() }
         .onDisappear { asking.cancel() }
+        // The words, new steps, or the bar closed: the matches again.
+        .task(id: [findQuery, "\(turns.count)", "\(findCommand?.isOpen == true)", "\(page.id)"]) {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            if findCommand?.isOpen != true { findQuery = "" }
+            let again = found.query == findQuery ? found.currentMatch?.text : nil
+            found = findCommand?.isOpen == true ? TextFind(findQuery, in: turns.map { $0.prompt + "\n\n" + $0.reply }, start: .last) : .none
+            if let again { found.select(from: again) } else { jump() }
+        }
         .onChange(of: session.copilotDictation) { _, heard in
             guard let heard, !heard.isEmpty else { return }
             session.copilotDictation = nil
@@ -98,6 +120,24 @@ struct CopilotView: View {
         }
     }
     private var poolCount: Int { pool.reduce(0) { $0 + $1.window.selected.count } }
+
+    /// While Find has words: only the steps with a match.
+    private var listed: [Transcript.Turn] {
+        guard !found.query.isEmpty else { return turns }
+        return found.texts.compactMap { turns.indices.contains($0) ? turns[$0] : nil }
+    }
+
+    /// The step with the current match.
+    private var foundTurn: String? {
+        found.currentMatch.flatMap { turns.indices.contains($0.text) ? turns[$0.text].id : nil }
+    }
+
+    /// To the current match's step, opened, so the match shows.
+    private func jump() {
+        guard let id = foundTurn else { return }
+        expanded.insert(id)
+        jumps += 1
+    }
     private var elsewhere: [(page: WindowPage, window: SessionController.CopilotWindow)] {
         pool.filter { $0.page.id != page.id }
     }
@@ -119,6 +159,11 @@ struct CopilotView: View {
                     .font(.caption2).foregroundStyle(.secondary)
             }
             Spacer()
+            if let findCommand {
+                Button { findCommand.ask(.open) } label: { Image(systemName: "magnifyingglass") }
+                    .disabled(turns.isEmpty)
+                    .accessibilityLabel("Find")
+            }
             Menu {
                 Button("Latest") { select(last: 1) }
                 Button("Last 3") { select(last: 3) }
@@ -167,11 +212,13 @@ struct CopilotView: View {
         } else if turns.isEmpty {
             ContentUnavailableView("No exchanges yet", systemImage: "bubble.left.and.bubble.right",
                                    description: Text("Nothing typed to \(session.agentName(for: page)) in this session on \(host)."))
+        } else if listed.isEmpty {
+            ContentUnavailableView.search(text: found.query)
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        ForEach(turns) { turn in
+                        ForEach(listed) { turn in
                             card(turn).id(turn.id)
                         }
                     }
@@ -179,6 +226,10 @@ struct CopilotView: View {
                 }
                 .onAppear { proxy.scrollTo(turns.last?.id, anchor: .bottom) }
                 .onChange(of: page.id) { proxy.scrollTo(turns.last?.id, anchor: .bottom) }
+                .onChange(of: jumps) {
+                    guard let id = foundTurn else { return }
+                    withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
+                }
             }
         }
     }
@@ -189,6 +240,7 @@ struct CopilotView: View {
         let isSelected = selected.contains(turn.id)
         let isExpanded = expanded.contains(turn.id)
         let number = (turns.firstIndex(of: turn) ?? 0) + 1
+        let words = found.query.isEmpty ? nil : FindWords(query: found.query, current: foundTurn).at(turn.id)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -211,13 +263,13 @@ struct CopilotView: View {
                     .buttonStyle(.bordered).controlSize(.mini)
                 }
             }
-            Text(turn.prompt)
+            Text(words?.mark(turn.prompt) ?? AttributedString(turn.prompt))
                 .font(.callout.weight(.medium))
                 .lineLimit(isExpanded ? nil : 4)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-            Text(turn.reply.isEmpty ? "(no reply yet)" : turn.reply)
+            Text(turn.reply.isEmpty ? AttributedString("(no reply yet)") : words?.mark(turn.reply) ?? AttributedString(turn.reply))
                 .font(.callout)
                 .foregroundStyle(turn.reply.isEmpty ? .secondary : .primary)
                 .lineLimit(isExpanded ? nil : 6)
@@ -227,7 +279,8 @@ struct CopilotView: View {
         .padding(12)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         .overlay {
-            RoundedRectangle(cornerRadius: 12).strokeBorder(isSelected ? Theme.accent : .clear, lineWidth: 1.5)
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(words?.here == true ? Color.orange : isSelected ? Theme.accent : .clear, lineWidth: 1.5)
         }
         .contentShape(Rectangle())
         .onTapGesture {

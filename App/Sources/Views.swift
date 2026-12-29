@@ -214,6 +214,8 @@ struct SessionView: View {
     /// speaker"), or the voice of a "Next:" line.
     @State private var speakerRun = CurrentRun()
     @State private var voice = VoiceInput()
+    /// Find (⌘F, ⋯ → Find; plans/008) in what the session shows.
+    @State private var find = FindCommand()
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// Remembered. The split view needs it from the start: set when it
     /// appears, it does not hide the sidebar.
@@ -252,7 +254,9 @@ struct SessionView: View {
             }
         }
         .background(Color(Theme.background))
-        .background { ShortcutKeys(session: session, toggleSidebar: toggleSidebar) }
+        .background { ShortcutKeys(session: session, find: find, toggleSidebar: toggleSidebar) }
+        // Another session, or another view of it: its own Find.
+        .onChange(of: findPlace) { find.close() }
         .sheet(isPresented: $session.showNewWindow) {
             StartSheet(desk: session, agents: agents, prompt: session.firstPrompt, machine: session.mmMachineName) {
                 session.openMm(machine: $0, name: $1)
@@ -330,6 +334,11 @@ struct SessionView: View {
     }
 
     private var home: some View { HomeView(session: session) { show($0) } }
+
+    /// What Find looks in: changes when the view on top does.
+    private var findPlace: [AnyHashable] {
+        [session.currentWindowID, session.currentWindow.map { session.isReading($0) }, session.copilotMode, session.selectMode?.id]
+    }
 
     private enum Cover: Identifiable {
         case board, logbook
@@ -423,6 +432,9 @@ struct SessionView: View {
             let ready = session.state == .connected
             Section {
                 Button("New session…", systemImage: "plus") { session.showNewWindow = true }.disabled(!ready)
+                if session.currentWindow != nil {
+                    Button("Find…", systemImage: "magnifyingglass") { find.ask(.open) }
+                }
             }
             Section {
                 Button(boardTitle, systemImage: "checklist") { show(.board) }.disabled(!ready)
@@ -646,14 +658,23 @@ struct SessionView: View {
             Group {
                 if session.copilotMode, let page = session.currentWindow, session.state == .connected {
                     CopilotView(session: session, page: page)
+                        .environment(\.findCommand, session.selectMode == nil ? find : nil)
                         .transition(.opacity)
                 } else {
                     // The terminals stay under the page: attached, and at
                     // the right size.
                     WindowPager(session: session)
+                        .overlay(alignment: .top) {
+                            // Over the terminal, so it keeps its size.
+                            if find.isOpen, !reading, session.selectMode == nil, let page = session.currentWindow, !page.isManaged {
+                                TerminalFind(command: find, view: page.terminal.view).id(page.id)
+                            }
+                        }
                         .overlay {
                             if reading, let page = session.currentWindow, let key = page.transcript {
-                                ReadView(host: SessionPage(desk: session, page: page), key: key).id(key).transition(.opacity)
+                                ReadView(host: SessionPage(desk: session, page: page), key: key).id(key)
+                                    .environment(\.findCommand, session.selectMode == nil ? find : nil)
+                                    .transition(.opacity)
                             } else if let page = session.currentWindow, page.isManaged, let link = page.mm {
                                 let newest = session.logbook.newest(machine: link.machine, mmSession: link.name)
                                 ManagedNoPage(row: session.row(for: page), openLogbook: newest.map { found in
@@ -699,6 +720,7 @@ struct SessionView: View {
         .overlay {
             if let request = session.selectMode {
                 SelectModeView(session: session, request: request)
+                    .environment(\.findCommand, find)
                     .transition(.opacity)
             }
         }
@@ -836,6 +858,7 @@ struct WindowPager: View {
 /// the terminal, or to the page's message field.
 struct ShortcutKeys: View {
     let session: SessionController
+    let find: FindCommand
     let toggleSidebar: () -> Void
 
     var body: some View {
@@ -854,6 +877,10 @@ struct ShortcutKeys: View {
                 if let page = session.currentWindow, page.transcript != nil { session.setReading(!session.isReading(page), page) }
             }.keyboardShortcut("r", modifiers: .command)
             Button("Toggle sidebar", action: toggleSidebar).keyboardShortcut("\\", modifiers: .command)
+            // In the page, the terminal, Copilot or select mode (plans/008).
+            Button("Find") { if session.currentWindow != nil { find.ask(.open) } }.keyboardShortcut("f", modifiers: .command)
+            Button("Find next") { if find.isOpen { find.ask(.next) } }.keyboardShortcut("g", modifiers: .command)
+            Button("Find previous") { if find.isOpen { find.ask(.previous) } }.keyboardShortcut("g", modifiers: [.command, .shift])
         }
         .opacity(0)
         .frame(width: 0, height: 0)

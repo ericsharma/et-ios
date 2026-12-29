@@ -31,6 +31,9 @@ struct MainWindow: View {
     /// leaves is "Seen" then, and moves.
     @State private var walk: (order: [SessionRef], at: SessionRef)?
     @AppStorage(Sidebar.byMachineKey) private var byMachine = false
+    /// Find (Edit → Find, ⌘F; plans/008) in the selected session's page or
+    /// terminal.
+    @State private var find = FindCommand()
 
     init(initial: SessionRef?) {
         _selection = State(initialValue: initial)
@@ -99,13 +102,15 @@ struct MainWindow: View {
         .onDisappear { Task { await voice.finish() } }
         .onChange(of: fleet.requestedRef, initial: true) { takeRequest() }
         .onChange(of: inFront) { takeRequest() }
+        .onChange(of: selection) { find.close() }
         .focusedSceneValue(\.windowActions, WindowActions(
             selection: selection,
             start: start(other:),
             act: { if let ref = selection { act($0, ref) } },
             renameMachine: { if let ref = selection { nicknaming = .machine(ref.machine) } },
             step: step,
-            open: { selection = $0 }
+            open: { selection = $0 },
+            find: { find.ask($0) }
         ))
     }
 
@@ -132,6 +137,7 @@ struct MainWindow: View {
                 }
                 if selection != nil {
                     TerminalScreen(selection: $selection, voice: voice, step: step) { newAgent }
+                        .environment(\.findCommand, find)
                         .id(selection)
                 } else {
                     Placeholder().toolbar { ToolbarItem(placement: .primaryAction) { newAgent } }
@@ -208,6 +214,8 @@ struct WindowActions {
     var renameMachine: () -> Void
     var step: (Int) -> Void
     var open: (SessionRef) -> Void
+    /// Find in the page or the terminal.
+    var find: (FindCommand.Ask) -> Void
 }
 
 extension FocusedValues {
@@ -283,6 +291,7 @@ struct TerminalScreen<NewAgent: View>: View {
     /// page's button comes and goes.
     @ViewBuilder let newAgent: NewAgent
     @State private var visit: SessionVisit?
+    @Environment(\.findCommand) private var find
 
     var body: some View {
         let reading = visit?.isReading ?? false
@@ -316,6 +325,13 @@ struct TerminalScreen<NewAgent: View>: View {
                         }
                     } else if visit.hasTerminal {
                         overlay(for: visit.terminal, reading: reading)
+                        // Over the terminal, so it keeps its size.
+                        if let find, find.isOpen, !reading {
+                            VStack {
+                                TerminalFind(command: find, view: visit.terminal.view)
+                                Spacer()
+                            }
+                        }
                     } else if !reading {
                         Banner(text: "Another window shows this terminal", button: "Show Here") { visit.takeTerminal() }
                     }
@@ -339,6 +355,8 @@ struct TerminalScreen<NewAgent: View>: View {
         }
         .onAppear { show() }
         .onDisappear { visit?.end() }
+        // The page or the terminal: each its own Find.
+        .onChange(of: reading) { find?.close() }
         .onChange(of: visit?.row?.transcript) { _, key in visit?.take(key) }
         .onChange(of: visit?.draft) { visit?.wake() }
         .onChange(of: visit?.terminalIsFree) { _, free in if free == true { visit?.takeTerminal() } }
@@ -505,6 +523,19 @@ struct ETCommands: Commands {
         }
         CommandGroup(replacing: .help) {
             Button("Debug Log") { openWindow(id: "log") }
+        }
+        // E.T.'s own Find, in the page or the terminal (plans/008), for the
+        // system's Find, Spelling and Substitutions.
+        CommandGroup(replacing: .textEditing) {
+            Button("Find…") { actions?.find(.open) }
+                .keyboardShortcut("f")
+                .disabled(actions?.selection == nil)
+            Button("Find Next") { actions?.find(.next) }
+                .keyboardShortcut("g")
+                .disabled(actions?.selection == nil)
+            Button("Find Previous") { actions?.find(.previous) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(actions?.selection == nil)
         }
     }
 

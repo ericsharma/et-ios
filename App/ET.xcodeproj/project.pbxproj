@@ -46,6 +46,7 @@
 		3F31E30D5F77A386ECCF43C1 /* BoardText.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA50701047FC2EE0E785D922 /* BoardText.swift */; };
 		41906B9B868087AC217A958A /* LogbookFindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8E51E9392C1F3B7DA1189B4 /* LogbookFindings.swift */; };
 		41BA5AB14AFBE5F43893890A /* ReadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73E4E7FC3A3BE0A776CA2100 /* ReadView.swift */; };
+		7A3F0D2B9C4E41B8A1D5E601 /* FindBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A3F0D2B9C4E41B8A1D5E600 /* FindBar.swift */; };
 		429E741F37D406354F433B8B /* LogbookWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 403E6B4ADAD93FB4B62620DE /* LogbookWindow.swift */; };
 		43BCC2173C7183DFD8818553 /* LiveViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2C03C97B345F81FA00FC681 /* LiveViews.swift */; };
 		44546852A16838D9010F6492 /* ETCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3EC677F4C4423E9C7AF25E72 /* ETCore */; };
@@ -80,6 +81,7 @@
 		6F005C5539A7B64474934977 /* ETCore in Frameworks */ = {isa = PBXBuildFile; productRef = ACB31B6DE076A6AEE0E31967 /* ETCore */; };
 		7019904934883F3AD44F1675 /* Speaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD862AA08B0790FEA8C32121 /* Speaker.swift */; };
 		713439F197243E21684432B4 /* ReadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73E4E7FC3A3BE0A776CA2100 /* ReadView.swift */; };
+		7A3F0D2B9C4E41B8A1D5E602 /* FindBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A3F0D2B9C4E41B8A1D5E600 /* FindBar.swift */; };
 		71DCD98736F4928BF2983F28 /* AppInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A3A124DA65B9FD17453340 /* AppInfo.swift */; };
 		751569816EB87509504961BD /* TerminalMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ED5E931E986978987DB5D06 /* TerminalMenu.swift */; };
 		762F760818D185632223C322 /* LogbookSendViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54E5B96C3B3539B1C7B53F03 /* LogbookSendViews.swift */; };
@@ -244,6 +246,7 @@
 		6ED5E931E986978987DB5D06 /* TerminalMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalMenu.swift; sourceTree = "<group>"; };
 		6FBEC799A622722D593EB86B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		73E4E7FC3A3BE0A776CA2100 /* ReadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadView.swift; sourceTree = "<group>"; };
+		7A3F0D2B9C4E41B8A1D5E600 /* FindBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindBar.swift; sourceTree = "<group>"; };
 		747ECEA05C1D9344EE1626D8 /* LogbookViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookViews.swift; sourceTree = "<group>"; };
 		75096092B60CEDCA629164FC /* FileSendViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSendViews.swift; sourceTree = "<group>"; };
 		760116F01416D4C746323B71 /* SessionAgentStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionAgentStrip.swift; sourceTree = "<group>"; };
@@ -370,6 +373,7 @@
 				D095842FDE5A3A7805139633 /* AgentDesk.swift */,
 				4A9C9D9AD2867FD69C16FC64 /* AgentFeed.swift */,
 				DB995CB290339296C5D7F643 /* Dictation.swift */,
+				7A3F0D2B9C4E41B8A1D5E600 /* FindBar.swift */,
 				0625BBBC3826F159D2357E36 /* LiveDesk.swift */,
 				C2C03C97B345F81FA00FC681 /* LiveViews.swift */,
 				58493D2023726318A2860278 /* ManagedViews.swift */,
@@ -815,6 +819,7 @@
 				C1AD0AEAE51D066C239C8744 /* ProjectStore.swift in Sources */,
 				197ED4C93BA2A94A91785CAD /* ReadPage.swift in Sources */,
 				713439F197243E21684432B4 /* ReadView.swift in Sources */,
+				7A3F0D2B9C4E41B8A1D5E602 /* FindBar.swift in Sources */,
 				8029B4B0A86505AAE080CA42 /* Reader.swift in Sources */,
 				A6CF789B277F4329F0C57693 /* SessionTerminal.swift in Sources */,
 				F79F68FC39EEDDC5B3D78BBD /* SessionVisit.swift in Sources */,
@@ -896,6 +901,7 @@
 				31F3F13EE8608AD5117FAEC7 /* QRScanner.swift in Sources */,
 				612101C323B2B40758B656EB /* ReadPage.swift in Sources */,
 				41BA5AB14AFBE5F43893890A /* ReadView.swift in Sources */,
+				7A3F0D2B9C4E41B8A1D5E601 /* FindBar.swift in Sources */,
 				1C066F80010CDDCF12D37D13 /* ReadVisit.swift in Sources */,
 				7FCB241B251A60B56C86EA10 /* Reader.swift in Sources */,
 				39EA59E5D48AE69A7807B9A0 /* SelectMode.swift in Sources */,
