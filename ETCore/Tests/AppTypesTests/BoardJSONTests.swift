@@ -65,6 +65,13 @@ import Testing
         #expect(agent.about == "Bash: git push origin main")
         #expect(agent.doing.map(\.id) == [7])
         #expect(agent.doing.map(\.title) == ["Fix the build"])
+        #expect(reply.opened == ["hub/task-7": 1_766_650_003])
+    }
+
+    /// As etd's test reads it (`the_newest_opened_time_of_any_device_counts`).
+    @Test func openedOp() throws {
+        let json = try JSONSerialization.jsonObject(with: Data(BoardOp.opened(["hub/a": 999_990]).json.utf8)) as? NSDictionary
+        #expect(json == ["by": ["kind": "you"], "op": ["op": "opened", "sessions": ["hub/a": 999_990]]])
     }
 
     @Test func autopilot() throws {

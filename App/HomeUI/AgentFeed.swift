@@ -89,8 +89,9 @@ final class AgentFeed {
     @ObservationIgnored private var aside: [String: String]
     /// The last output of sessions with no transcript, by id.
     @ObservationIgnored private var output: [String: Date] = [:]
-    /// When this device last had each session on the screen.
-    @ObservationIgnored private var opened: [String: Date]
+    /// When the owner last had each session on the screen, on any device.
+    @ObservationIgnored private var opened: OpenedTimes
+    @ObservationIgnored private var sharing = false
     private static let openedKey = "agents.opened"
     private static let asideKey = "agents.aside"
 
@@ -103,7 +104,7 @@ final class AgentFeed {
         self.logbook = logbook ?? Logbook(archive: archive, hosts: { [:] }, log: log)
         live = LiveDesk(logbook: self.logbook, log: log)
         let saved = UserDefaults.standard.dictionary(forKey: Self.openedKey) as? [String: Double] ?? [:]
-        opened = saved.mapValues(Date.init(timeIntervalSince1970:))
+        opened = OpenedTimes(saved.mapValues(Date.init(timeIntervalSince1970:)))
         aside = UserDefaults.standard.dictionary(forKey: Self.asideKey) as? [String: String] ?? [:]
         if let last { (rank, output) = (last.rank, last.output) }
     }
@@ -178,7 +179,11 @@ final class AgentFeed {
         let logged = await logbook.reloadNews()
         await live.refreshWaiting()
         let overview = await answer
-        if let overview { take(overview) }
+        if let overview {
+            take(overview)
+            // What could not be sent when it was opened.
+            Task { await shareOpened() }
+        }
         let complete = logged && overview != nil
         if complete { news = .now }
         if !loaded { log("Home: \(logbook.sessions.filter(\.isLive).count) live transcripts, \(boardAgents.count) Board agents") }
@@ -188,6 +193,7 @@ final class AgentFeed {
 
     /// The Board's news; its screen reads them too.
     func take(_ overview: BoardReply) {
+        opened.take(overview.opened)
         boardAgents = Dictionary((overview.agents ?? []).map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         let review = overview.review ?? []
         if review != self.review { self.review = review }
@@ -333,10 +339,27 @@ final class AgentFeed {
     /// Not when it opens: its row stays in its place under the finger.
     func markOpened(machine: String, name: String) {
         let id = machine + "/" + name
-        opened[id] = .now
-        // Old ones go: a day later the session is quiet anyway.
-        opened = opened.filter { Date().timeIntervalSince($0.value) < 14 * 86400 }
-        UserDefaults.standard.set(opened.mapValues(\.timeIntervalSince1970), forKey: Self.openedKey)
+        opened.mark(id)
+        UserDefaults.standard.set(opened.times.mapValues(\.timeIntervalSince1970), forKey: Self.openedKey)
+        Task { await shareOpened() }
+    }
+
+    /// Tells the Board, for the owner's other devices. What does not arrive
+    /// goes with the next news.
+    private func shareOpened() async {
+        guard !sharing, let host = archive() else { return }
+        sharing = true
+        defer { sharing = false }
+        while case let due = opened.due(), !due.isEmpty {
+            do {
+                _ = try await host.board(.opened(due))
+            } catch is BoardError {
+                // It said no, and would again.
+            } catch {
+                return
+            }
+            opened.sent(due)
+        }
     }
 
     // MARK: - Questions
@@ -348,7 +371,7 @@ final class AgentFeed {
     func putAside(_ row: Row) {
         guard let ask = row.ask else { return }
         aside[row.id] = ask.id
-        opened[row.id] = .now
+        opened.mark(row.id)
         // Only questions that sessions still have.
         let known = Set(rows.map(\.id))
         aside = aside.filter { known.contains($0.key) }

@@ -439,6 +439,9 @@ struct BoardReply: Decodable, Sendable {
     var agents: [BoardAgent]?
     var open: Int?
     var unread: Int?
+    /// When the owner last had each session on a screen (Unix seconds); nil:
+    /// etd is older than 0.0.52.
+    var opened: [String: UInt64]? = nil
     // tasks
     var tasks: [BoardTask]?
     // task, changed
@@ -462,7 +465,7 @@ struct BoardReply: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, with, repos, changes
-        case review, autopilot, on, machines, approvals, next, confirms, children
+        case review, autopilot, on, machines, approvals, next, confirms, children, opened
         case nextWhy = "next_why"
         case forYou = "for_you"
     }
@@ -506,6 +509,9 @@ enum BoardOp: Sendable {
     /// A task's branch from `since` (nil: from main), with its checks;
     /// answers `changes` (docs/PLAN-review.md §3.3).
     case changes(UInt32, since: String?)
+    /// When this device last had these sessions on the screen; at most
+    /// `OpenedTimes.most` (etd Board #416).
+    case opened([String: UInt64])
 
     var json: String {
         let op: [String: Any]
@@ -541,6 +547,7 @@ enum BoardOp: Sendable {
         case .repos: op = ["op": "repos"]
         case .reposFix(let repo, let machine): op = ["op": "repos_fix", "repo": repo, "machine": machine]
         case .changes(let id, let since): op = ["op": "changes", "id": id, "since": since ?? ""]
+        case .opened(let sessions): op = ["op": "opened", "sessions": sessions]
         }
         let ask: [String: Any] = ["by": ["kind": "you"], "op": op]
         let data = (try? JSONSerialization.data(withJSONObject: ask)) ?? Data()
