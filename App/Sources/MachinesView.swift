@@ -130,6 +130,12 @@ struct SessionActions {
         Button("Open view-only", systemImage: "eye") {
             session.openMm(machine: machine, name: name, readOnly: true)
         }
+        // iPad: beside the session that is open (plans/008).
+        if let pinned = session.pinnedWindow?.mm, pinned.machine == machine, pinned.name == name {
+            Button("Unpin", systemImage: "rectangle") { session.unpin() }
+        } else if session.canPin, let current = session.currentWindow?.mm, current.machine != machine || current.name != name {
+            Button("Pin beside", systemImage: "rectangle.split.2x1") { session.pinBeside(machine: machine, name: name) }
+        }
         if session.logbook.newest(machine: machine, mmSession: name) != nil {
             Button("Open in Logbook", systemImage: "book.pages") {
                 session.requested = .logbook(machine: machine, session: name)

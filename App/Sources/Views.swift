@@ -216,6 +216,8 @@ struct SessionView: View {
     @State private var voice = VoiceInput()
     /// Find (⌘F, ⋯ → Find; plans/008) in what the session shows.
     @State private var find = FindCommand()
+    /// The pinned session's part of the width (plans/008).
+    @State private var pinnedShare: CGFloat = 0.5
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// Remembered. The split view needs it from the start: set when it
     /// appears, it does not hide the sidebar.
@@ -237,9 +239,20 @@ struct SessionView: View {
                         .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { homeButtons } }
                         .navigationSplitViewColumnWidth(ideal: 340)
                 } detail: {
-                    VStack(spacing: 0) {
-                        header
-                        content
+                    GeometryReader { geometry in
+                        HStack(spacing: 0) {
+                            VStack(spacing: 0) {
+                                header
+                                content
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // Pin beside (plans/008): a second session.
+                            if let pinned = session.pinnedWindow, session.currentWindow != nil {
+                                SplitDivider(share: $pinnedShare, width: geometry.size.width)
+                                PinnedPane(session: session, page: pinned)
+                                    .frame(width: geometry.size.width * pinnedShare)
+                            }
+                        }
                     }
                     .toolbar(.hidden, for: .navigationBar)
                     .background(Color(Theme.background))
@@ -255,6 +268,10 @@ struct SessionView: View {
         }
         .background(Color(Theme.background))
         .background { ShortcutKeys(session: session, find: find, toggleSidebar: toggleSidebar) }
+        // Two sessions side by side need an iPad's full width.
+        .onChange(of: sizeClass, initial: true) { _, size in
+            session.canPin = size == .regular && UIDevice.current.userInterfaceIdiom == .pad
+        }
         // Another session, or another view of it: its own Find.
         .onChange(of: findPlace) { find.close() }
         .sheet(isPresented: $session.showNewWindow) {
@@ -435,6 +452,7 @@ struct SessionView: View {
                 if session.currentWindow != nil {
                     Button("Find…", systemImage: "magnifyingglass") { find.ask(.open) }
                 }
+                pinMenu
             }
             Section {
                 Button(boardTitle, systemImage: "checklist") { show(.board) }.disabled(!ready)
@@ -465,6 +483,26 @@ struct SessionView: View {
                 }
         }
         .accessibilityLabel("More")
+    }
+
+    /// iPad: another open session beside this one, or the pinned one's
+    /// Swap and Unpin (plans/008).
+    @ViewBuilder private var pinMenu: some View {
+        if let pinned = session.pinnedWindow {
+            Button("Swap sides", systemImage: "arrow.left.arrow.right") { session.swapPinned() }
+            Button("Unpin \(session.title(for: pinned))", systemImage: "rectangle") { session.unpin() }
+        } else if session.canPin, let current = session.currentWindow {
+            let others = session.windows.filter { $0 !== current && !$0.isManaged && $0.mm != nil }
+            if !others.isEmpty {
+                Menu("Pin beside", systemImage: "rectangle.split.2x1") {
+                    ForEach(others) { page in
+                        Button(session.title(for: page)) {
+                            if let link = page.mm { session.pinBeside(machine: link.machine, name: link.name) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var boardTitle: String {
@@ -837,7 +875,9 @@ struct WindowPager: View {
 
     var body: some View {
         ZStack {
-            ForEach(session.windows) { page in
+            // The pinned one is in its own pane (`PinnedPane`): a terminal
+            // view has one place.
+            ForEach(session.windows.filter { $0.id != session.pinnedWindowID }) { page in
                 let current = page.id == session.currentWindowID
                 TerminalPane(host: page.terminal)
                     // A managed page has no terminal under it (plans/012).
@@ -849,6 +889,84 @@ struct WindowPager: View {
         }
         .onChange(of: session.currentWindowID) {
             UISelectionFeedbackGenerator().selectionChanged()
+        }
+    }
+}
+
+/// The line between the session and the one pinned beside it: drag it to
+/// give either more of the width (a third to two thirds).
+struct SplitDivider: View {
+    @Binding var share: CGFloat
+    let width: CGFloat
+    @State private var start: CGFloat?
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.white.opacity(start == nil ? 0.12 : 0.3))
+            .frame(width: 1)
+            .overlay {
+                Capsule().fill(Color.white.opacity(0.35)).frame(width: 4, height: 36)
+            }
+            .frame(width: 16)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { drag in
+                    let from = start ?? share
+                    start = from
+                    share = min(max(from - drag.translation.width / max(width, 1), 1.0 / 3), 2.0 / 3)
+                }
+                .onEnded { _ in start = nil })
+            .accessibilityElement()
+            .accessibilityLabel("Width of the pinned session")
+            .accessibilityValue("\(Int(share * 100)) percent")
+            .accessibilityAdjustableAction { direction in
+                share = min(max(share + (direction == .increment ? 0.1 : -0.1), 1.0 / 3), 2.0 / 3)
+            }
+    }
+}
+
+/// The session pinned beside the current one (iPad, plans/008): its name,
+/// Swap and Unpin, then its page or its terminal. A keyboard types into it
+/// once it is tapped; the key row stays with the session on the left.
+struct PinnedPane: View {
+    let session: SessionController
+    let page: WindowPage
+
+    var body: some View {
+        let reading = session.isReading(page)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                if let agent = session.preset(for: page).profile { AgentMark(profile: agent, size: 15) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(session.title(for: page)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(session.place(of: page)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if page.transcript != nil {
+                    Button { withAnimation(.snappy) { session.setReading(!reading, page) } } label: {
+                        Image(systemName: reading ? "terminal" : "doc.plaintext")
+                    }
+                    .accessibilityLabel(reading ? "Show the terminal" : "Show as a page")
+                }
+                Button { session.swapPinned() } label: { Image(systemName: "arrow.left.arrow.right") }
+                    .accessibilityLabel("Swap sides")
+                Button { session.unpin() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .accessibilityLabel("Unpin")
+            }
+            .font(.title3)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Theme.surface)
+            ZStack {
+                TerminalPane(host: page.terminal)
+                    .opacity(reading ? 0 : 1)
+                    .allowsHitTesting(!reading)
+                if reading, let key = page.transcript {
+                    ReadView(host: SessionPage(desk: session, page: page), key: key).id(key)
+                        .transition(.opacity)
+                }
+            }
+            .background(Color(Theme.background))
+            .overlay { if session.state != .connected, !reading { Color.black.opacity(0.3) } }
         }
     }
 }

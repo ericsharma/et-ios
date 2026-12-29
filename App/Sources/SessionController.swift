@@ -160,6 +160,12 @@ final class SessionController {
     var currentWindowID: WindowID? {
         didSet {
             guard currentWindowID != oldValue else { return }
+            // To the pinned session: the two change sides. Home: no pin.
+            if currentWindowID == nil {
+                pinnedWindowID = nil
+            } else if currentWindowID == pinnedWindowID {
+                pinnedWindowID = oldValue
+            }
             markOpened(oldValue)
             // Beside the session the list shows it at once.
             feed.update(machines)
@@ -188,6 +194,15 @@ final class SessionController {
     var showNewWindow = false {
         didSet { if showNewWindow { keyWheelOpen = false } }
     }
+    /// A second session beside the current one, on an iPad's full width
+    /// (plans/008). It stays attached to type, at its own size.
+    var pinnedWindowID: WindowID? {
+        didSet { if pinnedWindowID != oldValue { pinnedChanged(from: oldValue) } }
+    }
+    /// The window is wide enough for two sessions (the view says).
+    var canPin = false {
+        didSet { if !canPin { pinnedWindowID = nil } }
+    }
     /// Select mode for a window, while open.
     var selectMode: SelectModeRequest?
     /// The key row's ⋯ key wheel. Any other action closes it; only taps on
@@ -214,6 +229,9 @@ final class SessionController {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var terminalSize: (cols: Int, rows: Int)?
     @ObservationIgnored private var resizeTask: Task<Void, Never>?
+    /// The pinned session's terminal's size (`pinnedWindowID`).
+    @ObservationIgnored private var pinnedSize: (cols: Int, rows: Int)?
+    @ObservationIgnored private var pinnedResizeTask: Task<Void, Never>?
     /// Set by `disconnect()` so a closed connection isn't treated as a
     /// lost one.
     @ObservationIgnored private var intentionalDisconnect = false
@@ -300,6 +318,15 @@ final class SessionController {
 
     var currentWindow: WindowPage? {
         windows.first { $0.id == currentWindowID }
+    }
+
+    var pinnedWindow: WindowPage? {
+        windows.first { $0.id == pinnedWindowID }
+    }
+
+    /// The current session, or the one pinned beside it.
+    func isOnScreen(_ page: WindowPage) -> Bool {
+        page.id == currentWindowID || page.id == pinnedWindowID
     }
 
     // MARK: - Connect
@@ -480,8 +507,9 @@ final class SessionController {
             guard let self, let page else { return }
             self.send(bytes, to: page)
         }
-        page.terminal.onSizeChange = { [weak self] cols, rows in
-            self?.terminalResized(cols: cols, rows: rows)
+        page.terminal.onSizeChange = { [weak self, weak page] cols, rows in
+            guard let self, let page else { return }
+            self.terminalResized(page, cols: cols, rows: rows)
         }
         page.terminal.onSwipe = { [weak self] next in self?.switchWindow(next: next) }
         page.terminal.onTap = { [weak self] in self?.keyWheelOpen = false }
@@ -504,7 +532,7 @@ final class SessionController {
     /// nixos-config et-notify). In the app: vibrate and show a banner.
     private func bellRang(in page: WindowPage) {
         guard state == .connected else { return }
-        if page.id != currentWindowID {
+        if !isOnScreen(page) {
             callNext(page)
             page.hasBell = true
         }
@@ -1270,9 +1298,20 @@ final class SessionController {
         return result
     }
 
-    /// Debounced 150 ms (SPEC §2.5).
-    private func terminalResized(cols: Int, rows: Int) {
+    /// Debounced 150 ms (SPEC §2.5). The pinned session's terminal has its
+    /// own size; all the others lie in one place, at one size.
+    private func terminalResized(_ page: WindowPage, cols: Int, rows: Int) {
         guard cols > 1, rows > 1 else { return }
+        if page.id == pinnedWindowID {
+            pinnedSize = (cols, rows)
+            pinnedResizeTask?.cancel()
+            pinnedResizeTask = Task {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                mmResized(page)
+            }
+            return
+        }
         terminalSize = (cols, rows)
         resizeTask?.cancel()
         resizeTask = Task {
@@ -1878,7 +1917,7 @@ extension SessionController {
             return
         }
         mmMachine = page.mm?.machine
-        for before in mmAttachedPages where before !== page && !before.readOnly && before.mm?.watching == false {
+        for before in mmAttachedPages where before !== page && before.id != pinnedWindowID && !before.readOnly && before.mm?.watching == false {
             attachMm(before, watching: true)
         }
         if isAttached(page), page.mm?.watching == false {
@@ -1893,6 +1932,47 @@ extension SessionController {
             paintPeek(page)
         }
         prefetchPeeks(around: page)
+    }
+
+    // MARK: - Pin beside (iPad, plans/008)
+
+    /// Shows a session beside the current one.
+    func pinBeside(machine: String, name: String) {
+        guard canPin, let current = currentWindow else { return }
+        let page = mmPage(machine: machine, name: name)
+        guard page !== current, !page.isManaged else { return }
+        if !windows.contains(where: { $0 === page }) { windows.append(page) }
+        pinnedWindowID = page.id
+    }
+
+    func unpin() {
+        pinnedWindowID = nil
+    }
+
+    /// The pinned session to the left, with the key row; the current one
+    /// beside it.
+    func swapPinned() {
+        guard pinnedWindowID != nil else { return }
+        currentWindowID = pinnedWindowID
+    }
+
+    /// The pinned session attaches to type, at its pane's size; the one
+    /// pinned before is like any page before the current one.
+    private func pinnedChanged(from old: WindowID?) {
+        pinnedSize = nil
+        pinnedResizeTask?.cancel()
+        guard currentWindowID != nil else { return }
+        if let old, old != currentWindowID, let page = windows.first(where: { $0.id == old }),
+           isAttached(page), !page.readOnly, page.mm?.watching == false {
+            attachMm(page, watching: true)
+        }
+        guard let page = pinnedWindow, page.mm != nil else { return }
+        if !isAttached(page) {
+            attachMm(page)
+            paintPeek(page)
+        } else if page.mm?.watching == true {
+            attachMm(page)
+        }
     }
 
     /// The cached screen now, then a fresh one, until the attach's first output.
@@ -1977,7 +2057,10 @@ extension SessionController {
         }
         detachMm(page)
         mmAttachedPages.append(page)
-        while mmAttachedPages.count > 2, let oldest = mmAttachedPages.first(where: { $0 !== page }) {
+        // The current, the pinned and the one before stay.
+        let cap = pinnedWindowID == nil ? 2 : 3
+        while mmAttachedPages.count > cap,
+              let oldest = mmAttachedPages.first(where: { $0 !== page && $0.id != currentWindowID && $0.id != pinnedWindowID }) {
             detachMm(oldest)
             oldest.readOnly = false
         }
@@ -1987,7 +2070,8 @@ extension SessionController {
         link.watching = watching
         let input = SessionInput()
         link.input = input
-        let size = terminalSize ?? (cols: page.terminal.terminal.cols, rows: page.terminal.terminal.rows)
+        let size = (page.id == pinnedWindowID ? pinnedSize : nil) ?? terminalSize
+            ?? (cols: page.terminal.terminal.cols, rows: page.terminal.terminal.rows)
         let name = link.name
         let readOnly = page.readOnly || watching
         log.add("Attaching \(link.machine)/\(name) \(size.cols)x\(size.rows)\(watching ? " watching" : readOnly ? " view-only" : "")")
@@ -2061,6 +2145,7 @@ extension SessionController {
             page.readOnly = false
             mmPages[link.machine + "/" + link.name] = nil
             if currentWindowID == page.id { currentWindowID = nil }
+            if pinnedWindowID == page.id { pinnedWindowID = nil }
             windows.removeAll { $0 === page }
             Task { await refreshMachines() }
             return false
@@ -2091,10 +2176,10 @@ extension SessionController {
     }
 
     /// The view changed size: ask the session for it (not view-only). The
-    /// answer (`size`) sets the terminal.
-    fileprivate func mmResized() {
-        guard let page = currentWindow, let link = page.mm, let attachment = link.attachment,
-              let size = terminalSize else { return }
+    /// answer (`size`) sets the terminal. nil: the current page.
+    fileprivate func mmResized(_ which: WindowPage? = nil) {
+        guard let page = which ?? currentWindow, let link = page.mm, let attachment = link.attachment, !link.watching,
+              let size = page.id == pinnedWindowID ? pinnedSize : terminalSize else { return }
         if page.readOnly || link.sentSize.map({ $0 == size }) == true {
             // Not asking: keep showing the session's size.
             if let taken = link.sessionSize { page.terminal.setSize(cols: taken.cols, rows: taken.rows) }
