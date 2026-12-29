@@ -103,6 +103,10 @@ final class MmPage {
     var peek: MmScreen?
     /// Attached, but no output yet: the peek stays on screen until then.
     var awaitingOutput = false
+    /// Attached view-only as the page before the current one: its screen
+    /// stays live, and it does not hold a shared session at this phone's
+    /// size (plans/008).
+    var watching = false
 
     init(machine: String, name: String) {
         self.machine = machine
@@ -936,6 +940,10 @@ final class SessionController {
         // longer at the end of the input line, so Edit can't take it back.
         page.terminal.dismissDictationPrompt()
         guard let link = page.mm, !page.readOnly else { return nil }
+        if link.watching {
+            log.add("Input dropped: \(page.name) is only watched")
+            return nil
+        }
         if link.input == nil { log.add("Input dropped: \(page.name) not attached") }
         return link.input
     }
@@ -1852,9 +1860,14 @@ extension SessionController {
         mmAttachedPages.contains { $0 === page }
     }
 
-    /// From `currentWindowID`'s didSet. A page still attached is current
-    /// already; another paints its peek at once, then attaches. The page
-    /// before stays attached (at most two). Back to Home detaches all.
+    /// From `currentWindowID`'s didSet. A page still attached shows its
+    /// screen at once; another paints its peek, then attaches. The page
+    /// before stays attached, view-only (at most two): manymux gives a
+    /// session the smallest size of its clients, so a page out of sight
+    /// would keep a session shared with a desktop at this phone's width
+    /// (plans/008). An attachment can't change to view-only, so it attaches
+    /// again; back on the screen, it attaches again to type. Back to Home
+    /// detaches all.
     fileprivate func mmCurrentChanged() {
         guard let page = currentWindow, page.mm != nil else {
             for attached in mmAttachedPages {
@@ -1865,10 +1878,16 @@ extension SessionController {
             return
         }
         mmMachine = page.mm?.machine
-        if isAttached(page) {
+        for before in mmAttachedPages where before !== page && !before.readOnly && before.mm?.watching == false {
+            attachMm(before, watching: true)
+        }
+        if isAttached(page), page.mm?.watching == false {
             mmAttachedPages.removeAll { $0 === page }
             mmAttachedPages.append(page)
             mmResized()
+        } else if isAttached(page) {
+            // Its live screen stays until the attach to type repaints it.
+            attachMm(page)
         } else {
             attachMm(page)
             paintPeek(page)
@@ -1929,6 +1948,7 @@ extension SessionController {
         link.input = nil
         link.sentSize = nil
         link.awaitingOutput = false
+        link.watching = false
         let attachment = link.attachment
         link.attachment = nil
         mmAttachedPages.removeAll { $0 === page }
@@ -1941,7 +1961,9 @@ extension SessionController {
         Task { await attachment.detach() }
     }
 
-    private func attachMm(_ page: WindowPage) {
+    /// `watching`: view-only, with no scrollback, for the page before the
+    /// current one (`mmCurrentChanged`).
+    private func attachMm(_ page: WindowPage, watching: Bool = false) {
         // A managed session has no manymux session: attaching to its name
         // could make one (plans/012).
         guard let hub = connection, let link = page.mm, !page.isManaged, state == .connected else { return }
@@ -1962,16 +1984,17 @@ extension SessionController {
         let generation = UUID()
         link.generation = generation
         link.awaitingOutput = true
+        link.watching = watching
         let input = SessionInput()
         link.input = input
         let size = terminalSize ?? (cols: page.terminal.terminal.cols, rows: page.terminal.terminal.rows)
         let name = link.name
-        let readOnly = page.readOnly
-        log.add("Attaching \(link.machine)/\(name) \(size.cols)x\(size.rows)\(readOnly ? " view-only" : "")")
+        let readOnly = page.readOnly || watching
+        log.add("Attaching \(link.machine)/\(name) \(size.cols)x\(size.rows)\(watching ? " watching" : readOnly ? " view-only" : "")")
         link.task = Task {
             do {
                 let attachment = try await host.mmAttach(machine: machine, name: name, cols: size.cols, rows: size.rows,
-                                                         history: 2500, readOnly: readOnly)
+                                                         history: watching ? 0 : 2500, readOnly: readOnly)
                 guard link.generation == generation else {
                     await attachment.detach()
                     return
@@ -2175,7 +2198,7 @@ extension SessionController {
         let newName = Manymux.sessionName(newName)
         guard !newName.isEmpty, newName != name, !Live.isManaged(name) else { return }
         if let link = mmAttachedPages.compactMap(\.mm).first(where: { $0.machine == machine && $0.name == name }),
-           let attachment = link.attachment {
+           !link.watching, let attachment = link.attachment {
             Task {
                 do { try await attachment.rename(to: newName) } catch { flash("Rename failed: \(Self.describeMm(error))") }
             }
