@@ -15,7 +15,7 @@ numbers are local to each repository. Board numbers are shared.
 | 005 | [Autopilot Control Plane 2.0 & peer hub failover](005-autopilot-control-plane-2.md) | P2 | L | #304, 003/#308 | BLOCKED (release hold on #312) |
 | 006 | [Bidirectional context & file flow (Files Phase 2 + URL/text share)](006-bidirectional-context-and-files-phase-2.md) | P2 | M–L | #304, etd #288 | BLOCKED (release hold on #310) |
 | 007 | [Mac command-center parity (MenuBarExtra, Sparkle, revoke/relay UI & missing tools)](007-mac-command-center-parity.md) | P2 | L | #304, 004 Phase A/#309 | BLOCKED (release hold on #313) |
-| 008 | [Reading, search & terminal essentials (Find, font size, iPad split, App Store-safe Select Mode)](008-reading-search-and-terminal-essentials.md) | P2 | L | #304 | BLOCKED (release hold on #311) |
+| 008 | [Reading, search & terminal essentials (Find, font size, iPad split, App Store-safe Select Mode)](008-reading-search-and-terminal-essentials.md) | P2 | L | #304 | DONE 2026-12-29 (Board #311), not released yet |
 | 009 | [Logbook full-text search, bug fixes & friction-to-action flywheel](009-logbook-search-and-flywheel.md) | P2 | M–L | #304, 003/#308, etd #286 | BLOCKED (release hold on #314) |
 | 010 | [Use shared turns and open Pi in Read on iPhone, iPad and Mac](010-pi-read.md) | P1 | L | #359 | DONE 2026-12-27 (Board #360) |
 | 011 | [Add steering, follow-ups and native questions to Home and Read](011-live-agent-controls.md) | P1 | L | #361 | DONE 2026-12-27 (Board #362) |
