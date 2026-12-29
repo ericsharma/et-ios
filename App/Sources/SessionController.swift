@@ -946,7 +946,13 @@ final class SessionController {
         page.terminal.dismissDictationPrompt()
         guard !text.isEmpty else { return }
         if isReading(page) { return reader.write(text, to: page) }
-        send(Array(text.utf8), to: page)
+        // Typed, a line break would run the line before it: such text goes
+        // as a paste, which Edit can't take back.
+        if text.contains(where: \.isNewline) { return send(pasted(text, for: page), to: page) }
+        // Text that went nowhere is not there for Edit to erase, and its
+        // backspaces would erase what is.
+        guard let input = input(of: page) else { return }
+        input.type(Array(text.utf8))
         page.terminal.offerEdit(text)
     }
 
@@ -1193,11 +1199,13 @@ final class SessionController {
         guard !text.isEmpty else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         if isReading(page) { return reader.write(text, to: page) }
-        if page.terminal.terminal.bracketedPasteMode {
-            send(BracketedPaste.wrap(text), to: page)
-        } else {
-            send(Array(text.replacingOccurrences(of: "\n", with: "\r").utf8), to: page)
-        }
+        send(pasted(text, for: page), to: page)
+    }
+
+    /// `text` as a paste: marked as one, or with each line ended by Enter.
+    private func pasted(_ text: String, for page: WindowPage) -> [UInt8] {
+        page.terminal.terminal.bracketedPasteMode
+            ? BracketedPaste.wrap(text) : Array(text.replacingOccurrences(of: "\n", with: "\r").utf8)
     }
 
     /// Sends compose-bar text (SPEC §6.2). Multi-line text goes to agent

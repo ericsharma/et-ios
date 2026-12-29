@@ -233,18 +233,24 @@ final class TerminalHost: NSObject {
     }
 
     /// Shows the Edit button for text that was just typed into the terminal
-    /// (keyboard dictation or E.T.'s own mic).
+    /// (keyboard dictation or E.T.'s own mic). Text that backspaces can't
+    /// take back exactly (`DictationErase`) stays in the terminal without it.
     func offerEdit(_ text: String) {
         guard !text.isEmpty else { return }
+        guard DictationErase.backspaces(for: text) != nil else {
+            return log.add("No Edit after dictation: backspaces can't take back all of its \(text.count) characters")
+        }
         promptText = text
         onDictationPrompt?(text)
     }
 
     /// Edit tapped: erase the live copy from the input line, then edit.
+    /// Anything typed since dismissed the prompt, so the text is still the
+    /// last thing before the cursor.
     func editDictation() {
-        guard let text = promptText else { return }
+        guard let text = promptText, let erase = DictationErase.backspaces(for: text) else { return }
         dismissDictationPrompt()
-        onInput?(Array(repeating: 0x7F, count: text.count))
+        onInput?(erase)
         onEditDictation?(text)
     }
 

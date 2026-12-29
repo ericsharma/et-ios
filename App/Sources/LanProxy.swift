@@ -170,27 +170,53 @@ final class DirectPipe: ProxyUpstream {
         self.connection = connection
     }
 
+    /// How long a connection may take, waits for the network included.
+    static let timeout: TimeInterval = 15
+
+    /// Ready, or why not. A wait (no network yet, no answer from DNS) is
+    /// not a failure: the connection tries again when the network changes,
+    /// until `timeout` ends it with the wait's reason. Only an answer from
+    /// the other side (`isFinal`) fails it at once (Board #315).
     static func open(_ host: String, port: UInt16) async throws -> DirectPipe {
         let tcp = NWProtocolTCP.Options()
-        tcp.connectionTimeout = 15
+        tcp.connectionTimeout = Int(timeout)
         let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port) ?? .http,
                                       using: NWParameters(tls: nil, tcp: tcp))
-        let resumed = Mutex(false)
+        // The last wait's reason, until the outcome.
+        let state = Mutex<(done: Bool, waiting: NWError?)>((false, nil))
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            connection.stateUpdateHandler = { state in
-                let outcome: Result<Void, any Error>? = switch state {
-                case .ready: .success(())
-                case .failed(let error), .waiting(let error): .failure(error)
-                case .cancelled: .failure(CancellationError())
-                default: nil
-                }
-                guard let outcome, resumed.withLock({ let was = $0; $0 = true; return !was }) else { return }
+            @Sendable func finish(_ outcome: Result<Void, any Error>) {
+                guard state.withLock({ let was = $0.done; $0.done = true; return !was }) else { return }
+                if case .failure = outcome { connection.cancel() }
                 continuation.resume(with: outcome)
             }
+            connection.stateUpdateHandler = { update in
+                switch update {
+                case .ready: finish(.success(()))
+                case .failed(let error): finish(.failure(error))
+                case .waiting(let error) where isFinal(error): finish(.failure(error))
+                case .waiting(let error): state.withLock { $0.waiting = error }
+                case .cancelled: finish(.failure(CancellationError()))
+                default: break
+                }
+            }
             connection.start(queue: .global())
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                finish(.failure(state.withLock { $0.waiting } ?? NWError.posix(.ETIMEDOUT)))
+            }
         }
         connection.stateUpdateHandler = nil
         return DirectPipe(connection)
+    }
+
+    /// The other side answered: nothing listens on the port, or the name
+    /// does not exist. Trying again would get the same answer.
+    private static func isFinal(_ error: NWError) -> Bool {
+        switch error {
+        case .posix(.ECONNREFUSED): true
+        case .dns(let code): Int(code) == kDNSServiceErr_NoSuchName || Int(code) == kDNSServiceErr_NoSuchRecord
+        default: false
+        }
     }
 
     func read() async throws -> Data {
