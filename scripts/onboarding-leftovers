@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# What scripts/mac-onboarding-test must not leave on this Mac (Board #398):
+# a launchd job or LaunchAgent that names a /tmp/etdt.* folder (24798ce: a
+# job ran from the test's folder after it, failing again and again), a
+# process that runs from one, and the folders. A folder whose run still goes
+# (the pid in its run-pid answers) is another run's, as are its processes.
+#   scripts/onboarding-leftovers               lists them; exit 1 if any
+#   scripts/onboarding-leftovers --remove <T>  removes those of one run's
+#     folder <T> (boots its jobs out, deletes its plists, ends its
+#     processes), lists them all; exit 1 if any
+# Stand-ins for scripts/onboarding-leftovers-test: LAUNCHCTL, PS_CMD,
+# TMPROOT (/tmp) and AGENTS (~/Library/LaunchAgents).
+set -euo pipefail
+LAUNCHCTL=${LAUNCHCTL:-launchctl}
+PS_CMD=${PS_CMD:-ps}
+TMPROOT=${TMPROOT:-/tmp}
+AGENTS=${AGENTS:-$HOME/Library/LaunchAgents}
+remove=
+if [ "${1:-}" = --remove ]; then remove=${2:?--remove needs a folder}; fi
+uid=$(id -u)
+found=0
+
+# /tmp is /private/tmp: a path may come with either.
+names_run() { # <text>: the etdt folder it names, if any
+  { grep -oE "(/private)?$TMPROOT/etdt\.[A-Za-z0-9]+" <<< "$1" || true; } | head -1 | sed "s|^/private$TMPROOT|$TMPROOT|"
+}
+alive() { # <folder>: its run still goes
+  local pid
+  pid=$(cat "$1/run-pid" 2>/dev/null) || return 1
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+ours() { [ -n "$remove" ] && [ "$1" = "${remove%/}" ]; }
+report() { found=1; echo "$*"; }
+
+# launchd: E.T.'s and etd's labels (and manymux's), with their program.
+labels=$("$LAUNCHCTL" print "gui/$uid" 2>/dev/null | awk '/^\tservices = \{/{s=1; next} s && /^\t\}/{s=0} s {print $NF}' \
+  | grep -E '^xyz\.ericsharma\.|manymux' || true)
+for label in $labels; do
+  info=$("$LAUNCHCTL" print "gui/$uid/$label" 2>/dev/null || true)
+  dir=$(names_run "$(grep -E '^\s*(program|path|arguments) = |^\s+/' <<< "$info" || true)")
+  [ -n "$dir" ] || continue
+  if ours "$dir"; then
+    "$LAUNCHCTL" bootout "gui/$uid/$label" 2>/dev/null || true
+    report "launchd job $label ran from $dir: booted out"
+  else
+    report "launchd job $label runs from $dir. Remove: launchctl bootout gui/$uid/$label"
+  fi
+done
+
+# LaunchAgents that name a run's folder.
+for plist in "$AGENTS"/*.plist; do
+  [ -f "$plist" ] || continue
+  dir=$(names_run "$(cat "$plist")")
+  [ -n "$dir" ] || continue
+  if ours "$dir"; then
+    rm -f "$plist"
+    report "LaunchAgent $plist named $dir: deleted"
+  else
+    report "LaunchAgent $plist names $dir. Remove: rm '$plist'"
+  fi
+done
+
+# Processes, but this script's own: its subshells have its command line, and
+# the pattern is split so that its awk does not match.
+while read -r pid ppid command; do
+  [ -n "$pid" ] || continue
+  dir=$(names_run "$command")
+  [ -n "$dir" ] && ! alive "$dir" || continue
+  if ours "$dir"; then
+    kill "$pid" 2>/dev/null || true
+    report "process $pid ran from $dir: ended ($command)"
+  else
+    report "process $pid runs from $dir. End it: kill $pid ($command)"
+  fi
+done < <("$PS_CMD" -axo pid=,ppid=,command= | awk -v a="$TMPROOT/etd" -v b="t." -v me=$$ 'index($0, a b) && $1 != me && $2 != me')
+
+# The folders.
+for dir in "$TMPROOT"/etdt.*; do
+  [ -d "$dir" ] || continue
+  alive "$dir" && continue
+  if ours "$dir"; then
+    rm -rf "$dir" 2>/dev/null || true
+    report "folder $dir: deleted"
+  else
+    report "folder $dir is left. Remove: rm -rf '$dir'"
+  fi
+done
+
+exit $found

@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# E.T.'s named checks (Board #398, docs/CHECKS.md). Each name is one stable
+# `etd check --name`, so the owner's review finds the same names on every
+# commit, and a build never stands in for a test or a UI run:
+#   scripts/check <name>…        runs them in order; each is recorded by etd check
+#   scripts/check all            all of them
+#   scripts/check <name> -- <arg>…  a focused run (e.g. swift-tests -- --filter
+#                                LiveTests), recorded as "<name> (focused)",
+#                                never as the suite
+#   scripts/check list           the names, what each covers and needs
+# A name that uses Xcode waits for this machine's Xcode lock first
+# (scripts/xcode-lock), then holds the checkout (scripts/hold-checkout).
+# Exit, as etd's scripts/check.sh: 0 passed; 3 not run (prerequisites
+# missing, each printed); 4 the checkout changed during the run (run it
+# again); else the check's own code. Several names: the first failure, else
+# 3 if one did not run. Nothing here signs, publishes, or changes a real
+# login item or service.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+NAMES=(swift-tests protocol-contract etlink-build ios-build macos-build macos-onboarding ui-smoke)
+# The names that run xcodebuild, Xcode's simulator or EtLink's Rust build.
+XCODE=" etlink-build ios-build macos-build ui-smoke "
+
+usage() {
+  echo "usage: scripts/check <name>… | all | list | <name> -- <arg>…" >&2
+  echo "names: ${NAMES[*]}" >&2
+  exit 2
+}
+
+known() { case " ${NAMES[*]} " in *" $1 "*) return 0 ;; esac; return 1; }
+
+# What the checkout is now: its commit, Vendor/etd's, and every change that
+# git does not ignore. Equal before and after: the record is of this run.
+state() {
+  git rev-parse HEAD
+  git -C Vendor/etd rev-parse HEAD 2>/dev/null || true
+  git -C Vendor/etd diff HEAD 2>/dev/null | shasum || true
+  git diff HEAD --ignore-submodules=all | shasum
+  git ls-files -o --exclude-standard -z | xargs -0 shasum 2>/dev/null || true
+}
+
+if [ "${1:-}" = list ]; then
+  for name in "${NAMES[@]}"; do
+    # The scope line under each script's #! line.
+    printf '%-18s %s\n' "$name" "$(sed -n 's/^# Scope: //p' "$ROOT/scripts/checks/$name")"
+  done
+  echo "Prerequisites and what each leaves out: docs/CHECKS.md"
+  exit 0
+fi
+
+# --run <name> [arg…]: inside etd check, with the lock held. The footer is
+# part of what etd records (the last 20 lines).
+if [ "${1:-}" = --run ]; then
+  name=$2
+  shift 2
+  . "$ROOT/scripts/hold-checkout"
+  cd "$ROOT"
+  export CHECK_NAME=$name CHECK_NOTES
+  CHECK_NOTES=$(mktemp "${TMPDIR:-/tmp}/check-notes.XXXX")
+  [ $# = 0 ] || echo "focused: $*" >> "$CHECK_NOTES"
+  before=$(state)
+  began=$(date +%s)
+  code=0
+  "$ROOT/scripts/checks/$name" "$@" || code=$?
+  secs=$(( $(date +%s) - began ))
+  [ "$(state)" = "$before" ] || { echo "The checkout changed during the run: this result is of no one tree. Run it again."; code=4; }
+  case $code in
+    0) result=PASS ;;
+    3) result="NOT RUN (prerequisites missing)" ;;
+    4) result="CHECKOUT CHANGED (exit 4)" ;;
+    *) result="FAIL (exit $code)" ;;
+  esac
+  head=$(git rev-parse --short HEAD)
+  git diff --quiet HEAD --ignore-submodules=all 2>/dev/null || head="$head + uncommitted changes"
+  pin=$(git rev-parse HEAD:Vendor/etd 2>/dev/null || echo none)
+  if [ ! -e Vendor/etd/.git ]; then
+    etd_rev="not checked out"
+  elif [ "$(git -C Vendor/etd rev-parse HEAD)" = "$pin" ]; then
+    etd_rev="${pin:0:7} (the pin)"
+    git -C Vendor/etd diff --quiet HEAD -- 2>/dev/null || etd_rev="$etd_rev, with changes"
+  else
+    etd_rev="$(git -C Vendor/etd rev-parse --short=7 HEAD), NOT the pin ${pin:0:7}"
+  fi
+  xcode=$(xcodebuild -version 2>/dev/null | tr '\n' ' ' | sed 's/Build version /(/; s/ *$/)/') || xcode=
+  notes=$(paste -sd ';' "$CHECK_NOTES" | sed 's/;/ · /g')
+  rm -f "$CHECK_NOTES"
+  echo "== $name: $result · ${secs}s${notes:+ · $notes}"
+  echo "   $head · Vendor/etd $etd_rev${xcode:+ · $xcode}"
+  exit $code
+fi
+
+[ $# -ge 1 ] || usage
+[ "$1" = all ] && { shift; set -- "${NAMES[@]}" "$@"; }
+
+# One name, maybe focused: the Xcode lock (when it needs one), then etd check.
+if [ $# = 1 ] || [ "${2:-}" = -- ]; then
+  name=$1
+  known "$name" || { echo "scripts/check: no check \"$name\"" >&2; usage; }
+  shift
+  [ "${1:-}" != -- ] || shift
+  record=$name
+  [ $# = 0 ] || record="$name (focused)"
+  case "$XCODE" in
+    *" $name "*)
+      # Runs this script again under `etd lock run xcode`, unless held already.
+      set -- "$name" ${1+--} "$@"
+      . "$ROOT/scripts/xcode-lock"
+      shift
+      [ "${1:-}" != -- ] || shift
+      ;;
+  esac
+  if command -v etd >/dev/null 2>&1 && etd check --help >/dev/null 2>&1; then
+    exec etd check --name "$record" -- "$ROOT/scripts/check" --run "$name" "$@"
+  fi
+  echo "scripts/check: no \`etd check\` here: $record runs, nothing is recorded." >&2
+  exec "$ROOT/scripts/check" --run "$name" "$@"
+fi
+
+# Several: each on its own, recorded under its own name.
+for name in "$@"; do known "$name" || { echo "scripts/check: no check \"$name\"" >&2; usage; }; done
+results=()
+final=0
+for name in "$@"; do
+  code=0
+  "$ROOT/scripts/check" "$name" || code=$?
+  case $code in 0) r=PASS ;; 3) r="NOT RUN" ;; 4) r="CHECKOUT CHANGED" ;; *) r="FAIL ($code)" ;; esac
+  results+=("$(printf '%-18s %s' "$name" "$r")")
+  if [ $code != 0 ] && { [ $final = 0 ] || [ $final = 3 ]; }; then final=$code; fi
+done
+echo
+printf '%s\n' "${results[@]}"
+exit $final

@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Scope: E.T. launched for real, each part on its own line: on a temporary iOS Simulator device, and E.T. for Mac with an empty home of its own; never a physical device
+. "$(dirname "$0")/lib.sh"
+need xcodebuild "Xcode"
+need xcrun "Xcode"
+need python3 "Xcode's command line tools"
+need_etlink
+need_generated
+ready
+# A focused run: only the parts named (ios, mac).
+parts=("$@")
+[ $# -gt 0 ] || parts=(ios mac)
+for p in "${parts[@]}"; do case $p in ios | mac) ;; *) fail "no part \"$p\" (ios, mac)" ;; esac; done
+OUT=$LOGS/ui-smoke
+rm -rf "$OUT" && mkdir -p "$OUT"
+# Crash reports newer than this are of this check.
+touch "$OUT/.began"
+
+# Waits up to <seconds> for a command to succeed.
+wait_for() { # <seconds> <command…>
+  local end=$(( $(date +%s) + $1 )); shift
+  until "$@"; do [ "$(date +%s)" -lt $end ] || return 1; sleep 1; done
+}
+# A crash report of <process> made during this check.
+crashed() { find "$HOME/Library/Logs/DiagnosticReports" -name "$1-*.ips" -newer "$OUT/.began" 2>/dev/null | head -1; }
+png_ok() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 10000 ]; }
+
+# The iOS app on a simulator device made for this check, deleted after.
+ios_part() {
+  need_simulator_sdk
+  ready
+  build_ios_sim
+  local app bundle runtime devtype name udid pid
+  app=$(ls -d .build-ios-sim/Build/Products/Debug-iphonesimulator/ET.app)
+  bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+  # The newest iOS runtime, and the first iPhone it supports.
+  read -r runtime devtype name < <(xcrun simctl list -j runtimes | python3 -c '
+import json, sys
+rs = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
+rs.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
+if rs:
+    t = next((d for d in rs[-1]["supportedDeviceTypes"] if d["productFamily"] == "iPhone"), None)
+    if t: print(rs[-1]["identifier"], t["identifier"], rs[-1]["name"].replace(" ", "-") + "/" + t["name"].replace(" ", "-"))
+') || true
+  [ -n "${runtime:-}" ] || { missing "no iOS Simulator runtime with an iPhone (Xcode → Settings → Components)"; ready; }
+  udid=$(xcrun simctl create "et-ui-smoke-$$" "$devtype" "$runtime")
+  # shellcheck disable=SC2064
+  # set -e holds in a trap too: a step that fails there must not change the result.
+  trap "xcrun simctl shutdown $udid >/dev/null 2>&1 || true; xcrun simctl delete $udid >/dev/null 2>&1 || true" EXIT
+  xcrun simctl boot "$udid"
+  wait_for 240 sh -c "xcrun simctl list devices | grep -q '$udid) (Booted)'" || fail "the simulator did not boot in 4 min"
+  xcrun simctl bootstatus "$udid" > /dev/null 2>&1 || true
+  xcrun simctl install "$udid" "$app"
+  # Its first screen, not the camera prompt for the QR scan.
+  xcrun simctl privacy "$udid" grant camera "$bundle" 2>/dev/null || true
+  pid=$(xcrun simctl launch "$udid" "$bundle" | sed -n 's/.*: *\([0-9][0-9]*\)$/\1/p') || true
+  [ -n "$pid" ] || fail "simctl launch gave no pid"
+  sleep 10
+  kill -0 "$pid" 2>/dev/null || fail "E.T. ended within 10 s of its cold launch $(crashed ET)"
+  xcrun simctl io "$udid" screenshot "$OUT/ios-launch.png" > /dev/null 2>&1
+  png_ok "$OUT/ios-launch.png" || fail "no screenshot of the first screen"
+  # Quit and open again: what it kept of the first run. (A link from
+  # `simctl openurl` stops at iOS's "Open in E.T.?", so none is tried here.)
+  xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+  pid=$(xcrun simctl launch "$udid" "$bundle" | sed -n 's/.*: *\([0-9][0-9]*\)$/\1/p') || true
+  sleep 6
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || fail "E.T. ended within 6 s of its second launch $(crashed ET)"
+  xcrun simctl io "$udid" screenshot "$OUT/ios-relaunch.png" > /dev/null 2>&1
+  xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+  local crash
+  crash=$(crashed ET)
+  [ -z "$crash" ] || fail "a crash report: $crash"
+  echo "$name: cold launch to the pairing screen, running after 10 s, quit and launched again, no crash; screenshots ios-launch.png, ios-relaunch.png" > "$OUT/ios.what"
+
+}
+
+# The Mac app's Debug build with its own empty home (CFFIXED_USER_HOME): no
+# saved machine, no connection, no login item (--stage runs no setup step).
+mac_part() {
+  build_mac
+  local app=".build-mac-dev/Build/Products/Debug/E.T..app" home pid
+  home=$(mktemp -d "${TMPDIR:-/tmp}/et-ui-smoke.XXXX")
+  # shellcheck disable=SC2064
+  trap "kill \$(cat '$home/pid' 2>/dev/null) 2>/dev/null || true; rm -rf '$home' || true" EXIT
+  CFFIXED_USER_HOME=$home HOME=$home "$app/Contents/MacOS/E.T." --stage join --offscreen --size 1100x700 \
+    --snapshot "$PWD/$OUT/mac-join.png" > "$OUT/mac.log" 2>&1 &
+  pid=$!
+  echo $pid > "$home/pid"
+  wait_for 45 png_ok "$OUT/mac-join.png" || { tail -5 "$OUT/mac.log"; fail "no snapshot of the Join screen in 45 s"; }
+  kill -0 $pid 2>/dev/null || fail "E.T. for Mac ended"
+  # Its files went to the empty home, not the owner's.
+  [ -d "$home/Library/Application Support/xyz.ericsharma.et.mac" ] || fail "E.T. for Mac did not use its own home"
+  [ ! -e "$home/Library/Application Support/xyz.ericsharma.et.mac/hub.json" ] || fail "a hub was saved"
+  kill $pid; wait $pid 2>/dev/null || true
+  local crash
+  crash=$(crashed E.T.)
+  [ -z "$crash" ] || fail "a crash report: $crash"
+  echo "Debug build, own home: onboarding Join screen drawn off screen, no setup step run, nothing saved; snapshot mac-join.png" > "$OUT/mac.what"
+}
+
+results=()
+worst=0
+any_ran=0
+for part in "${parts[@]}"; do
+  code=0
+  ( "${part}_part" ) > "$OUT/$part.out" 2>&1 || code=$?
+  label=$([ $part = ios ] && echo ios-simulator || echo macos-app)
+  case $code in
+    0) results+=("$(printf '%-14s PASS     %s' "$label" "$(cat "$OUT/$part.what")")"); any_ran=1 ;;
+    3) results+=("$(printf '%-14s NOT RUN  %s' "$label" "$(sed -n 's/^NOT RUN [^:]*: //p' "$OUT/$part.out" | paste -sd ';' -)")") ;;
+    *) results+=("$(printf '%-14s FAIL     %s' "$label" "$(grep -E '^FAIL' "$OUT/$part.out" | tail -1 | sed 's/^FAIL [^:]*: //' | grep . || echo "exit $code")")"); any_ran=1
+       grep -vE '^(NOT RUN|FAIL) ' "$OUT/$part.out" | tail -5 || true
+
+       worst=1 ;;
+  esac
+done
+results+=("$(printf '%-14s NOT RUN  %s' device "no test runs on a physical iPhone or iPad here (it needs signing); the owner tries those")")
+echo "ui-smoke parts (screenshots in $OUT):"
+printf '  %s\n' "${results[@]}"
+[ $worst = 0 ] || exit 1
+[ $any_ran = 1 ] || exit 3
+

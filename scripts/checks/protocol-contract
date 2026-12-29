@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Scope: etd's JSON fixtures at the pinned Vendor/etd, read by the app's own types (AppTypesTests); which fixtures no app test reads
+. "$(dirname "$0")/lib.sh"
+need swift "Xcode or its command line tools"
+need_fixtures
+ready
+
+# The fixtures must be the pin's: the index's gitlink, as the commit has it.
+pin=$(git rev-parse :Vendor/etd)
+head=$(git -C Vendor/etd rev-parse HEAD)
+[ "$head" = "$pin" ] \
+  || fail "Vendor/etd is at ${head:0:7}, the checkout pins ${pin:0:7}: these are not the pinned fixtures (git submodule update Vendor/etd, or git add Vendor/etd for a bump)"
+changed=$(git -C Vendor/etd status --porcelain -- crates/et-link crates/et-proto)
+[ -z "$changed" ] || { echo "$changed" | head -10; fail "Vendor/etd has changes in et-link or et-proto: not the pinned contract"; }
+echo "Vendor/etd ${pin:0:7}: the pin, unchanged"
+
+# A fixture that no app test reads is a part of the contract nobody checks.
+fixtures=$(cd Vendor/etd/crates/et-link/tests/fixtures && ls -- *.json | sed 's/\.json$//')
+read_by=$({ grep -rhoE 'EtdJSON\.text\("[a-z0-9_-]+"\)|fixture\("[a-z0-9_-]+"\)' ETCore/Tests Tools 2>/dev/null || true; } | sed 's/.*("\(.*\)")/\1/' | sort -u)
+unread=$(comm -23 <(echo "$fixtures" | sort) <(echo "$read_by"))
+total=$(echo "$fixtures" | wc -l | tr -d ' ')
+if [ -n "$unread" ]; then
+  echo "fixtures no app test reads: $(echo "$unread" | tr '\n' ' ')"
+fi
+note "fixtures read: $(( total - $(echo -n "$unread" | grep -c '' || true) )) of $total"
+
+code=0
+# A focused run: swift test's own arguments in place of --filter AppTypesTests.
+[ $# -gt 0 ] || set -- --filter AppTypesTests
+swift test --package-path ETCore "$@" > "$LOGS/protocol-contract.log" 2>&1 || code=$?
+report_skips "$LOGS/protocol-contract.log" AppTypesTests
+if [ $code != 0 ]; then
+  grep -E '✘|error:' "$LOGS/protocol-contract.log" | grep -v '✘ Test run' | sort -u | head -15 || true
+  fail "AppTypesTests exited $code (log: $LOGS/protocol-contract.log)"
+fi
+grep -E 'Test run with' "$LOGS/protocol-contract.log" | tail -1 || true

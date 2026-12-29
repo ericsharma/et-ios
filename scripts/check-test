@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# scripts/check against stand-ins: a temporary repository with a copy of it,
+# checks that pass, fail, skip a test or miss a tool, and an `etd` that
+# writes down what it is asked. Never Xcode, never the Board.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+T=$(mktemp -d "${TMPDIR:-/tmp}/check-test.XXXX")
+trap 'rm -rf "$T"' EXIT
+export T
+A="$T/app"
+mkdir -p "$A/scripts/checks" "$T/bin"
+cp scripts/check scripts/hold-checkout scripts/xcode-lock "$A/scripts/"
+cp scripts/checks/lib.sh "$A/scripts/checks/"
+# It ignores the checks' logs (.build-checks), as the real checkout does.
+cp .gitignore "$A/"
+stub() { # <name> <body>: a check of that name
+  printf '#!/usr/bin/env bash\n# Scope: stand-in %s\n. "$(dirname "$0")/lib.sh"\n%s\n' "$1" "$2" > "$A/scripts/checks/$1"
+  chmod +x "$A/scripts/checks/$1"
+}
+stub swift-tests 'printf "✔ Test run with 12 tests in 3 suites passed after 1 seconds.\n" > "$LOGS/x.log"; report_skips "$LOGS/x.log" ETCore'
+stub protocol-contract 'printf "➜ Test fixtureOfOldHosts() skipped: \"no fixture\"\n✔ Test run with 5 tests in 1 suite passed after 1 seconds.\n" > "$LOGS/x.log"; report_skips "$LOGS/x.log" AppTypesTests'
+stub etlink-build 'need no-such-rust-tool "rustup"; need_etlink; ready; echo "should not get here"'
+stub ios-build 'echo "error: the build broke"; exit 65'
+stub macos-build 'echo built'
+stub macos-onboarding 'echo ok'
+stub ui-smoke 'echo "parts: $*"; [ "${1:-}" != change ] || echo x > changed-during-the-run'
+# The etd stand-in: `check` and `lock run` write a line, then run the command.
+cat > "$T/bin/etd" <<'EOF'
+#!/bin/bash
+case "$1 $2" in
+  "check --help") exit 0 ;;
+  "lock help") exit 0 ;;
+  "check --name") echo "check $3" >> "$T/etd.log"; shift 4; exec "$@" ;;
+  "lock run") echo "lock $3" >> "$T/etd.log"; shift 4; ETD_LOCKS="xcode" exec "$@" ;;
+esac
+exit 1
+EOF
+chmod +x "$T/bin/etd"
+g() { git -C "$A" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false "$@"; }
+g init -q && g add -A && g commit -qm init
+
+fails=0
+run() { # <args…>: scripts/check in the copy; output in $T/out, exit in $code
+  code=0
+  rm -f "$T/etd.log"
+  PATH="$T/bin:$PATH" "$A/scripts/check" "$@" > "$T/out" 2>&1 || code=$?
+}
+check() { # <what> <expected exit> <words in the output>
+  if [ "$code" = "$2" ] && grep -qF -- "$3" "$T/out"; then echo "ok    $1"
+  else echo "FAIL  $1 (exit $code)"; sed 's/^/      /' "$T/out"; fails=1; fi
+}
+logged() { # <what> <the etd.log, lines joined by " | ">
+  local got
+  got=$(paste -sd '|' "$T/etd.log" 2>/dev/null | sed 's/|/ | /g')
+  if [ "$got" = "$2" ]; then echo "ok    $1"; else echo "FAIL  $1: etd was asked: $got"; fails=1; fi
+}
+
+run list
+check "list: each name with its scope" 0 "macos-onboarding   stand-in macos-onboarding"
+run nothing-like-this
+check "an unknown name" 2 "no check \"nothing-like-this\""
+
+run swift-tests
+check "a pass: the footer" 0 "== swift-tests: PASS"
+check "with its tests counted" 0 "ETCore: 12 tests, 0 skipped"
+check "and the checkout it ran on" 0 "Vendor/etd not checked out"
+logged "recorded under its stable name, no Xcode lock" "check swift-tests"
+
+run protocol-contract
+check "a skipped test is listed" 0 "fixtureOfOldHosts() skipped"
+check "and counted in the footer" 0 "AppTypesTests: 5 tests, 1 skipped"
+
+run etlink-build
+check "a missing tool: not run, exit 3" 3 "NOT RUN etlink-build: no \`no-such-rust-tool\` on PATH (rustup)"
+check "each missing prerequisite is printed" 3 "NOT RUN etlink-build: EtLink is not built"
+check "the footer says it did not run" 3 "== etlink-build: NOT RUN (prerequisites missing)"
+logged "Xcode lock first, then the record" "lock xcode | check etlink-build"
+
+run ios-build
+check "a failure: its exit code" 65 "== ios-build: FAIL (exit 65)"
+check "with its words" 65 "error: the build broke"
+
+run swift-tests etlink-build ios-build macos-build
+check "several: a line each" 65 "etlink-build       NOT RUN"
+check "a failure beats a check that did not run" 65 "ios-build          FAIL (65)"
+logged "each recorded under its own name" "check swift-tests | lock xcode | check etlink-build | lock xcode | check ios-build | lock xcode | check macos-build"
+
+run swift-tests etlink-build
+check "only passes and checks that did not run: 3" 3 "swift-tests        PASS"
+
+run ui-smoke -- mac
+check "a focused run passes its arguments" 0 "parts: mac"
+check "and says it is focused" 0 "focused: mac"
+logged "recorded as focused, never as the suite" "lock xcode | check ui-smoke (focused)"
+
+run ui-smoke -- change
+check "the checkout changed during the run: exit 4" 4 "== ui-smoke: CHECKOUT CHANGED (exit 4)"
+rm -f "$A/changed-during-the-run"
+
+
+code=0
+PATH="/usr/bin:/bin" "$A/scripts/check" macos-onboarding > "$T/out" 2>&1 || code=$?
+check "no etd: it runs, and says nothing is recorded" 0 "nothing is recorded"
+
+[ "$(git -C "$A" config --get etd.sync || echo unset)" = unset ] && echo "ok    the checkout is given back" \
+  || { echo "FAIL  etd.sync is still set"; fails=1; }
+
+[ $fails = 0 ] && echo PASS
+exit $fails

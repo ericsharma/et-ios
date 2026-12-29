@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Scope: E.T. for Mac (Debug, ad-hoc signed) with etd and etd-ssh built by cargo from Vendor/etd and bundled; nothing launched
+. "$(dirname "$0")/lib.sh"
+need xcodebuild "Xcode"
+need cargo "rustup, with stable-aarch64-apple-darwin"
+need_etlink
+need_generated
+ready
+[ $# = 0 ] || fail "takes no arguments"
+build_mac
+app=".build-mac-dev/Build/Products/Debug/E.T..app"
+for f in Contents/MacOS/etd Contents/MacOS/etd-ssh Contents/Resources/etd-version \
+  Contents/Library/LaunchAgents/xyz.ericsharma.et.etd.plist; do
+  [ -e "$app/$f" ] || fail "the bundle has no $f"
+done
+note "$(grep -c 'warning:' "$LOGS/macos-build.log" || true) warning lines"
+# Which etd the app carries: its version and the commit it was built from.
+echo "bundled etd: $("$app/Contents/MacOS/etd" version --json 2>/dev/null || "$app/Contents/MacOS/etd" --version)"

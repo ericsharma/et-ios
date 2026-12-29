@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# scripts/onboarding-leftovers against stand-ins for launchctl, ps, /tmp and
+# ~/Library/LaunchAgents. Never the real launchd.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+T=$(mktemp -d "${TMPDIR:-/tmp}/leftovers-test.XXXX")
+trap 'rm -rf "$T"' EXIT
+export T LAUNCHCTL="$T/bin/launchctl" PS_CMD="$T/bin/ps" TMPROOT="$T/tmp" AGENTS="$T/agents"
+mkdir -p "$T/bin" "$TMPROOT" "$AGENTS"
+uid=$(id -u)
+cat > "$LAUNCHCTL" <<'EOF'
+#!/bin/sh
+case "$1" in
+  print)
+    if [ "$2" = "gui/$(id -u)" ]; then
+      printf 'gui/%s = {\n\ttype = gui\n\tservices = {\n' "$(id -u)"
+      [ -f "$T/labels" ] && while read -r l; do printf '\t\t     123      -     %s\n' "$l"; done < "$T/labels"
+      printf '\t}\n}\n'
+    else
+      cat "$T/job-${2##*/}" 2>/dev/null
+    fi ;;
+  bootout) echo "$2" >> "$T/bootout.log" ;;
+esac
+EOF
+cat > "$PS_CMD" <<'EOF'
+#!/bin/sh
+cat "$T/ps" 2>/dev/null
+# As the real ps shows it: the script's subshell that runs ps, with the
+# script's command line (its parent: the script).
+if [ -f "$T/ps-self" ]; then
+  echo "$PPID $(ps -o ppid= -p $PPID | tr -d ' ') bash scripts/onboarding-leftovers --remove $(cat "$T/ps-self")"
+fi
+exit 0
+EOF
+chmod +x "$LAUNCHCTL" "$PS_CMD"
+
+job() { # <label> <program>: a launchd job as `launchctl print` shows it
+  echo "$1" >> "$T/labels"
+  printf 'gui/%s/%s = {\n\tpath = %s\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t}\n}\n' \
+    "$uid" "$1" "$AGENTS/$1.plist" "$2" "$2" > "$T/job-$1"
+}
+reset() { rm -rf "$T/labels" "$T"/job-* "$T/ps" "$T/ps-self" "$T/bootout.log" "$TMPROOT"/* "$AGENTS"/*; }
+
+
+fails=0
+check() { # <what> <expected exit> <words in the output, or "">
+  local code=0
+  scripts/onboarding-leftovers "${ARGS[@]}" > "$T/out" 2>&1 || code=$?
+  local said=1
+  if [ -z "$3" ]; then [ ! -s "$T/out" ] || said=0; else grep -qF -- "$3" "$T/out" || said=0; fi
+  if [ "$code" = "$2" ] && [ $said = 1 ]; then
+    echo "ok    $1"
+  else
+    echo "FAIL  $1 (exit $code)"; sed 's/^/      /' "$T/out"; fails=1
+  fi
+}
+ARGS=()
+
+job org.nixos.manymux /run/current-system/sw/bin/mm
+check "a clean Mac: nothing, exit 0" 0 ""
+
+reset
+job xyz.ericsharma.etd.manymux "$TMPROOT/etdt.ab12/bin/mm"
+check "24798ce: a launchd job runs from a test's folder" 1 "launchctl bootout gui/$uid/xyz.ericsharma.etd.manymux"
+
+reset
+job xyz.ericsharma.etd.manymux "/private$TMPROOT/etdt.ab12/bin/mm"
+check "the same, by /private/tmp" 1 "runs from $TMPROOT/etdt.ab12"
+
+reset
+job xyz.ericsharma.etd.manymux "$TMPROOT/etdt.ab12/bin/mm"
+job xyz.ericsharma.et.etd /Applications/E.T..app/Contents/MacOS/etd
+ARGS=(--remove "$TMPROOT/etdt.ab12")
+check "--remove: its own job is booted out" 1 "booted out"
+[ "$(cat "$T/bootout.log")" = "gui/$uid/xyz.ericsharma.etd.manymux" ] && echo "ok    only that job, not E.T.'s login item" \
+  || { echo "FAIL  bootout: $(cat "$T/bootout.log")"; fails=1; }
+ARGS=()
+
+reset
+mkdir -p "$TMPROOT/etdt.live" && echo $$ > "$TMPROOT/etdt.live/run-pid"
+echo "  4242     1 $TMPROOT/etdt.live/bin/etd" > "$T/ps"
+check "a run that still goes (another agent's): left alone" 0 ""
+
+reset
+mkdir -p "$TMPROOT/etdt.dead" && echo 999999 > "$TMPROOT/etdt.dead/run-pid"
+echo "  4243     1 /usr/bin/etd --socket $TMPROOT/etdt.dead/mm.sock" > "$T/ps"
+check "a process of a run that ended" 1 "kill 4243"
+check "and its folder" 1 "rm -rf '$TMPROOT/etdt.dead'"
+rm -rf "$TMPROOT/etdt.dead" "$T/ps"
+# The trial of Board #398: the script's own subshell names the folder too.
+mkdir -p "$TMPROOT/etdt.self"
+echo "$TMPROOT/etdt.self" > "$T/ps-self"
+ARGS=(--remove "$TMPROOT/etdt.self")
+check "its own subshell is not a leftover" 1 "folder $TMPROOT/etdt.self: deleted"
+if grep -q "process" "$T/out"; then echo "FAIL  it named itself: $(grep process "$T/out")"; fails=1; else echo "ok    it did not name itself"; fi
+ARGS=()
+rm -f "$T/ps-self"
+
+reset
+printf '<plist><string>%s</string></plist>\n' "$TMPROOT/etdt.cd34/bin/mm" > "$AGENTS/xyz.ericsharma.etd.manymux.plist"
+check "a LaunchAgent that names a test's folder" 1 "LaunchAgent $AGENTS/xyz.ericsharma.etd.manymux.plist names $TMPROOT/etdt.cd34"
+ARGS=(--remove "$TMPROOT/etdt.cd34")
+check "--remove deletes it" 1 "deleted"
+[ ! -e "$AGENTS/xyz.ericsharma.etd.manymux.plist" ] && echo "ok    the plist is gone" || { echo "FAIL  the plist is still there"; fails=1; }
+ARGS=()
+check "then the Mac is clean" 0 ""
+
+[ $fails = 0 ] && echo PASS
+exit $fails

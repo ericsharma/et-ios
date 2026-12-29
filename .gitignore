@@ -11,3 +11,5 @@ xcuserdata/
 *.log
 App/Generated/
 .build-mac/
+# Build folders of scripts/check and agents (.build-ios-sim, .build-mac-dev, .build-checks).
+.build-*/

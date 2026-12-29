@@ -45,3 +45,5 @@ git clone --recursive git@github.com:ericsharma/et-ios.git && cd et-ios
 scripts/build-link.sh       # builds EtLink from Vendor/etd
 open App/ET.xcodeproj       # targets: ET (iOS), ET-mac
 ```
+
+Checks: `scripts/check all`, or one name of `scripts/check list` ([docs/CHECKS.md](docs/CHECKS.md)): what each covers, what it needs, and what it leaves out.

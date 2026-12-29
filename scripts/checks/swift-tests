@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Scope: ETCore's Swift package on this Mac (ETCoreTests, ETOnboardingTests, AppTypesTests); no EtLink binary, no app build
+. "$(dirname "$0")/lib.sh"
+need swift "Xcode or its command line tools"
+# AppTypesTests read etd's fixtures and a simulated archive from Vendor/etd.
+need_fixtures
+ready
+# A focused run: swift test's own arguments, e.g. --filter LiveTests.
+code=0
+swift test --package-path ETCore "$@" > "$LOGS/swift-tests.log" 2>&1 || code=$?
+report_skips "$LOGS/swift-tests.log" ETCore
+if [ $code != 0 ]; then
+  grep -E '✘|error:' "$LOGS/swift-tests.log" | grep -v '^.*✘ Test run' | sort -u | head -15 || true
+  tail -3 "$LOGS/swift-tests.log"
+  fail "swift test exited $code (log: $LOGS/swift-tests.log)"
+fi
+grep -E 'Test run with' "$LOGS/swift-tests.log" | tail -1 || true

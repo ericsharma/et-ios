@@ -1,0 +1,86 @@
+# E.T.'s checks
+
+Seven names, one script: `scripts/check <name>`. Each is recorded by
+`etd check --name <name>` on the tree it ran on, so the owner's review shows
+the same names on every commit (Board #398). A build never stands in for a
+test, and a test never stands in for a UI run.
+
+```sh
+scripts/check swift-tests          # one
+scripts/check ios-build macos-build # several, each recorded on its own
+scripts/check all                  # all seven, in the order below
+scripts/check swift-tests -- --filter LiveTests  # focused: recorded as "swift-tests (focused)"
+scripts/check list                 # the names and their scope
+```
+
+A focused run (`<name> -- <arg>…`) is a diagnostic: it is recorded as
+`<name> (focused)`, never as the suite. Its arguments: `swift test`'s for
+`swift-tests` and `protocol-contract`, the parts (`ios`, `mac`) for
+`ui-smoke`; the builds take none. The exit codes are etd's
+(`scripts/check.sh` there, Board #397).
+
+Nothing here signs with a real identity, publishes, uploads, or changes a
+real login item or service. Releases stay `scripts/mac-release` and
+`scripts/testflight`.
+
+## What each one covers
+
+| Name | Covers | Leaves out | Needs | Xcode lock | Takes |
+|---|---|---|---|---|---|
+| `swift-tests` | `swift test` of ETCore: ETCoreTests, ETOnboardingTests, AppTypesTests | EtLink, the apps, anything with a UI | Swift (Xcode or its command line tools), Vendor/etd checked out (fixtures) | no | 10 s built, 2 min cold |
+| `protocol-contract` | Vendor/etd is the pin and unchanged in et-link and et-proto; etd's JSON fixtures read by the app's own types (AppTypesTests); which fixtures no app test reads | etd's own side of the fixtures (etd's checks) | as `swift-tests` | no | 10 s built |
+| `etlink-build` | `scripts/build-link.sh`: et-link built for iOS, the simulator and macOS, the XCFramework, the generated Swift API, the EtLink package's tests on this Mac | the apps | rustup with the toolchain `Vendor/etd/scripts/build-ios.sh` names, cargo, Xcode | yes | 10–25 min cold |
+| `ios-build` | E.T. for iPhone and iPad, its share extension and widget, built for the iOS Simulator (Debug, unsigned) | install, launch, a device build | Xcode with the iOS Simulator SDK, EtLink built, App/Generated | yes | 1 min built, 8 min cold |
+| `macos-build` | E.T. for Mac (Debug, ad-hoc signed `-`), with etd and etd-ssh built by cargo from Vendor/etd and bundled; prints the bundled etd's version and revision | launch, Release, Developer ID | Xcode, cargo, EtLink built, App/Generated | yes | 1 min built, 10 min cold |
+| `macos-onboarding` | `scripts/mac-onboarding-test`: onboarding without the UI against temporary etds (hub, join, pair, ExecOn, takeover, Logbook, an older etd's update); before and after, that no launchd job, LaunchAgent, process or folder of a run is left | the app's UI, the real login item | mm, with the Mac's node answering at `/tmp/manymux-<uid>/manymux.sock`; cargo; Swift; python3; EtLink built | no | 2–4 min |
+| `ui-smoke` | E.T. launched for real, each part on its own line: **ios-simulator** (a simulator device made for the run, then deleted: cold launch to the pairing screen, still running after 10 s, quit and launched again, no crash, screenshots) and **macos-app** (the Debug build with its own empty home: the onboarding Join screen drawn, no setup step run, nothing saved, a snapshot) | **device**: never a physical iPhone or iPad (that needs signing); the owner tries builds there | Xcode, an iOS Simulator runtime with an iPhone, python3, EtLink built, App/Generated | yes | 2 min after the builds |
+
+`ui-smoke` builds what it launches (incrementally, in `.build-ios-sim` and
+`.build-mac-dev`), so it tests the same tree; its result is still its own,
+apart from `ios-build` and `macos-build`.
+
+What `ui-smoke` does not try: a pairing, a session, Home, Read or the live
+controls, any tap or typing. A link from `xcrun simctl openurl` stops at
+iOS's own "Open in E.T.?" prompt, so links are not tried either. Those
+flows are the owner's on a device.
+
+
+## Reading a result
+
+The last two lines of each check are its footer, the part the Board keeps:
+
+```
+== protocol-contract: PASS · 5s · fixtures read: 8 of 10 · AppTypesTests: 41 tests, 0 skipped
+   d48b3f3 · Vendor/etd afacc6a (the pin) · Xcode 26.6 (17F113)
+```
+
+- **PASS**, **FAIL (exit N)**: the check's code; a failure prints the errors above the footer.
+- **NOT RUN (prerequisites missing)**, exit 3: a tool or input is missing. The `NOT RUN` lines above say each one and how to get it. It is not a pass.
+- **CHECKOUT CHANGED**, exit 4: a file, the commit or Vendor/etd changed while it ran, so the result is of no one tree. Run it again.
+- Skipped tests are listed and counted (`1 skipped`), so a pass with skips does not look like a full pass.
+- A part or section that could not run says so: `ui-smoke`'s `NOT RUN` lines, `macos-onboarding`'s "12. An older etd: not checked (no OLD_ETD_BIN)".
+- Several names: a line each at the end; the exit is the first failure, else 3 if one did not run.
+
+- The second line names the commit (and "+ uncommitted changes"), Vendor/etd's commit and whether it is the pin, and Xcode.
+
+Full logs: `.build-checks/<name>.log`; screenshots: `.build-checks/ui-smoke/`.
+
+## Inputs a fresh checkout needs
+
+- `git submodule update --init Vendor/etd`
+- EtLink: `scripts/check etlink-build` (or `scripts/build-link.sh`), again after Vendor/etd moves.
+- App/Generated's Info.plists: `cd App && xcodegen generate`. Without xcodegen (the Mac mini has none), a check copies them from the main checkout when its `App/project.yml` is the same.
+
+## Locks
+
+- **Xcode**: `etlink-build`, `ios-build`, `macos-build` and `ui-smoke` wait for this machine's Xcode lock (`scripts/xcode-lock`, `<machine>/xcode` on the Board). `scripts/check` takes it before `etd check` starts, so the recorded time is the check's own.
+- **The checkout**: every check holds it (`scripts/hold-checkout`), so etd does not move it to a newer commit while the check runs.
+
+## Isolation
+
+- `macos-onboarding`: every etd gets its own ETD_HOME, socket and HOME; `mm` goes to a temporary node. `scripts/onboarding-leftovers` runs before (a leftover of an earlier run stops it, with the command that removes it) and after (what this run left is removed, and the check fails: 24798ce left a launchd job that ran from the test's folder). `scripts/onboarding-leftovers-test` checks it against stand-ins for launchd.
+- `ui-smoke`: the simulator device is new and deleted after; the Mac app gets `CFFIXED_USER_HOME` (its Application Support, defaults and iroh key file in a temporary folder) and `--stage join`, which runs no setup step, so no login item and no connection to the owner's machines.
+- `scripts/check-test` checks `scripts/check` itself: names, footers, skips, failures, locks and records, against stand-ins.
+
+Builds before a commit: run the checks on exactly the tree you commit (an
+edit during a check gives another tree).

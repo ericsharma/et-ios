@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Scope: E.T. for iPhone and iPad with its share extension and widget, built for the iOS Simulator (Debug, unsigned); nothing installed or launched
+. "$(dirname "$0")/lib.sh"
+need xcodebuild "Xcode"
+need_simulator_sdk
+need_etlink
+need_generated
+ready
+[ $# = 0 ] || fail "takes no arguments"
+build_ios_sim
+note "$(grep -c 'warning:' "$LOGS/ios-build.log" || true) warning lines"
+echo "built: $(ls -d .build-ios-sim/Build/Products/Debug-iphonesimulator/*.app | tr '\n' ' ')"

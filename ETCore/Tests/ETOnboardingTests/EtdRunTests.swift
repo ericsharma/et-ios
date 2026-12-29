@@ -31,17 +31,20 @@ import ETOnboarding
     }
 
     @Test func limitEndsAnEtdThatIgnoresSIGTERM() throws {
-        // Its sleep holds the pipe open too, after the kill.
+        // Its sleep holds the pipe open too, after the kill. 3 s: on a busy
+        // Mac the script took over 1 s to say "started" (Board #398).
         let cli = try fakeEtd("trap '' TERM; echo started; sleep 20")
         let start = Date()
         #expect {
-            try cli.run(["install"], timeout: 1)
+            try cli.run(["install"], timeout: 3)
         } throws: { error in
             let failure = error as? EtdCLI.Failure
-            return failure?.output.hasPrefix("started\n") == true && failure?.output.contains("1 s") == true
+            return failure?.output.hasPrefix("started\n") == true && failure?.output.contains("3 s") == true
         }
-        #expect(Date().timeIntervalSince(start) < 8)
+        // The limit, killWait and readWait: 7 s, far from the sleep's 20.
+        #expect(Date().timeIntervalSince(start) < 12)
     }
+
 
     @Test func childHoldingThePipeDoesNotHoldTheResult() throws {
         let cli = try fakeEtd("sleep 20 & echo done")

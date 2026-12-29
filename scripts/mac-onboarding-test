@@ -9,6 +9,9 @@
 #   answers at /tmp/manymux-$UID, so the test stops if none does.
 # OLD_ETD_BIN=<directory with an older etd>: also that the app reads it, and
 # its update to the one of Vendor/etd.
+# Before and after: scripts/onboarding-leftovers. A launchd job, LaunchAgent,
+# process or folder that a run left (24798ce) fails it; this run's own are
+# removed first. Exit 3: not run, a prerequisite is missing (scripts/check).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset TMUX TMUX_PANE
@@ -16,14 +19,24 @@ unset TMUX TMUX_PANE
 REAL_SOCKET="/tmp/manymux-$(id -u)/manymux.sock"
 if ! python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])" "$REAL_SOCKET" 2>/dev/null; then
   echo "No manymux node answers at $REAL_SOCKET: \`etd install --no-service\` would start one with launchctl. Not running." >&2
-  exit 2
+  exit 3
 fi
-REAL_MM=$(command -v mm) || { echo "mm is not installed" >&2; exit 2; }
+REAL_MM=$(command -v mm) || { echo "mm is not installed. Not running." >&2; exit 3; }
+if ! left=$(scripts/onboarding-leftovers 2>&1); then
+  echo "An earlier onboarding run left these on this Mac; remove them first:" >&2
+  echo "$left" >&2
+  exit 1
+fi
+AGENTS="$HOME/Library/LaunchAgents"
+agents_before=$(ls "$AGENTS" 2>/dev/null || true)
 
 ETD_BIN=$(scripts/build-etd-mac.sh)
 # Short: Unix socket paths are limited to 104 bytes.
 T=$(mktemp -d /tmp/etdt.XXXX)
+# Who runs in it: scripts/onboarding-leftovers leaves a running test alone.
+echo $$ > "$T/run-pid"
 cleanup() {
+  local code=$?
   if [ -f "$T/pids" ]; then
     while read -r pid; do kill "$pid" 2>/dev/null || true; done < "$T/pids"
   fi
@@ -31,10 +44,24 @@ cleanup() {
   pkill -f -- "--socket $T/mm.sock" 2>/dev/null || true
   # The node can still write a file while it stops.
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    rm -rf "$T" 2>/dev/null && return
+    rm -rf "$T" 2>/dev/null && break
     sleep 0.3
   done
-  echo "Not removed: $T" >&2
+  local left
+  if ! left=$(scripts/onboarding-leftovers --remove "$T" 2>&1); then
+    echo "FAIL  the test left these on this Mac (this run's are removed now):" >&2
+    echo "$left" | sed 's/^/      /' >&2
+    code=1
+  fi
+  local agents_after
+  agents_after=$(ls "$AGENTS" 2>/dev/null || true)
+  if [ "$agents_after" != "$agents_before" ]; then
+    echo "FAIL  ~/Library/LaunchAgents changed during the test:" >&2
+    diff <(echo "$agents_before") <(echo "$agents_after") | sed -n 's/^> /      new: /p; s/^< /      gone: /p' >&2
+    code=1
+  fi
+  [ $code = 0 ] && echo "ok    nothing of the test is left: no launchd job, LaunchAgent, process or folder"
+  exit $code
 }
 trap cleanup EXIT
 

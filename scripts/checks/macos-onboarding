@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Scope: E.T. for Mac's onboarding without its UI (scripts/mac-onboarding-test) against temporary etds; then that no launchd job, LaunchAgent, process or folder of it is left
+. "$(dirname "$0")/lib.sh"
+need mm "manymux; its node must answer at /tmp/manymux-$(id -u)/manymux.sock"
+need cargo "rustup, with stable-aarch64-apple-darwin"
+need swift "Xcode or its command line tools"
+need python3 "Xcode's command line tools"
+need_etlink
+ready
+[ $# = 0 ] || fail "takes no arguments (an older etd: OLD_ETD_BIN=<its folder>)"
+# The cleanup check itself, against stand-ins for launchd (24798ce's case too).
+scripts/onboarding-leftovers-test > "$LOGS/onboarding-leftovers-test.log" 2>&1 \
+  || { grep FAIL "$LOGS/onboarding-leftovers-test.log" | head -5 || true; fail "scripts/onboarding-leftovers-test failed"; }
+note "cleanup check: $(grep -c '^ok' "$LOGS/onboarding-leftovers-test.log") ok against stand-ins"
+code=0
+
+scripts/mac-onboarding-test > "$LOGS/macos-onboarding.log" 2>&1 || code=$?
+# A section it could not run says "not checked" (12: no OLD_ETD_BIN).
+{ grep -E 'not checked' "$LOGS/macos-onboarding.log" || true; } | sed 's/^ *//' | while read -r line; do note "$line"; done
+oks=$(grep -c '^ *ok ' "$LOGS/macos-onboarding.log" || true)
+fails=$(grep -c '^ *FAIL' "$LOGS/macos-onboarding.log" || true)
+note "$oks ok, $fails FAIL"
+case $code in
+  0) grep -E 'nothing of the test is left|^PASS' "$LOGS/macos-onboarding.log" ;;
+  3) missing "$(tail -1 "$LOGS/macos-onboarding.log")"; ready ;;
+  *)
+    grep -E 'FAIL|error:|^ +(new|gone):|Remove:|End it:|booted out|deleted|ended' "$LOGS/macos-onboarding.log" | head -15 || true
+    fail "scripts/mac-onboarding-test exited $code (log: $LOGS/macos-onboarding.log)"
+    ;;
+esac

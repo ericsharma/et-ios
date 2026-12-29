@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Scope: EtLink from the pinned Vendor/etd (Rust for iOS, the simulator and macOS; the XCFramework; the generated Swift API; the EtLink package's tests on this Mac)
+. "$(dirname "$0")/lib.sh"
+need rustup "https://rustup.rs, with the toolchain that Vendor/etd/scripts/build-ios.sh names"
+need cargo "rustup"
+need xcodebuild "Xcode"
+ready
+[ $# = 0 ] || fail "takes no arguments"
+code=0
+scripts/build-link.sh > "$LOGS/etlink-build.log" 2>&1 || code=$?
+report_skips "$LOGS/etlink-build.log" EtLink
+if [ $code != 0 ]; then
+  grep -E '^error|error:|BUILD FAILED|✘' "$LOGS/etlink-build.log" | sort -u | head -12 || true
+  tail -3 "$LOGS/etlink-build.log"
+  fail "scripts/build-link.sh exited $code (log: $LOGS/etlink-build.log)"
+fi
+grep -E '^build-link:' "$LOGS/etlink-build.log" || true
+tail -1 "$LOGS/etlink-build.log"
