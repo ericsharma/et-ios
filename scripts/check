@@ -109,8 +109,11 @@ if [ $# = 1 ] || [ "${2:-}" = -- ]; then
       [ "${1:-}" != -- ] || shift
       ;;
   esac
+  # The recorded command is the same words in every checkout, the `cmd` of
+  # .etd/checks.json, so it runs from the checkout's root.
+  cd "$ROOT"
   if command -v etd >/dev/null 2>&1 && etd check --help >/dev/null 2>&1; then
-    exec etd check --name "$record" -- "$ROOT/scripts/check" --run "$name" "$@"
+    exec etd check --name "$record" -- scripts/check --run "$name" "$@"
   fi
   echo "scripts/check: no \`etd check\` here: $record runs, nothing is recorded." >&2
   exec "$ROOT/scripts/check" --run "$name" "$@"

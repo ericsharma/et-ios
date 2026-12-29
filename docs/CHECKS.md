@@ -13,6 +13,12 @@ scripts/check swift-tests -- --filter LiveTests  # focused: recorded as "swift-t
 scripts/check list                 # the names and their scope
 ```
 
+Which names a change needs, by its files: [`.etd/checks.json`](../.etd/checks.json),
+which the owner's review reads as the required checks (etd after 0.0.52;
+`etd check --expected` lists them before a commit). Its `cmd` is what
+`scripts/check` records for a whole suite, `scripts/check --run <name>`, the
+same in every checkout.
+
 A focused run (`<name> -- <arg>…`) is a diagnostic: it is recorded as
 `<name> (focused)`, never as the suite. Its arguments: `swift test`'s for
 `swift-tests` and `protocol-contract`, the parts (`ios`, `mac`) for

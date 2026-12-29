@@ -1,0 +1,99 @@
+{
+  "about": [
+    "Which named checks a change of E.T. needs, by the files it changes (AGENTS.md, Checks; docs/CHECKS.md says what each covers).",
+    "etd reads it from origin's main for the owner's review and for `etd check --expected` (etd after 0.0.52): etd's docs/DEVELOPMENT.md, 'Which checks a change needs'.",
+    "paths: `*` is any characters, `/` too. Vendor/etd is the submodule's pin: a bump needs every check that reads it.",
+    "cmd: the command that etd check records for the whole check (scripts/check runs it from the checkout's root); a run of another command under the name does not count."
+  ],
+  "releases": ["mac-*"],
+  "checks": [
+    {
+      "name": "swift-tests",
+      "run": "scripts/check swift-tests",
+      "cmd": "scripts/check --run swift-tests",
+      "paths": [
+        "ETCore/*", "App/Shared/BoardTypes.swift", "App/Shared/LogbookTypes.swift",
+        "App/LogbookUI/LogbookTranscript.swift", "App/HomeUI/ReadPage.swift", "Vendor/etd",
+        "scripts/check", "scripts/checks/lib.sh", "scripts/checks/swift-tests"
+      ]
+    },
+    {
+      "name": "protocol-contract",
+      "run": "scripts/check protocol-contract",
+      "cmd": "scripts/check --run protocol-contract",
+      "paths": [
+        "Vendor/etd", "App/Shared/*", "ETCore/Tests/AppTypesTests/*", "Tools/EtLinkAdapterTests/*",
+        "ETCore/Sources/ETCore/Live*", "ETCore/Sources/ETCore/SharedTurns.swift", "scripts/checks/protocol-contract"
+      ]
+    },
+    {
+      "name": "etlink-build",
+      "run": "scripts/check etlink-build",
+      "cmd": "scripts/check --run etlink-build",
+      "paths": [
+        "Vendor/etd", "scripts/build-link.sh", "scripts/etd-pin", "scripts/etd-pin-test", "scripts/checks/etlink-build"
+      ]
+    },
+    {
+      "name": "ios-build",
+      "run": "scripts/check ios-build",
+      "cmd": "scripts/check --run ios-build",
+      "paths": [
+        "App/Sources/*", "App/Shared/*", "App/HomeUI/*", "App/BoardUI/*", "App/BoardKit/*", "App/BoardWidget/*",
+        "App/FilesUI/*", "App/LogbookUI/*", "App/AgentsUI/*", "App/ShareKit/*", "App/ShareExtension/*",
+        "App/Resources/*", "App/ET.entitlements", "App/project.yml", "App/ET.xcodeproj/*",
+        "ETCore/Sources/*", "ETCore/Package.swift", "Vendor/etd", "Vendor/SwiftTerm/*", "scripts/checks/ios-build"
+      ]
+    },
+    {
+      "name": "macos-build",
+      "run": "scripts/check macos-build",
+      "cmd": "scripts/check --run macos-build",
+      "paths": [
+        "App/Mac/*", "App/Shared/*", "App/HomeUI/*", "App/BoardUI/*", "App/FilesUI/*", "App/LogbookUI/*",
+        "App/AgentsUI/*", "App/project.yml", "App/ET.xcodeproj/*", "ETCore/Sources/*", "ETCore/Package.swift",
+        "Vendor/etd", "Vendor/SwiftTerm/*", "scripts/build-etd-mac.sh", "scripts/bundle-etd-mac.sh",
+        "scripts/etd-pin", "scripts/checks/macos-build"
+      ]
+    },
+    {
+      "name": "macos-onboarding",
+      "run": "scripts/check macos-onboarding",
+      "cmd": "scripts/check --run macos-onboarding",
+      "paths": [
+        "ETCore/Sources/ETOnboarding/*", "Tools/MacOnboardingTest/*", "App/Mac/LaunchAgents/*", "Vendor/etd",
+        "scripts/mac-onboarding-test", "scripts/onboarding-leftovers", "scripts/onboarding-leftovers-test",
+        "scripts/checks/macos-onboarding"
+      ]
+    },
+    {
+      "name": "ui-smoke",
+      "run": "scripts/check ui-smoke",
+      "cmd": "scripts/check --run ui-smoke",
+      "paths": [
+        "App/Sources/*", "App/Mac/*", "App/Shared/*", "App/Resources/*", "App/project.yml", "App/ET.xcodeproj/*",
+        "ETCore/Sources/*", "Vendor/etd", "Vendor/SwiftTerm/*", "scripts/checks/ui-smoke"
+      ]
+    },
+    {
+      "name": "check-test",
+      "run": "etd check --name check-test -- scripts/check-test",
+      "cmd": "scripts/check-test",
+      "paths": [
+        "scripts/check", "scripts/check-test", "scripts/checks/lib.sh", "scripts/hold-checkout", "scripts/xcode-lock"
+      ]
+    },
+    {
+      "name": "mac-release-test",
+      "run": "etd check --name mac-release-test -- scripts/mac-release-test",
+      "cmd": "scripts/mac-release-test",
+      "paths": ["scripts/mac-release", "scripts/mac-release-test"]
+    },
+    {
+      "name": "check-etd-test",
+      "run": "etd check --name check-etd-test -- scripts/check-etd-test",
+      "cmd": "scripts/check-etd-test",
+      "paths": ["scripts/check-etd", "scripts/check-etd-test"]
+    }
+  ]
+}
