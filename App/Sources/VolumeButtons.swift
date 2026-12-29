@@ -1,3 +1,9 @@
+// Only in a build with `-D ET_DEV_VOLUME_KEYS`, for local tests: App Store
+// and TestFlight builds have none of it (plans/008). Taking over the volume
+// buttons is a common App Store rejection, and an app killed while select
+// mode is open left the system volume at half. Select mode's scrub bar
+// moves the ends instead.
+#if ET_DEV_VOLUME_KEYS
 import AVFoundation
 import MediaPlayer
 import SwiftUI
@@ -80,3 +86,4 @@ struct HiddenVolumeView: UIViewRepresentable {
     }
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
+#endif

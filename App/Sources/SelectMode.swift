@@ -88,14 +88,14 @@ extension TerminalHost {
 final class SelectModeModel {
     @ObservationIgnored weak var textView: SelectTextView?
     @ObservationIgnored var screenStart = 0
-    /// Which end of the selection the volume buttons move.
+    /// Which end of the selection the scrub bar moves.
     var movingStart = false
     /// Characters copied by copy-on-select, for the header.
     var autoCopied: Int?
     @ObservationIgnored private var copyTask: Task<Void, Never>?
 
     /// Copy-on-select: the selection goes to the clipboard once it stops
-    /// changing for a moment (drags and held volume buttons change it a lot).
+    /// changing for a moment (drags and the scrub bar change it a lot).
     func selectionChanged() {
         copyTask?.cancel()
         copyTask = Task {
@@ -108,6 +108,7 @@ final class SelectModeModel {
         }
     }
 
+    #if ET_DEV_VOLUME_KEYS
     @ObservationIgnored private var lastPress: (up: Bool, at: Date)?
 
     /// A volume button press. Each press moves the chosen end one character
@@ -128,10 +129,16 @@ final class SelectModeModel {
         nudge(forward: up)
         lastPress = (up, now)
     }
+    #endif
 
     /// Move the chosen end one character forward/back.
     func nudge(forward: Bool) {
         textView?.moveEnd(start: movingStart, forward: forward)
+    }
+
+    /// Move the chosen end over a word forward/back.
+    func nudgeWord(forward: Bool) {
+        textView?.moveEnd(start: movingStart, forward: forward, byWord: true)
     }
 
     var selectedText: String {
@@ -160,7 +167,9 @@ struct SelectModeView: View {
     let session: SessionController
     let request: SelectModeRequest
     @State private var model = SelectModeModel()
+    #if ET_DEV_VOLUME_KEYS
     @State private var volume = VolumeButtons()
+    #endif
     @State private var frozen: TerminalText?
     @State private var copied: String?
     @State private var source = SelectSource.screen
@@ -192,14 +201,13 @@ struct SelectModeView: View {
                         Label("Select", systemImage: "text.cursor").font(.subheadline.weight(.semibold))
                     }
                     Spacer()
-                    // Which end the volume buttons move.
-                    Picker("Volume buttons move", selection: $model.movingStart) {
+                    // Which end the scrub bar moves.
+                    Picker("The scrub bar moves", selection: $model.movingStart) {
                         Text("Start").tag(true)
                         Text("End").tag(false)
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 140)
-                    Image(systemName: "speaker.wave.2").font(.caption).foregroundStyle(.secondary)
                 }
                 if let transcriptStatus, source == .transcript {
                     Text(transcriptStatus).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -208,7 +216,7 @@ struct SelectModeView: View {
                     Label("Copied \(n) characters", systemImage: "checkmark.circle.fill")
                         .font(.caption2.weight(.semibold)).foregroundStyle(.green)
                 }
-                Text("tap word · double-tap line · triple-tap block · long-press + drag · volume ± moves the \(model.movingStart ? "start" : "end") by a letter · up+down together swaps")
+                Text("tap word · double-tap line · triple-tap block · long-press + drag · the bar below moves the \(model.movingStart ? "start" : "end") by a letter, ‹‹ ›› by a word")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
@@ -236,11 +244,15 @@ struct SelectModeView: View {
                     .background(.ultraThinMaterial, in: Capsule()).padding(.top, 40)
             }
         }
+        #if ET_DEV_VOLUME_KEYS
         .background { HiddenVolumeView(buttons: volume).frame(width: 1, height: 1) }
         .onDisappear { volume.stop() }
         .onAppear {
             volume.onPress = { [model] up in model.volumePressed(up: up) }
             volume.start()
+        }
+        #endif
+        .onAppear {
             _ = request.page.terminal.view.resignFirstResponder()
             frozen = request.page.terminal.frozenText()
             if hasTranscript, request.initialSelection == nil { source = .transcript }
@@ -269,16 +281,19 @@ struct SelectModeView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 8) {
-            tool("Copy", "doc.on.doc") { finish(copy: model.selectedText) }
-            tool("One line", "arrow.right.to.line") { copyOneLine() }
-            tool("Editor", "square.and.pencil") { sendToEditor() }
-            if source == .transcript {
-                tool("Last reply", "text.bubble") { model.selectScreen() }
-            } else {
-                tool("Screen", "rectangle.dashed") { model.selectScreen() }
+        VStack(spacing: 8) {
+            ScrubBar(model: model)
+            HStack(spacing: 8) {
+                tool("Copy", "doc.on.doc") { finish(copy: model.selectedText) }
+                tool("One line", "arrow.right.to.line") { copyOneLine() }
+                tool("Editor", "square.and.pencil") { sendToEditor() }
+                if source == .transcript {
+                    tool("Last reply", "text.bubble") { model.selectScreen() }
+                } else {
+                    tool("Screen", "rectangle.dashed") { model.selectScreen() }
+                }
+                tool("Done", "checkmark") { exit() }
             }
-            tool("Done", "checkmark") { exit() }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(Theme.surface)
@@ -319,6 +334,91 @@ struct SelectModeView: View {
     private func exit() {
         request.page.terminal.view.clearSelection()
         session.selectMode = nil
+    }
+}
+
+/// Moves the chosen end of the selection (plans/008): drag along the bar, a
+/// letter for each step, with a tick for each; a tap moves one letter toward
+/// its side; ‹‹ and ›› move a word. On every device, and without the volume
+/// buttons, which an app may not take over.
+struct ScrubBar: View {
+    let model: SelectModeModel
+    /// The part of the drag already turned into steps.
+    @State private var used: CGFloat = 0
+    @State private var dragging = false
+    private static let step: CGFloat = 11
+
+    var body: some View {
+        HStack(spacing: 8) {
+            wordButton(forward: false)
+            GeometryReader { geometry in track(width: geometry.size.width) }
+            wordButton(forward: true)
+        }
+        .frame(height: 38)
+    }
+
+    private var end: String { model.movingStart ? "start" : "end" }
+
+    private func track(width: CGFloat) -> some View {
+        ZStack {
+            Capsule().fill(Color.white.opacity(dragging ? 0.16 : 0.08))
+            // Ticks that move with the finger.
+            HStack(spacing: Self.step - 1) {
+                ForEach(0..<max(Int(width / Self.step), 1), id: \.self) { _ in
+                    Capsule().frame(width: 1, height: 10)
+                }
+            }
+            .foregroundStyle(.secondary.opacity(0.45))
+            .offset(x: used.truncatingRemainder(dividingBy: Self.step))
+            .frame(width: width, alignment: .leading)
+            .clipped()
+            Label("Drag to move the \(end)", systemImage: "arrow.left.and.right")
+                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .background(Theme.surface.opacity(0.9), in: Capsule())
+        }
+        .frame(width: width)
+        .contentShape(Capsule())
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { drag in
+                dragging = true
+                let steps = Int((drag.translation.width - used) / Self.step)
+                guard steps != 0 else { return }
+                used += CGFloat(steps) * Self.step
+                for _ in 0..<abs(steps) { model.nudge(forward: steps > 0) }
+                UISelectionFeedbackGenerator().selectionChanged()
+            }
+            .onEnded { drag in
+                if used == 0, abs(drag.translation.width) < Self.step {
+                    model.nudge(forward: drag.location.x > width / 2)
+                    UISelectionFeedbackGenerator().selectionChanged()
+                }
+                used = 0
+                dragging = false
+            })
+        .accessibilityElement()
+        .accessibilityLabel("Move the \(end) of the selection")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: model.nudge(forward: true)
+            case .decrement: model.nudge(forward: false)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func wordButton(forward: Bool) -> some View {
+        Button {
+            model.nudgeWord(forward: forward)
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            Image(systemName: forward ? "chevron.right.2" : "chevron.left.2")
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 44, height: 38)
+                .background(Color.white.opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(forward ? "\(end.capitalized) a word on" : "\(end.capitalized) a word back")
     }
 }
 
@@ -503,12 +603,12 @@ final class SelectTextView: UITextView {
         select(range)
     }
 
-    // MARK: - Moving an end by characters (volume buttons)
+    // MARK: - Moving an end by characters or words (the scrub bar)
 
-    /// Moves the start or end of the selection one character forward or
-    /// back, for precise ends. With no selection, selects the first
-    /// character in view.
-    func moveEnd(start movingStart: Bool, forward: Bool) {
+    /// Moves the start or end of the selection one character (or word)
+    /// forward or back, for precise ends. With no selection, selects the
+    /// first character in view.
+    func moveEnd(start movingStart: Bool, forward: Bool, byWord: Bool = false) {
         let ns = text as NSString
         guard ns.length > 0 else { return }
         let range = selectedRange
@@ -522,7 +622,32 @@ final class SelectTextView: UITextView {
         // A line break has no visible highlight, so an end never stops on
         // one: a single press crosses into the next/previous line.
         func isBreak(_ i: Int) -> Bool { i >= 0 && i < ns.length && ns.character(at: i) == 10 }
-        if movingStart {
+        if byWord {
+            // Words as in a path or a name: letters, digits and _.
+            func isWord(_ i: Int) -> Bool {
+                guard i >= 0, i < ns.length, let scalar = UnicodeScalar(ns.character(at: i)) else { return false }
+                return scalar == "_" || CharacterSet.alphanumerics.contains(scalar)
+            }
+            if movingStart {
+                // To the start of the next word, or of the one before.
+                if forward {
+                    while lo < hi - 1, isWord(lo) { lo += 1 }
+                    while lo < hi - 1, !isWord(lo) { lo += 1 }
+                } else {
+                    while lo > 0, !isWord(lo - 1) { lo -= 1 }
+                    while lo > 0, isWord(lo - 1) { lo -= 1 }
+                }
+            } else {
+                // To the end of the next word, or of the one before.
+                if forward {
+                    while hi < ns.length, !isWord(hi) { hi += 1 }
+                    while hi < ns.length, isWord(hi) { hi += 1 }
+                } else {
+                    while hi > lo + 1, isWord(hi - 1) { hi -= 1 }
+                    while hi > lo + 1, !isWord(hi - 1) { hi -= 1 }
+                }
+            }
+        } else if movingStart {
             if forward {
                 lo = min(lo + 1, hi - 1)
                 while isBreak(lo), lo < hi - 1 { lo += 1 }
