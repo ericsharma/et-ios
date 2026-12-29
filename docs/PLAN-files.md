@@ -167,7 +167,7 @@ Time: S1 about 1 day, S2 about 1 day, S3 about 1 day.
 
 | Step | Owner | What |
 |---|---|---|
-| G1 | A | Device tags, `Inbox`, `Done`, 7-day sweep, `NotifyFile` + `ETD_TARGET`, et-notify filter |
+| G1 | A | Device tags, `Inbox`, `Done`, 7-day sweep, `NotifyFile` + `ETD_TARGET`, et-notify filter — BUILT in etd `3ab618c` (Board #318, after 0.0.52), with et-link's `inbox()`, `fetchInbox` and `done(hash:)`; et-notify in nixos-config `bd1c82a`. Not released or deployed |
 | G2 | B | iOS Files screen, fetch on open and on push tap, Quick Look |
 
 Time: about 2 days.
