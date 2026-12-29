@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Scope: etd's JSON fixtures at the pinned Vendor/etd, read by the app's own types (AppTypesTests); which fixtures no app test reads
+# Scope: etd's fixtures at the pinned Vendor/etd, read by the app's own types (AppTypesTests) and through the app's EtLink adapters with the real library (Tools/EtLinkAdapterTests, on this Mac and on the iOS Simulator); which fixtures no app test reads
 . "$(dirname "$0")/lib.sh"
 need swift "Xcode or its command line tools"
+need xcodebuild "Xcode"
+need python3 "Xcode's command line tools"
 need_fixtures
+need_etlink
 ready
 
 # The fixtures must be the pin's: the index's gitlink, as the commit has it.
@@ -13,24 +16,60 @@ head=$(git -C Vendor/etd rev-parse HEAD)
 changed=$(git -C Vendor/etd status --porcelain -- crates/et-link crates/et-proto)
 [ -z "$changed" ] || { echo "$changed" | head -10; fail "Vendor/etd has changes in et-link or et-proto: not the pinned contract"; }
 echo "Vendor/etd ${pin:0:7}: the pin, unchanged"
+pin_note
 
 # A fixture that no app test reads is a part of the contract nobody checks.
 fixtures=$(cd Vendor/etd/crates/et-link/tests/fixtures && ls -- *.json | sed 's/\.json$//')
-read_by=$({ grep -rhoE 'EtdJSON\.text\("[a-z0-9_-]+"\)|fixture\("[a-z0-9_-]+"\)' ETCore/Tests Tools 2>/dev/null || true; } | sed 's/.*("\(.*\)")/\1/' | sort -u)
+read_by=$({ grep -rhoE 'EtdJSON\.text\("[a-z0-9_-]+"\)|Fixture\.(json|data)\("[a-z0-9_-]+\.json"\)|Fixture\.live\(' ETCore/Tests Tools 2>/dev/null || true; } \
+  | sed 's/^Fixture\.live(/live/; s/.*("\([a-z0-9_-]*\)\(\.json\)\{0,1\}")$/\1/' | sort -u)
 unread=$(comm -23 <(echo "$fixtures" | sort) <(echo "$read_by"))
 total=$(echo "$fixtures" | wc -l | tr -d ' ')
-if [ -n "$unread" ]; then
-  echo "fixtures no app test reads: $(echo "$unread" | tr '\n' ' ')"
-fi
+[ -z "$unread" ] || echo "fixtures no app test reads: $(echo "$unread" | tr '\n' ' ')"
 note "fixtures read: $(( total - $(echo -n "$unread" | grep -c '' || true) )) of $total"
 
+# A focused run: swift test's own arguments (e.g. --filter InteractionTests)
+# for both swift test runs; the iOS Simulator runs only the full suite.
+focused=("$@")
+failed=()
+
 code=0
-# A focused run: swift test's own arguments in place of --filter AppTypesTests.
 [ $# -gt 0 ] || set -- --filter AppTypesTests
 swift test --package-path ETCore "$@" > "$LOGS/protocol-contract.log" 2>&1 || code=$?
 report_skips "$LOGS/protocol-contract.log" AppTypesTests
 if [ $code != 0 ]; then
-  grep -E '✘|error:' "$LOGS/protocol-contract.log" | grep -v '✘ Test run' | sort -u | head -15 || true
-  fail "AppTypesTests exited $code (log: $LOGS/protocol-contract.log)"
+  grep -E '✘|error:' "$LOGS/protocol-contract.log" | grep -v '✘ Test run' | sort -u | head -10 || true
+  failed+=("AppTypesTests (log: $LOGS/protocol-contract.log)")
 fi
-grep -E 'Test run with' "$LOGS/protocol-contract.log" | tail -1 || true
+
+# The app's adapters with the EtLink library, on this Mac.
+code=0
+swift test --package-path Tools/EtLinkAdapterTests ${focused[@]+"${focused[@]}"} > "$LOGS/protocol-contract-adapters.log" 2>&1 || code=$?
+report_skips "$LOGS/protocol-contract-adapters.log" "adapters (macOS)"
+if [ $code != 0 ]; then
+  grep -E '✘|error:' "$LOGS/protocol-contract-adapters.log" | grep -v '✘ Test run' | sort -u | head -10 || true
+  failed+=("the adapters on macOS (log: $LOGS/protocol-contract-adapters.log)")
+fi
+
+# The same suite on the iOS Simulator: a device made for it, deleted after.
+runtime=
+if [ ${#focused[@]} -gt 0 ]; then
+  note "adapters (iOS Simulator): not run (a focused run)"
+elif ! xcodebuild -showsdks 2>/dev/null | grep -q iphonesimulator || ! read -r runtime devtype name < <(sim_pick) || [ -z "$runtime" ]; then
+  note "adapters (iOS Simulator): not run (no iOS Simulator runtime with an iPhone)"
+else
+  udid=$(xcrun simctl create "et-adapters-$$" "$devtype" "$runtime")
+  # set -e holds in a trap too: a step that fails there must not change the result.
+  trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; xcrun simctl delete "$udid" >/dev/null 2>&1 || true' EXIT
+  code=0
+  (cd Tools/EtLinkAdapterTests && xcodebuild test -scheme EtLinkAdapterTests-Package -destination "platform=iOS Simulator,id=$udid" \
+    -derivedDataPath ../../.build-adapters-ios -skipPackagePluginValidation -skipMacroValidation) \
+    > "$LOGS/protocol-contract-adapters-ios.log" 2>&1 || code=$?
+  report_skips "$LOGS/protocol-contract-adapters-ios.log" "adapters ($name)"
+  if [ $code != 0 ]; then
+    grep -E '✘|error:' "$LOGS/protocol-contract-adapters-ios.log" | grep -v '✘ Test run' | sort -u | head -10 || true
+    failed+=("the adapters on the iOS Simulator (log: $LOGS/protocol-contract-adapters-ios.log)")
+  fi
+fi
+
+[ ${#failed[@]} = 0 ] || fail "$(IFS=';'; echo "${failed[*]}")"
+grep -hE 'Test run with' "$LOGS/protocol-contract.log" "$LOGS/protocol-contract-adapters.log" | tail -2 || true

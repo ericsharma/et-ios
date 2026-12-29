@@ -242,28 +242,17 @@ final class IrohHost: @unchecked Sendable {
     /// Sends `order` with this device's `id`; `again`: the same one, after no
     /// answer. How it stands after a few seconds at most.
     func liveCommand(instance: String, generation: UInt64, id: String, _ order: Live.Order, again: Bool) async throws -> Live.Command {
-        let command: LiveCommand = switch order {
-        case .prompt(let text): .prompt(text: text)
-        case .steer(let text): .steer(text: text)
-        case .followUp(let text): .followUp(text: text)
-        case .stop: .stop
-        case .answer(let question, let choice): .answer(question: question, choice: UInt32(max(0, choice)))
-        case .answerText(let question, let text): .answerText(question: question, text: text)
-        case .dismiss(let question): .dismiss(question: question)
-        case .setModel(let model): .setModel(model: model)
-        case .setThinking(let level): .setThinking(level: level)
-        case .fork(let entry): .fork(entry: entry)
-        case .close: .close
-        }
         do {
-            return Live.Command(try await host.liveCommand(instance: instance, generation: generation, id: id, command: command,
-                                                           again: again))
+            return Live.Command(try await host.liveCommand(instance: instance, generation: generation, id: id,
+                                                           command: LiveCommand(order), again: again))
         } catch {
             throw Self.live(error)
         }
     }
 
-    fileprivate static func live(_ error: any Error) -> Live.Failure {
+    /// EtLink's errors of the live requests, as the pages say them. Internal,
+    /// as the conversions below: Tools/EtLinkAdapterTests checks them (Board #402).
+    static func live(_ error: any Error) -> Live.Failure {
         switch error as? LiveError {
         case .Unsupported(let message): .unsupported(message)
         case .Gone(let message): .gone(message)
@@ -599,10 +588,7 @@ final class LiveFollow: @unchecked Sendable {
     /// The next state; waits for a change. nil: the session has ended.
     func next() async throws -> Live.Update? {
         do {
-            return try await feed.next().map {
-                Live.Update(snapshot: Live.Snapshot($0.snapshot), closed: $0.closed.map { Live.Closed(id: $0.id, how: $0.how) },
-                            fresh: $0.fresh)
-            }
+            return try await feed.next().map(Live.Update.init)
         } catch {
             throw IrohHost.live(error)
         }
@@ -614,19 +600,22 @@ final class LiveFollow: @unchecked Sendable {
 
 private func date(ms: UInt64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
 
+// EtLink's generated live types as ETCore's. Not fileprivate: the adapter
+// suite (Tools/EtLinkAdapterTests, Board #402) runs these very conversions.
+
 extension Live.Session {
-    fileprivate init(_ s: LiveSession) {
+    init(_ s: LiveSession) {
         self.init(instance: s.instance, generation: s.generation, agent: s.agent, pid: s.pid, mmSession: s.mmSession,
                   sessionId: s.sessionId, state: s.state, can: s.can, withheld: s.withheld, managed: s.managed)
     }
 }
 
 extension Live.Source {
-    fileprivate init(_ s: LiveSource) { self.init(sessionId: s.sessionId, entry: s.entry, leaf: s.leaf) }
+    init(_ s: LiveSource) { self.init(sessionId: s.sessionId, entry: s.entry, leaf: s.leaf) }
 }
 
 extension Live.Managed {
-    fileprivate init(_ m: LiveManaged) {
+    init(_ m: LiveManaged) {
         self.init(agent: m.agent, ready: m.ready, why: m.why, sessions: m.sessions.map {
             Live.ManagedSession(name: $0.name, sessionId: $0.sessionId, cwd: $0.cwd, source: $0.source.map(Live.Source.init),
                                 leaf: $0.leaf, state: $0.state, instance: $0.instance, resumable: $0.resumable,
@@ -637,13 +626,38 @@ extension Live.Managed {
 }
 
 extension Live.Command {
-    fileprivate init(_ c: LiveCommandState) {
+    init(_ c: LiveCommandState) {
         self.init(id: c.id, by: c.by, kind: c.kind, state: c.state, why: c.why, aborted: c.aborted, at: date(ms: c.at))
     }
 }
 
+extension Live.Update {
+    init(_ u: LiveUpdate) {
+        self.init(snapshot: Live.Snapshot(u.snapshot), closed: u.closed.map { Live.Closed(id: $0.id, how: $0.how) }, fresh: u.fresh)
+    }
+}
+
+extension LiveCommand {
+    init(_ order: Live.Order) {
+        self = switch order {
+        case .prompt(let text): .prompt(text: text)
+        case .steer(let text): .steer(text: text)
+        case .followUp(let text): .followUp(text: text)
+        case .stop: .stop
+        case .answer(let question, let choice): .answer(question: question, choice: UInt32(max(0, choice)))
+        case .answerText(let question, let text): .answerText(question: question, text: text)
+        case .dismiss(let question): .dismiss(question: question)
+        case .setModel(let model): .setModel(model: model)
+        case .setThinking(let level): .setThinking(level: level)
+        case .fork(let entry): .fork(entry: entry)
+        case .close: .close
+        }
+    }
+}
+
 extension Live.Snapshot {
-    fileprivate init(_ s: LiveSnapshot) {
+    init(_ s: LiveSnapshot) {
+
         self.init(
             machine: s.machine, session: Live.Session(s.session), cwd: s.cwd, aborted: s.aborted, failed: s.failed,
             source: s.source.map(Live.Source.init), leaf: s.leaf, model: s.model,

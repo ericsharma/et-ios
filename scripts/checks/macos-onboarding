@@ -18,7 +18,7 @@ scripts/mac-onboarding-test > "$LOGS/macos-onboarding.log" 2>&1 || code=$?
 # A section it could not run says "not checked" (12: no OLD_ETD_BIN).
 { grep -E 'not checked' "$LOGS/macos-onboarding.log" || true; } | sed 's/^ *//' | while read -r line; do note "$line"; done
 oks=$(grep -c '^ *ok ' "$LOGS/macos-onboarding.log" || true)
-fails=$(grep -c '^ *FAIL' "$LOGS/macos-onboarding.log" || true)
+fails=$(grep -c '^ *FAIL ' "$LOGS/macos-onboarding.log" || true)
 note "$oks ok, $fails FAIL"
 case $code in
   0) grep -E 'nothing of the test is left|^PASS' "$LOGS/macos-onboarding.log" ;;

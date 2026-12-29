@@ -19,7 +19,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NAMES=(swift-tests protocol-contract etlink-build ios-build macos-build macos-onboarding ui-smoke)
 # The names that run xcodebuild, Xcode's simulator or EtLink's Rust build.
-XCODE=" etlink-build ios-build macos-build ui-smoke "
+XCODE=" protocol-contract etlink-build ios-build macos-build ui-smoke "
 
 usage() {
   echo "usage: scripts/check <name>… | all | list | <name> -- <arg>…" >&2

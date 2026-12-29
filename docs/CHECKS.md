@@ -28,7 +28,7 @@ real login item or service. Releases stay `scripts/mac-release` and
 | Name | Covers | Leaves out | Needs | Xcode lock | Takes |
 |---|---|---|---|---|---|
 | `swift-tests` | `swift test` of ETCore: ETCoreTests, ETOnboardingTests, AppTypesTests | EtLink, the apps, anything with a UI | Swift (Xcode or its command line tools), Vendor/etd checked out (fixtures) | no | 10 s built, 2 min cold |
-| `protocol-contract` | Vendor/etd is the pin and unchanged in et-link and et-proto; etd's JSON fixtures read by the app's own types (AppTypesTests); which fixtures no app test reads | etd's own side of the fixtures (etd's checks) | as `swift-tests` | no | 10 s built |
+| `protocol-contract` | Vendor/etd is the pin and unchanged in et-link and et-proto; etd's JSON fixtures read by the app's own types (AppTypesTests); the app's EtLink adapters (App/Shared/Iroh.swift, EtLinkTurns.swift) with the real library and the live state Home and Read build on them (Tools/EtLinkAdapterTests), on this Mac and on a simulator device made for the run; which fixtures no app test reads | etd's own side of the fixtures (etd's checks); LiveDesk's own wiring (its Logbook, connections and retries) | as `swift-tests`, and EtLink built, Xcode with an iOS Simulator runtime (else that part says it did not run) | yes | 1 min built, 4 min cold |
 | `etlink-build` | `scripts/build-link.sh`: et-link built for iOS, the simulator and macOS, the XCFramework, the generated Swift API (both stamped with Vendor/etd's revision), the EtLink package's tests on this Mac; `scripts/etd-pin-test` |
  the apps | rustup with the toolchain `Vendor/etd/scripts/build-ios.sh` names, cargo, Xcode | yes | 10–25 min cold |
 | `ios-build` | E.T. for iPhone and iPad, its share extension and widget, built for the iOS Simulator (Debug, unsigned) | install, launch, a device build | Xcode with the iOS Simulator SDK, EtLink built, App/Generated | yes | 1 min built, 8 min cold |
@@ -40,8 +40,13 @@ real login item or service. Releases stay `scripts/mac-release` and
 `.build-mac-dev`), so it tests the same tree; its result is still its own,
 apart from `ios-build` and `macos-build`.
 
-What `ui-smoke` does not try: a pairing, a session, Home, Read or the live
-controls, any tap or typing. A link from `xcrun simctl openurl` stops at
+UI flows actually tried (Board #402): on the iOS Simulator, a cold launch to
+the pairing screen, and a quit and a second launch; on the Mac, the
+onboarding Join screen drawn off screen. What `ui-smoke` does not try: a
+pairing, a session, Home, Read or the live controls, any tap or typing.
+Home's and Read's live state is checked below the UI instead
+(`protocol-contract`'s InteractionTests).
+ A link from `xcrun simctl openurl` stops at
 iOS's own "Open in E.T.?" prompt, so links are not tried either. Those
 flows are the owner's on a device.
 
@@ -76,7 +81,7 @@ Full logs: `.build-checks/<name>.log`; screenshots: `.build-checks/ui-smoke/`.
 
 ## Locks
 
-- **Xcode**: `etlink-build`, `ios-build`, `macos-build` and `ui-smoke` wait for this machine's Xcode lock (`scripts/xcode-lock`, `<machine>/xcode` on the Board). `scripts/check` takes it before `etd check` starts, so the recorded time is the check's own.
+- **Xcode**: `protocol-contract`, `etlink-build`, `ios-build`, `macos-build` and `ui-smoke` wait for this machine's Xcode lock (`scripts/xcode-lock`, `<machine>/xcode` on the Board). `scripts/check` takes it before `etd check` starts, so the recorded time is the check's own.
 - **The checkout**: every check holds it (`scripts/hold-checkout`), so etd does not move it to a newer commit while the check runs.
 
 ## Isolation

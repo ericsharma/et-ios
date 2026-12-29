@@ -355,14 +355,3 @@ final class LiveDesk {
         }
     }
 }
-
-extension Live.Snapshot {
-    /// Without words: its state and numbers only, as etd sends a session that
-    /// is not recorded.
-    mutating func withhold() {
-        session.withheld = true
-        text = nil
-        questions = []
-        tools = tools.map { var tool = $0; tool.title = nil; return tool }
-    }
-}

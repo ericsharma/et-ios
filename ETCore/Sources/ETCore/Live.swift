@@ -483,6 +483,16 @@ extension Live.Snapshot {
     /// The tools that run now, the newest last.
     public var running: [Live.Tool] { tools.filter(\.running) }
 
+    /// Without words: its state and numbers only, as etd sends a session that
+    /// is not recorded (Do not record on this device). Here, not in LiveDesk,
+    /// so the adapter suite runs the app's own rule (Board #402).
+    public mutating func withhold() {
+        session.withheld = true
+        text = nil
+        questions = []
+        tools = tools.map { var tool = $0; tool.title = nil; return tool }
+    }
+
     /// The reply as the page shows it live: not once the transcript has it,
     /// by its entry or, with none yet, as the last reply there (no doubled
     /// bubble, also after a replay). nil: nothing to show.

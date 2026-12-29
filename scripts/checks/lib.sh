@@ -100,7 +100,30 @@ report_skips() { # <log> <what>
     echo "skipped in $what:"
     echo "$lines" | head -5 | sed 's/^ */  /'
   fi
-  note "$what: ${total:-?} tests, $skipped skipped"
+  # Swift Testing's known issues (withKnownIssue): a gap that is written down.
+  local known
+  known=$({ grep -E 'Test .* passed .* with [0-9]+ known issues?\.' "$log" || true; } | { grep -v 'Test run with' || true; } | sort -u | wc -l | tr -d ' ')
+  if [ "$known" != 0 ]; then
+    echo "known issues in $what:"
+    { grep -E 'recorded a known issue' "$log" || true; } | sed 's/^[^A-Za-z]*Test \([^ ]*\) recorded a known issue at \([^:]*:[0-9]*\).*/  \1 (\2)/' | sort -u | head -5
+
+    note "$what: ${total:-?} tests, $skipped skipped, $known with known issues"
+  else
+    note "$what: ${total:-?} tests, $skipped skipped"
+  fi
+}
+
+# The newest iOS Simulator runtime and the first iPhone it has: "<runtime>
+# <device type> <name>", nothing when none is installed.
+sim_pick() {
+  xcrun simctl list -j runtimes | python3 -c '
+import json, sys
+rs = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
+rs.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
+if rs:
+    t = next((d for d in rs[-1]["supportedDeviceTypes"] if d["productFamily"] == "iPhone"), None)
+    if t: print(rs[-1]["identifier"], t["identifier"], rs[-1]["name"].replace(" ", "-") + "/" + t["name"].replace(" ", "-"))
+'
 }
 
 # xcodebuild for a check: no signing identity, no provisioning, logs in

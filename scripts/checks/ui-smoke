@@ -34,14 +34,7 @@ ios_part() {
   app=$(ls -d .build-ios-sim/Build/Products/Debug-iphonesimulator/ET.app)
   bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
   # The newest iOS runtime, and the first iPhone it supports.
-  read -r runtime devtype name < <(xcrun simctl list -j runtimes | python3 -c '
-import json, sys
-rs = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
-rs.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
-if rs:
-    t = next((d for d in rs[-1]["supportedDeviceTypes"] if d["productFamily"] == "iPhone"), None)
-    if t: print(rs[-1]["identifier"], t["identifier"], rs[-1]["name"].replace(" ", "-") + "/" + t["name"].replace(" ", "-"))
-') || true
+  read -r runtime devtype name < <(sim_pick) || true
   [ -n "${runtime:-}" ] || { missing "no iOS Simulator runtime with an iPhone (Xcode → Settings → Components)"; ready; }
   udid=$(xcrun simctl create "et-ui-smoke-$$" "$devtype" "$runtime")
   # shellcheck disable=SC2064
