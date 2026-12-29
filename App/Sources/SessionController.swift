@@ -1971,7 +1971,7 @@ extension SessionController {
         link.task = Task {
             do {
                 let attachment = try await host.mmAttach(machine: machine, name: name, cols: size.cols, rows: size.rows,
-                                                         history: 1000, readOnly: readOnly)
+                                                         history: 2500, readOnly: readOnly)
                 guard link.generation == generation else {
                     await attachment.detach()
                     return

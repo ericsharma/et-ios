@@ -403,7 +403,7 @@ final class SelectTextView: UITextView {
         super.init(frame: .zero, textContainer: nil)
         isEditable = false
         isSelectable = true
-        font = UIFont.monospacedSystemFont(ofSize: TerminalHost.fontSize, weight: .regular)
+        font = TerminalHost.font()
         textColor = Theme.foreground
         backgroundColor = Theme.background
         tintColor = UIColor(red: 0x89 / 255, green: 0xB4 / 255, blue: 0xFA / 255, alpha: 1)
@@ -427,9 +427,15 @@ final class SelectTextView: UITextView {
             swipe.numberOfTouchesRequired = 2
             addGestureRecognizer(swipe)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(fontSizeDidChange), name: TerminalHost.fontSizeChanged, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// A pinch on the terminal or Settings changed the text size.
+    @objc private func fontSizeDidChange() {
+        font = TerminalHost.font()
+    }
 
     @objc private func swiped(_ g: UISwipeGestureRecognizer) {
         onTwoFingerSwipe?(g.direction == .left)

@@ -18,6 +18,7 @@ struct SettingsScreen: View {
                 } footer: {
                     Text("Machines and devices of the network; add a phone or a machine.")
                 }
+                TerminalTextSize()
                 SettingsLinks(session: session)
                 Section {
                     Button {
@@ -58,6 +59,39 @@ struct SettingsLinks: View {
             }
         } footer: {
             if let footer { Text(footer).font(.caption.monospaced()) }
+        }
+    }
+}
+
+/// The text size of every terminal and of select mode (plans/008). A pinch
+/// on a terminal changes it too.
+struct TerminalTextSize: View {
+    @State private var size = TerminalHost.fontSize
+
+    var body: some View {
+        Section {
+            Stepper(value: $size, in: TerminalHost.fontSizes, step: 1) {
+                LabeledContent("Text size", value: "\(Int(size)) pt")
+            }
+            Text("~/et-ios $ etd task show 311\n✻ Working… (esc to interrupt)")
+                .font(.system(size: size, design: .monospaced))
+                .foregroundStyle(Color(Theme.foreground))
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color(Theme.background), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            if size != TerminalHost.defaultFontSize {
+                Button("Back to \(Int(TerminalHost.defaultFontSize)) pt") { size = TerminalHost.defaultFontSize }
+            }
+        } header: {
+            Text("Terminal")
+        } footer: {
+            Text("Or pinch a terminal with two fingers.")
+        }
+        .onChange(of: size) { _, new in TerminalHost.fontSize = new }
+        .onReceive(NotificationCenter.default.publisher(for: TerminalHost.fontSizeChanged)) { _ in
+            if size != TerminalHost.fontSize { size = TerminalHost.fontSize }
         }
     }
 }

@@ -29,15 +29,22 @@ extension UIColor {
 /// in the pane turns on mouse reporting, for mouse drags. Two fingers:
 /// - up/down scrolls (local scrollback, or wheel events in a full-screen
 ///   program such as vim) and closes the keyboard;
-/// - left/right switches tmux windows.
+/// - left/right switches tmux windows;
+/// - apart/together makes the text bigger or smaller (plans/008), once the
+///   fingers spread more than they move, so a scroll never zooms.
 final class ETTerminalView: TerminalView, UIGestureRecognizerDelegate {
     private var wheelPan: UIPanGestureRecognizer?
+    private var pinch: UIPinchGestureRecognizer?
     private var wheelRemainder: CGFloat = 0
-    private enum Axis { case horizontal, vertical }
+    private enum Axis { case horizontal, vertical, zoom }
     private var gestureAxis: Axis?
     private var lastTranslationY: CGFloat = 0
+    /// The text size when the pinch began.
+    private var pinchStart: CGFloat = 0
     /// Two-finger swipe left (true = next window) or right (false = previous).
     var onTwoFingerSwipe: ((Bool) -> Void)?
+    /// A pinch asks for this text size (not rounded or clamped).
+    var onPinch: ((CGFloat) -> Void)?
     /// iOS finished a keyboard dictation; the text is the final result it
     /// inserted (used to offer the Edit button).
     var onDictationResult: ((String) -> Void)?
@@ -56,6 +63,11 @@ final class ETTerminalView: TerminalView, UIGestureRecognizerDelegate {
         wheel.delegate = self
         wheelPan = wheel
         addGestureRecognizer(wheel)
+
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+        pinch.delegate = self
+        self.pinch = pinch
+        addGestureRecognizer(pinch)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.cancelsTouchesInView = false
@@ -112,18 +124,51 @@ final class ETTerminalView: TerminalView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         (g === wheelPan && other === panGestureRecognizer) || g is UITapGestureRecognizer
+            // Both see the two fingers; the first to tell (`gestureAxis`) has them.
+            || (g === pinch && (other === wheelPan || other === panGestureRecognizer))
+    }
+
+    /// The fingers spread or close by more than this (a ratio) before it zooms.
+    private static let zoomStart: CGFloat = 0.12
+
+    @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            pinchStart = font.pointSize
+            if !Self.isActive(wheelPan) { gestureAxis = nil }
+        case .changed:
+            if gestureAxis == nil, abs(gesture.scale - 1) > Self.zoomStart { startZoom() }
+            if gestureAxis == .zoom { onPinch?(pinchStart * gesture.scale) }
+        default:
+            break
+        }
+    }
+
+    private static func isActive(_ gesture: UIGestureRecognizer?) -> Bool {
+        gesture?.state == .began || gesture?.state == .changed
+    }
+
+    /// A zoom: the scrollback stays where it is for the rest of the gesture.
+    private func startZoom() {
+        gestureAxis = .zoom
+        panGestureRecognizer.isEnabled = false
+        panGestureRecognizer.isEnabled = true
     }
 
     @objc private func twoFingerPanned(_ gesture: UIPanGestureRecognizer) {
         let t = gesture.translation(in: self)
         switch gesture.state {
         case .began:
-            gestureAxis = nil
+            // The pinch that began first may have the fingers already.
+            if !Self.isActive(pinch) { gestureAxis = nil }
             lastTranslationY = 0
             wheelRemainder = 0
         case .changed:
             if gestureAxis == nil, hypot(t.x, t.y) > 12 {
-                if abs(t.x) > abs(t.y) {
+                if let pinch, abs(pinch.scale - 1) > Self.zoomStart * 2 / 3 {
+                    // The fingers spread more than they moved.
+                    startZoom()
+                } else if abs(t.x) > abs(t.y) {
                     gestureAxis = .horizontal
                     // Cancel the scroll view's vertical scrolling for this swipe.
                     panGestureRecognizer.isEnabled = false
@@ -195,13 +240,53 @@ final class TerminalHost: NSObject {
     /// The dictated text the Edit prompt offers, while it's showing.
     private var promptText: String?
 
-    static var fontSize: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 14 : 13
+    // MARK: - Text size (Settings, pinch; plans/008)
+
+    static let fontSizeKey = "terminalFontSize"
+    static let fontSizes: ClosedRange<CGFloat> = 9...24
+    static var defaultFontSize: CGFloat { UIDevice.current.userInterfaceIdiom == .pad ? 14 : 13 }
+
+    /// Every terminal and select mode's text, in points. Set: all of them
+    /// take it at once.
+    static var fontSize: CGFloat {
+        get { (UserDefaults.standard.object(forKey: fontSizeKey) as? Double).map { clamped(CGFloat($0)) } ?? defaultFontSize }
+        set {
+            let size = clamped(newValue.rounded())
+            guard size != fontSize else { return }
+            UserDefaults.standard.set(Double(size), forKey: fontSizeKey)
+            NotificationCenter.default.post(name: fontSizeChanged, object: nil)
+        }
+    }
+
+    static let fontSizeChanged = Notification.Name("ETTerminalFontSize")
+
+    static func clamped(_ size: CGFloat) -> CGFloat { min(max(size, fontSizes.lowerBound), fontSizes.upperBound) }
+
+    static func font(ofSize size: CGFloat = fontSize) -> UIFont { UIFont.monospacedSystemFont(ofSize: size, weight: .regular) }
+
+    @objc private func fontSizeDidChange() {
+        guard view.font.pointSize != Self.fontSize else { return }
+        view.font = Self.font()
+    }
+
+    /// The window's size, for the first layout (before Auto Layout gives the
+    /// view its own).
+    private static var sceneBounds: CGRect {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        return scene?.coordinateSpace.bounds ?? CGRect(x: 0, y: 0, width: 390, height: 844)
+    }
 
     init(log: DebugLog) {
         self.log = log
-        view = ETTerminalView(frame: UIScreen.main.bounds,
-                              font: UIFont.monospacedSystemFont(ofSize: Self.fontSize, weight: .regular))
+        view = ETTerminalView(frame: Self.sceneBounds, font: Self.font())
         super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(fontSizeDidChange), name: Self.fontSizeChanged, object: nil)
+        view.onPinch = { size in
+            let before = Self.fontSize
+            Self.fontSize = size
+            if Self.fontSize != before { UISelectionFeedbackGenerator().selectionChanged() }
+        }
         view.terminalDelegate = self
         view.nativeBackgroundColor = Theme.background
         view.nativeForegroundColor = Theme.foreground
