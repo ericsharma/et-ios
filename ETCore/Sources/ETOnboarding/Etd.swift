@@ -155,6 +155,8 @@ public struct EtdStatus: Decodable, Sendable, Equatable {
     public var running: Bool
     public var pid: Int?
     public var version: String?
+    /// The commit it was built from (etd 0.0.52).
+    public var revision: String?
     /// This machine's endpoint id.
     public var id: String?
     public var host: String?

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# scripts/check-etd against temporary repositories. Never GitHub.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+T=$(mktemp -d "${TMPDIR:-/tmp}/check-etd-test.XXXX")
+trap 'rm -rf "$T"' EXIT
+g() { git -C "$1" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false -c tag.gpgsign=false "${@:2}"; }
+mkdir -p "$T/app/scripts" "$T/app/Vendor"
+cp scripts/check-etd "$T/app/scripts/"
+git init -q "$T/etd"
+for v in v0.0.9 v0.0.10; do g "$T/etd" commit -q --allow-empty -m $v; g "$T/etd" tag -a $v -m $v; done
+git clone -q "$T/etd" "$T/app/Vendor/etd"
+fails=0
+check() { # <what> <0 or 1: the exit code> <words in the output>
+  local code=0; "$T/app/scripts/check-etd" > "$T/out" 2>&1 || code=$?
+  if [ $code = "$2" ] && grep -q -- "$3" "$T/out"; then echo "ok    $1"; else echo "FAIL  $1 (exit $code)"; cat "$T/out"; fails=1; fi
+}
+check "the newest release" 0 "newest release: v0.0.10"
+g "$T/app/Vendor/etd" commit -q --allow-empty -m later
+check "a commit after it" 0 "v0.0.10-1-g"
+g "$T/app/Vendor/etd" checkout -q v0.0.9
+check "an older one (0.0.9 before 0.0.10)" 1 "checkout v0.0.10"
+g "$T/app/Vendor/etd" checkout -q v0.0.10
+g "$T/etd" commit -q --allow-empty -m new; g "$T/etd" tag -a v0.0.11 -m new
+check "a release made since" 1 "checkout v0.0.11"
+g "$T/app/Vendor/etd" remote set-url origin "$T/none"
+check "no answer" 1 "Can't ask GitHub"
+[ $fails = 0 ] && echo PASS
+exit $fails

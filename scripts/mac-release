@@ -66,6 +66,7 @@ if [ "${1:-}" = "--publish-only" ]; then
   exit 0
 fi
 
+scripts/check-etd
 . scripts/asc.env
 scripts/unlock-signing
 export PATH="/opt/homebrew/bin:$PATH"

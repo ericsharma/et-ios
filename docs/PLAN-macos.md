@@ -114,6 +114,21 @@ A link for a phone or tablet (not `--machine`) in the field: show "This link is 
 | QR scanner | Not needed: paste a link, or click an `et://` link |
 | Push (§5.2) | Local notifications (D5); a click opens the session |
 
+### 4.4 An app update updates etd (etd Board #418)
+
+At each start the app compares its bundled etd with the one that runs:
+
+| etd is managed by | The app |
+|---|---|
+| E.T. | restarts its login item when the build (version or commit) differs, and updates an older `~/.local/bin/etd` |
+| `etd install` | puts its etd and etd-ssh in place of older ones, then runs `etd install` from there: the same service with its settings (relays, proxy), key and network. When the new one does not answer in 30 s, the old files are back |
+| Nix, or by hand | changes nothing |
+
+- Only an app in Applications does this, and never to an older version, a link, or a file it cannot write.
+- Then, once for each build, `etd hook install`, only where Claude Code already has etd's hooks.
+- **Let E.T. manage etd** is offered only when the service has no settings of its own: the login item's plist is fixed. The old etd stops only after launchd could start E.T.'s login item, and comes back when E.T.'s etd does not.
+- `scripts/check-etd` stops `mac-release` and `testflight` when `Vendor/etd` lacks the newest etd release.
+
 ## 5. Work
 
 Owners: **A** = the trigkey Claude session (etd), **B** = the Mac agent (app, builds, signing), **C** = the owner (tests on real Macs).

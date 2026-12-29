@@ -339,7 +339,13 @@ func twoPages(link: Link) async throws {
 }
 
 func olderEtd(_ program: URL, link: Link) async throws {
-    var place = Place(name: "old", program: program)
+    // As install.sh puts it there: etd and etd-ssh in the owner's folder.
+    let bin = root.appendingPathComponent("old/bin")
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    for name in ["etd", "etd-ssh"] {
+        try FileManager.default.copyItem(at: program.deletingLastPathComponent().appendingPathComponent(name), to: bin.appendingPathComponent(name))
+    }
+    let place = Place(name: "old", program: bin.appendingPathComponent("etd"))
     let ids = ["a1", "a2", "a3"]
     try seed(place, machine: "laptop", ids: ids)
     try startEtd(place)
@@ -351,10 +357,19 @@ func olderEtd(_ program: URL, link: Link) async throws {
     try await reads(host, ids: ids)
     host.close()
 
-    // As the app does after its own update: the new etd over the same files.
-    stopEtd(place)
-    place.program = etd
-    try startEtd(place)
+    // As the app does after its own update: its etd in place of the old one.
+    let (cli, now) = (place.cli, place)
+    let result = try EtdUpdate.run(old: cli, bundled: EtdCLI(executable: etd, environment: place.environment), start: {
+        stopEtd(now)
+        try startEtd(now)
+    }, isUp: { version in (try? cli.status())?.version == version })
+    check(result == .updated(from: before.version ?? "?", to: etdVersion), "the installed etd is replaced: \(result)")
+    let signed = Process()
+    signed.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+    signed.arguments = ["--verify", "--strict", cli.executable.path]
+    try signed.run()
+    signed.waitUntilExit()
+    check(signed.terminationStatus == 0, "its signature is whole")
     let after = try place.cli.status()
     check(after.version == etdVersion, "after the update it runs \(after.version ?? "?")")
     check(after.id == before.id && after.network?.name == before.network?.name, "same id, same network")

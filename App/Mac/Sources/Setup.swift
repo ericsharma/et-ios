@@ -43,6 +43,8 @@ final class Setup {
 
     @ObservationIgnored private let fleet: Fleet
     @ObservationIgnored private var approvalTask: Task<Void, Never>?
+    /// "Let E.T. manage etd" waits for the login item's approval.
+    @ObservationIgnored private var takingOver = false
 
     /// The login item, and a second one that names etd by its full path in
     /// /Applications. macOS 26 sometimes registers the first without its app
@@ -76,6 +78,11 @@ final class Setup {
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         .flatMap { $0.isEmpty ? nil : $0 }
+
+    /// The app at its place, not a build in Xcode's folder or one that macOS
+    /// runs from a copy: only this one changes the etd outside it.
+    private static let isInstalled = ["/Applications/", NSHomeDirectory() + "/Applications/"]
+        .contains { Bundle.main.bundlePath.hasPrefix($0) }
 
     init(fleet: Fleet) {
         self.fleet = fleet
@@ -119,12 +126,21 @@ final class Setup {
                 await install(cli)
             case .ownEtd:
                 await ensureAgent()
-                await restartIfOld(cli, running: status.version)
+                await restartIfOld(cli, running: status)
+                await updateCommand(cli)
                 await setUpManymux(cli)
+                await refreshHooks(cli)
                 await afterEtd(cli)
             case .useExisting(let manager, let takeOver):
-                canTakeOver = takeOver
-                steps.append("etd runs here, managed by \(manager.label). E.T. uses it and installs nothing.")
+                let settings = takeOver ? Self.serviceSettings() : []
+                canTakeOver = takeOver && settings.isEmpty
+                if !settings.isEmpty { fleet.log.add("etd keeps its own service, for its settings: \(settings.joined(separator: ", "))") }
+                if manager == .cli {
+                    steps.append("etd runs here, from \(manager.label). E.T. uses it and keeps it up to date.")
+                    await updateInstalled(cli, status: status)
+                } else {
+                    steps.append("etd runs here, managed by \(manager.label). E.T. uses it and installs nothing.")
+                }
                 await afterEtd(cli)
             }
         } catch {
@@ -160,7 +176,13 @@ final class Setup {
     private func startEtd(_ cli: EtdCLI) async -> Bool {
         let label = Self.agentLabel
         if await waitForEtd(cli, stopIfBroken: label) { return true }
-        guard await Self.isBroken(label) else { return false }
+        guard await Self.isBroken(label), await useOtherAgent(than: label) else { return false }
+        return await waitForEtd(cli, stopIfBroken: Self.agentLabel)
+    }
+
+    /// Registers the other login item in place of `label`, which launchd
+    /// cannot start. False: it is not on (yet).
+    private func useOtherAgent(than label: String) async -> Bool {
         let other = label == Self.bundleLabel ? Self.pathLabel : Self.bundleLabel
         guard other == Self.bundleLabel || Bundle.main.bundlePath == Self.pathAgentApp else { return false }
         fleet.log.add("launchd cannot find etd (\(label)): using \(other)")
@@ -171,12 +193,13 @@ final class Setup {
             fleet.log.add("Login item \(other): \(error)")
         }
         await ensureAgent()
-        guard Self.agent.status == .enabled else { return false }
-        return await waitForEtd(cli, stopIfBroken: other)
+        return Self.agent.status == .enabled
     }
 
     /// launchd's last try found no program for this login item (EX_CONFIG).
-    private static func isBroken(_ label: String) async -> Bool {
+    private static func isBroken(_ label: String) async -> Bool { await job(label) == .broken }
+
+    private static func job(_ label: String) async -> EtdSetup.Job {
         let output = try? await offMain {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
@@ -189,7 +212,7 @@ final class Setup {
             process.waitUntilExit()
             return String(decoding: data, as: UTF8.self)
         }
-        return output?.contains("last exit code = 78") ?? false
+        return output.map(EtdSetup.job) ?? .untried
     }
 
     /// Registers the login item; asks for approval when macOS wants it.
@@ -212,8 +235,13 @@ final class Setup {
     /// After an app update the login item still runs the etd it started
     /// with; launchd restarts it on the new binary (KeepAlive). Only E.T.'s
     /// own login item: an etd from Nix, brew or the CLI is left alone.
-    private func restartIfOld(_ cli: EtdCLI, running old: String?) async {
-        guard let new = Self.bundledEtdVersion, old != new, Self.agent.status == .enabled else { return }
+    /// Another commit under the same version is another etd too.
+    private func restartIfOld(_ cli: EtdCLI, running status: EtdStatus) async {
+        let old = status.version
+        guard Self.agent.status == .enabled, let build = try? await Self.offMain({ try cli.build() }),
+              build.differs(from: EtdBuild(version: old ?? "?", revision: status.revision)) else { return }
+        let new = build.version
+        let oldPid = status.pid
         stage = .working("Updating etd…")
         do {
             let label = Self.agentLabel
@@ -222,11 +250,88 @@ final class Setup {
             fleet.log.add("etd restart failed: \(error)")
             return
         }
-        guard await waitForEtd(cli, version: new) else {
+        guard await waitForEtd(cli, version: new, not: oldPid) else {
             fleet.log.add("etd restart: etd \(new) didn't come up. See ~/Library/Logs/etd.log.")
             return
         }
-        fleet.log.add("etd restarted: \(old ?? "?") -> \(status?.version ?? "?")")
+        fleet.log.add("etd restarted: \(old ?? "?") -> \(new)")
+    }
+
+    // MARK: - An etd outside the app (docs/PLAN-macos.md §4.4)
+
+    /// An etd from `etd install` gets the app's, when that is newer. Its
+    /// service, settings, key and network stay; the old one is back if the
+    /// new one does not start.
+    private func updateInstalled(_ cli: EtdCLI, status: EtdStatus) async {
+        guard Self.isInstalled, let exe = status.exe else { return }
+        // The app's own login item can only wait next to this etd, and
+        // `etd install` would leave etd to it.
+        if Self.agent.status == .enabled {
+            do {
+                try await Self.agent.unregister()
+                fleet.log.add("E.T.'s login item is off: etd runs from `etd install`")
+            } catch {
+                fleet.log.add("Login item: \(error)")
+                return
+            }
+        }
+        let old = EtdCLI(executable: URL(fileURLWithPath: exe))
+        if let new = Self.bundledEtdVersion, let running = status.version, EtdBuild(version: new).isNewer(than: running) {
+            stage = .working("Updating etd…")
+            await update(old, from: cli, start: { _ = try old.install() }, isUp: { version in
+                for _ in 0..<60 {
+                    if let now = try? cli.status(), now.running, now.version == version { return true }
+                    Thread.sleep(forTimeInterval: 0.5)
+                }
+                return false
+            })
+            if let now = try? await Self.offMain({ try cli.status() }) { self.status = now }
+        }
+        await refreshHooks(old)
+    }
+
+    /// The app runs etd, and the `etd` command is still install.sh's: the
+    /// Terminal and Claude Code's hooks use that one.
+    private func updateCommand(_ cli: EtdCLI) async {
+        let command = URL(fileURLWithPath: NSHomeDirectory() + "/.local/bin/etd")
+        guard Self.isInstalled, FileManager.default.fileExists(atPath: command.path) else { return }
+        await update(EtdCLI(executable: command), from: cli, start: {}, isUp: { _ in true })
+    }
+
+    private func update(_ old: EtdCLI, from cli: EtdCLI, start: @escaping @Sendable () throws -> Void,
+                        isUp: @escaping @Sendable (String) -> Bool) async {
+        let path = old.executable.path
+        do {
+            switch try await Self.offMain({ try EtdUpdate.run(old: old, bundled: cli, start: start, isUp: isUp) }) {
+            case .current: break
+            case .updated(let from, let to):
+                fleet.log.add("\(path): etd \(from) -> \(to)")
+                steps.append("etd is updated to \(to)")
+            case .skipped(let why): fleet.log.add("etd not updated: \(why)")
+            case .restored(let why):
+                fleet.log.add("\(path): the new etd did not start, the old one is back: \(why)")
+                steps.append("etd could not be updated; the one before runs")
+            }
+        } catch {
+            fleet.log.add("\(path): etd not updated: \(error)")
+        }
+    }
+
+    /// A new etd can have new hooks for Claude Code: they are added once for
+    /// each build, and only where the owner has etd's hooks.
+    private func refreshHooks(_ etd: EtdCLI) async {
+        let folder = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
+        guard Self.isInstalled, let settings = FileManager.default.contents(atPath: folder + "/settings.json"),
+              EtdSetup.hasClaudeHooks(settings), let build = try? await Self.offMain({ try etd.build() }) else { return }
+        let key = "etd.hooks", mark = "\(build.version) \(build.revision ?? "")"
+        guard UserDefaults.standard.string(forKey: key) != mark else { return }
+        do {
+            let output = try await Self.offMain { try etd.run(["hook", "install"]) }
+            fleet.log.add("etd hook install: \(output.split(separator: "\n").joined(separator: " | "))")
+            UserDefaults.standard.set(mark, forKey: key)
+        } catch {
+            fleet.log.add("etd hook install failed: \(error)")
+        }
     }
 
     /// `launchctl kickstart -k gui/<uid>/<label>`.
@@ -253,7 +358,7 @@ final class Setup {
                 try? await Task.sleep(for: .seconds(1))
                 if Self.agent.status == .enabled {
                     fleet.log.add("Login item approved")
-                    await look()
+                    if takingOver { await moveEtd() } else { await look() }
                     return
                 }
             }
@@ -264,12 +369,14 @@ final class Setup {
         SMAppService.openSystemSettingsLoginItems()
     }
 
-    /// `version`: also until that etd answers, not the one before it.
+    /// `version`: also until that etd answers, not the one before it (`not`:
+    /// its pid, as the version can be the same).
     /// `stopIfBroken`: give up at once when launchd cannot find that login item's etd.
-    private func waitForEtd(_ cli: EtdCLI, version: String? = nil, stopIfBroken label: String? = nil) async -> Bool {
+    private func waitForEtd(_ cli: EtdCLI, version: String? = nil, not oldPid: Int? = nil,
+                            stopIfBroken label: String? = nil) async -> Bool {
         for _ in 0..<60 {
             if let status = try? await Self.offMain({ try cli.status() }), status.running,
-               version == nil || status.version == version {
+               version == nil || status.version == version, oldPid == nil || status.pid != oldPid {
                 self.status = status
                 manager = status.resolvedManager
                 return true
@@ -413,23 +520,80 @@ final class Setup {
 
     // MARK: - Let E.T. manage etd (D4, an `etd install` setup)
 
+    private static let servicePlists = ["xyz.ericsharma.etd", "xyz.ericsharma.etd.manymux"]
+        .map { URL(fileURLWithPath: NSHomeDirectory() + "/Library/LaunchAgents/\($0).plist") }
+
+    /// What the service of `etd install` sets and E.T.'s login item cannot
+    /// (own relays, a proxy): that etd stays where it is.
+    private static func serviceSettings() -> [String] {
+        FileManager.default.contents(atPath: servicePlists[0].path).map(EtdSetup.ownSettings) ?? []
+    }
+
     /// Stops the CLI's etd (`etd uninstall`: its LaunchAgents, not the node)
     /// and runs the same etd home as E.T.'s login item: same key, same network.
     func takeOver() {
-        guard let cli, canTakeOver else { return }
-        Task {
-            stage = .working("Moving etd to E.T.…")
-            do {
-                let output = try await Self.offMain { try cli.uninstall() }
-                fleet.log.add("etd uninstall: \(output.split(separator: "\n").joined(separator: " | "))")
-            } catch {
-                stage = .failed("etd uninstall failed: \(error)")
-                return
-            }
+        guard canTakeOver, !takingOver else { return }
+        takingOver = true
+        Task { await moveEtd() }
+    }
+
+    /// The old etd stops only when launchd can start E.T.'s, and is back when
+    /// E.T.'s does not come up.
+    private func moveEtd() async {
+        guard let cli, let exe = status?.exe else { return takingOver = false }
+        stage = .working("Moving etd to E.T.…")
+        await ensureAgent()
+        // waitForApproval goes on.
+        if stage == .needsApproval { return }
+        takingOver = false
+        guard await agentStarts() else {
+            // The other login item can ask for its approval.
+            if stage == .needsApproval { return takingOver = true }
+            try? await Self.agent.unregister()
+            stage = .failed("macOS can't start E.T.'s login item, so etd stays as it was. Restart this Mac, then try again.")
+            return
+        }
+        let plists = Self.servicePlists.map { ($0, FileManager.default.contents(atPath: $0.path)) }
+        do {
+            let output = try await Self.offMain { try cli.uninstall() }
+            fleet.log.add("etd uninstall: \(output.split(separator: "\n").joined(separator: " | "))")
+            let label = Self.agentLabel
+            try await Self.offMain { try Self.kickstartAgent(label) }
+        } catch {
+            fleet.log.add("Moving etd: \(error)")
+        }
+        if await waitForEtd(cli, stopIfBroken: Self.agentLabel), manager == .app {
             canTakeOver = false
             steps = []
             await look()
+            return
         }
+        try? await Self.agent.unregister()
+        do {
+            // The old service with its settings, then its etd again.
+            for (file, data) in plists { try data?.write(to: file) }
+            let output = try await Self.offMain { try EtdCLI(executable: URL(fileURLWithPath: exe)).install() }
+            fleet.log.add("etd install: \(output.split(separator: "\n").joined(separator: " | "))")
+            stage = .failed("E.T.'s etd didn't start, so the one before runs again.")
+        } catch {
+            stage = .failed("E.T.'s etd didn't start, and the one before neither: \(error). In Terminal, run: \(exe) install")
+        }
+    }
+
+    /// launchd can start E.T.'s login item, or the other one. Next to an etd
+    /// that runs it ends at once: that is a start too.
+    private func agentStarts() async -> Bool {
+        for again in [true, false] {
+            let label = Self.agentLabel
+            var job = EtdSetup.Job.untried
+            for _ in 0..<30 where job == .untried {
+                job = await Self.job(label)
+                if job == .untried { try? await Task.sleep(for: .milliseconds(500)) }
+            }
+            if job == .starts { return true }
+            guard again, job == .broken, await useOtherAgent(than: label) else { return false }
+        }
+        return false
     }
 
     // MARK: - Helpers

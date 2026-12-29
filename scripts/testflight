@@ -5,6 +5,7 @@
 set -eu
 . "$(dirname "$0")/xcode-lock"
 . "$(dirname "$0")/hold-checkout"
+"$(dirname "$0")/check-etd"
 cd "$(dirname "$0")/../App"
 . ../scripts/asc.env
 ../scripts/unlock-signing

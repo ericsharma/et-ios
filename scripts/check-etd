@@ -1,0 +1,19 @@
+#!/bin/sh
+# Each release of E.T. carries the newest etd: stops when Vendor/etd does not
+# have the newest etd release (tag v*) in it. scripts/mac-release and
+# scripts/testflight run it first. A commit after that release is fine.
+set -eu
+cd "$(dirname "$0")/.."
+git -C Vendor/etd fetch -q --tags origin \
+  || { echo "Can't ask GitHub for the newest etd release. Nothing built." >&2; exit 1; }
+NEWEST=$(git -C Vendor/etd tag --list 'v[0-9]*' --sort=-v:refname | head -1)
+[ -n "$NEWEST" ] || { echo "Vendor/etd has no release tag. Nothing built." >&2; exit 1; }
+if ! git -C Vendor/etd merge-base --is-ancestor "$NEWEST^{commit}" HEAD; then
+  cat >&2 <<EOF
+Vendor/etd ($(git -C Vendor/etd describe --tags --always)) is older than the newest etd release, $NEWEST. Nothing built. Take it:
+  git -C Vendor/etd checkout $NEWEST && git commit -m "deps: Vendor/etd $NEWEST" Vendor/etd
+  scripts/build-link.sh
+EOF
+  exit 1
+fi
+echo "etd: $(git -C Vendor/etd describe --tags --always) (newest release: $NEWEST)"
