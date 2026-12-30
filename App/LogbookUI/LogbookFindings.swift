@@ -48,6 +48,18 @@ final class LogbookFindings {
         didSet { UserDefaults.standard.set(done.items, forKey: Self.doneKey) }
     }
     private static let doneKey = "logbook.metaApplied"
+    /// How to undo the applied changes of earlier runs too (plans/009 step
+    /// 4): etd lists each in its own run only. The newest 50.
+    /// In a file: each record holds an instruction file twice.
+    private(set) var history = (try? Data(contentsOf: LogbookFindings.historyURL))
+        .flatMap { try? JSONDecoder().decode(AppliedUndos.self, from: $0) } ?? AppliedUndos() {
+        didSet { try? JSONEncoder().encode(history).write(to: Self.historyURL, options: .atomic) }
+    }
+    private static let historyURL: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("logbook-applied-undos.json")
+    }()
 
     init(archive: @escaping @MainActor () -> IrohHost?, hosts: @escaping @MainActor () -> [String: IrohHost],
          log: @escaping @MainActor (String) -> Void, notify: @escaping @MainActor (String) -> Void) {
@@ -116,7 +128,28 @@ final class LogbookFindings {
         }
         self.run = run.id.isEmpty ? nil : run
         error = nil
+        keepUndos(run)
         applyAll()
+    }
+
+    /// Each applied change of the run that etd says how to undo.
+    private func keepUndos(_ run: MetaRun) {
+        guard !run.id.isEmpty else { return }
+        var kept = history
+        defer { if kept != history { history = kept } }
+        for finding in run.findings {
+            for proposal in finding.proposals {
+                let row = run.followup.first { $0.finding == finding.id && $0.proposal == proposal.id }
+                for undo in proposal.undo {
+                    var record = AppliedUndo(runId: run.id, finding: finding.id, proposal: proposal.id, title: finding.title,
+                                             machine: undo.machine, path: undo.path, base: undo.base, content: undo.content,
+                                             appliedAt: row?.appliedDate ?? Date())
+                    // No follow-up row yet: the time it was first seen.
+                    if row == nil, let seen = kept.items.first(where: { $0.id == record.id }) { record.appliedAt = seen.appliedAt }
+                    kept.keep(record)
+                }
+            }
+        }
     }
 
     /// Writes every `write` target etd still lists: etd drops a machine
@@ -244,6 +277,41 @@ final class LogbookFindings {
             MetaRun.Target(machine: $0.machine, path: $0.path, base: "", old: $0.content, after: $0.base)
         }
         return undo.isEmpty ? proposal.targets.filter { ($0.after ?? "").isEmpty == false && wanted($0.machine) } : undo
+    }
+
+    /// Applied changes of earlier runs that can still be undone, newest
+    /// first: not the ones the current run lists.
+    var earlierUndos: [AppliedUndo] {
+        let current = Set((run?.findings ?? []).flatMap { finding in
+            finding.proposals.flatMap { proposal in
+                proposal.undo.map { [finding.id, proposal.id, $0.machine, $0.path].joined(separator: "|") }
+            }
+        })
+        return history.earlier(than: run?.id, current: current)
+    }
+
+    /// Writes the old file back on its machine, if the file is still the
+    /// one the change left; then tells the archive, for the change's run.
+    func undo(_ earlier: AppliedUndo) {
+        guard let host = hosts()[earlier.machine] else {
+            undos[earlier.id] = .failed("\(earlier.machine): offline")
+            return
+        }
+        undos[earlier.id] = .writing
+        log("Findings: undo \(earlier.id) (an earlier run)")
+        Task {
+            do {
+                _ = try await host.configWrite(path: earlier.path, base: earlier.base, content: earlier.content)
+            } catch {
+                undos[earlier.id] = .failed(Logbook.describe(error))
+                return
+            }
+            undos[earlier.id] = .applied(backup: "")
+            history.remove(earlier.id)
+            notify("Undone on \(earlier.machine)")
+            await decide(["decision": "undo", "finding": earlier.finding, "proposal": earlier.proposal, "machines": [earlier.machine]],
+                         run: earlier.runId)
+        }
     }
 
     /// Writes each machine's old file back, if the file is still the one
@@ -398,8 +466,8 @@ struct LogbookFindingsView: View {
                                                     title: "the finding “\(finding.title)”")
                     }
                 }
-                if let run = findings.run, !run.followup.isEmpty {
-                    LogbookAppliedSection(rows: run.followup, findings: findings)
+                if !(findings.run?.followup ?? []).isEmpty || !findings.earlierUndos.isEmpty {
+                    LogbookAppliedSection(rows: findings.run?.followup ?? [], findings: findings)
                 }
                 if let run = findings.run, !run.drift.isEmpty {
                     LogbookDriftSection(drift: run.drift, findings: findings)
@@ -562,10 +630,23 @@ struct FindingCard: View {
 struct LogbookAppliedSection: View {
     let rows: [MetaRun.Followup]
     let findings: LogbookFindings
+    @State private var earlierOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Applied").font(.headline).padding(.top, 6)
+            let earlier = findings.earlierUndos
+            if !earlier.isEmpty {
+                DisclosureGroup(isExpanded: $earlierOpen) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(earlier) { earlierRow($0) }
+                    }
+                    .padding(.top, 4)
+                } label: {
+                    Text("Earlier applied changes (\(earlier.count))").font(.callout.weight(.medium))
+                }
+                .help("Changes of earlier runs, kept on this device so they can still be undone")
+            }
             ForEach(rows.sorted { $0.applied > $1.applied }) { row in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline) {
@@ -584,6 +665,31 @@ struct LogbookAppliedSection: View {
                 .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
             }
         }
+    }
+
+    /// A change of an earlier run: what, where, when, and Undo.
+    private func earlierRow(_ earlier: AppliedUndo) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(earlier.title).font(.callout).lineLimit(2)
+                Spacer()
+                switch findings.undos[earlier.id] {
+                case .writing?: ProgressView().controlSize(.mini)
+                case .applied?: Text("Undone").font(.caption).foregroundStyle(.secondary)
+                default:
+                    Button("Undo") { findings.undo(earlier) }.controlSize(.small)
+                        .help("Put \(earlier.path) on \(earlier.machine) back as it was before this change")
+                }
+            }
+            Text("\(earlier.appliedAt.formatted(.relative(presentation: .named))) on \(earlier.machine) · \(earlier.path)")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            if case .failed(let error) = findings.undos[earlier.id] {
+                Text("Undo failed: \(error)").font(.caption).foregroundStyle(.red).lineLimit(3)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.2), in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder private func undoButton(_ row: MetaRun.Followup) -> some View {
