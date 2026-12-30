@@ -385,9 +385,12 @@ struct BoardDelivery: Decodable, Hashable, Sendable {
     var risks: [String]
     /// What to look at first.
     var focus: [String]
+    /// Pictures of the work (etd Board #449); the Board's op `shot` has
+    /// their bytes. Empty from an etd up to 0.0.52.
+    var shots: [BoardShot]
 
     enum CodingKeys: String, CodingKey {
-        case by, at, machine, source, base, depends, summary, ran, skipped, compatibility, risks, focus
+        case by, at, machine, source, base, depends, summary, ran, skipped, compatibility, risks, focus, shots
     }
 
     init(from decoder: Decoder) throws {
@@ -405,6 +408,45 @@ struct BoardDelivery: Decodable, Hashable, Sendable {
         compatibility = try text(.compatibility)
         risks = try c.decodeIfPresent([String].self, forKey: .risks) ?? []
         focus = try c.decodeIfPresent([String].self, forKey: .focus) ?? []
+        shots = try c.decodeIfPresent([BoardShot].self, forKey: .shots) ?? []
+    }
+}
+
+/// A picture of a delivery (etd `evidence::Shot`, Board #449): kept on the
+/// Board's machine by its hash.
+struct BoardShot: Decodable, Hashable, Sendable, Identifiable {
+    /// The file's name as the agent made it.
+    var name: String
+    /// The agent's words: the device, light or dark.
+    var caption: String
+    /// The commit checked out when it was made; empty: not known.
+    var commit: String
+    var at: UInt64
+    /// `png` or `jpeg`.
+    var kind: String
+    /// SHA-256 of the bytes: what op `shot` asks for, and the cache's name.
+    var hash: String
+    var bytes: UInt64
+    /// In pixels; 0: not known.
+    var width: Int
+    var height: Int
+
+    var id: String { hash }
+
+    enum CodingKeys: String, CodingKey { case name, caption, commit, at, kind, hash, bytes, width, height }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) throws -> String { try c.decodeIfPresent(String.self, forKey: key) ?? "" }
+        name = try text(.name)
+        caption = try text(.caption)
+        commit = try text(.commit)
+        at = try c.decodeIfPresent(UInt64.self, forKey: .at) ?? 0
+        kind = try text(.kind)
+        hash = try text(.hash)
+        bytes = try c.decodeIfPresent(UInt64.self, forKey: .bytes) ?? 0
+        width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 0
+        height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 0
     }
 }
 
@@ -894,9 +936,12 @@ struct BoardReply: Decodable, Sendable {
     var repos: [BoardRepo]?
     // changes
     var changes: BoardChanges? = nil
+    // shot (etd Board #449): `png` or `jpeg`, and the bytes in base64
+    var kind: String? = nil
+    var data: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, with, repos, changes
+        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, with, repos, changes, kind, data
         case review, autopilot, on, machines, approvals, next, confirms, children, opened, model
         case nextWhy = "next_why"
         case forYou = "for_you"
@@ -955,6 +1000,9 @@ enum BoardOp: Sendable {
     /// When this device last had these sessions on the screen; at most
     /// `OpenedTimes.most` (etd Board #416).
     case opened([String: UInt64])
+    /// One picture of task `id`'s delivery, by its hash (etd Board #449);
+    /// answers `shot`. A Board up to etd 0.0.52 refuses it.
+    case shot(UInt32, hash: String)
 
     var json: String {
         let op: [String: Any]
@@ -999,6 +1047,7 @@ enum BoardOp: Sendable {
         case .reposFix(let repo, let machine): op = ["op": "repos_fix", "repo": repo, "machine": machine]
         case .changes(let id, let since): op = ["op": "changes", "id": id, "since": since ?? ""]
         case .opened(let sessions): op = ["op": "opened", "sessions": sessions]
+        case .shot(let id, let hash): op = ["op": "shot", "id": id, "hash": hash]
         }
         let ask: [String: Any] = ["by": ["kind": "you"], "op": op]
         let data = (try? JSONSerialization.data(withJSONObject: ask)) ?? Data()

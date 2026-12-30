@@ -1,3 +1,4 @@
+import ETCore
 import Foundation
 import Testing
 
@@ -79,6 +80,30 @@ import Testing
         #expect(d.compatibility == "An older app shows the text.")
         #expect(d.risks == ["The timeout is short."])
         #expect(d.focus == ["src/a.rs: the retry"])
+    }
+
+    /// The delivery's pictures (Board #449), and op `shot`'s answer: the
+    /// bytes of the one whose hash it names.
+    @Test func thePicturesOfTheDelivery() throws {
+        let d = try #require(try changes().delivery)
+        #expect(d.shots.map(\.name) == ["before.png", "after.png"])
+        let (before, after) = (d.shots[0], d.shots[1])
+        #expect((before.caption, before.commit, before.kind) == ("iPhone 17 Pro, light", d.base, "png"))
+        #expect((before.width, before.height, before.bytes) == (1206, 2622, 48213))
+        #expect(after.commit == d.source)
+        let replies = try JSONDecoder().decode([BoardReply].self, from: Data(EtdJSON.text("board").utf8))
+        let shot = try #require(replies.first { $0.reply == "shot" })
+        let bytes = try #require(Data(base64Encoded: shot.data ?? ""))
+        #expect(shot.kind == "png")
+        #expect(ReviewShots.verified(bytes, hash: after.hash) == bytes)
+        #expect(BoardOp.shot(7, hash: after.hash).json.contains(#""op":"shot""#))
+        // An etd up to 0.0.52: none.
+        let older = try changes { c in
+            var delivery = c["delivery"] as? [String: Any] ?? [:]
+            delivery["shots"] = nil
+            c["delivery"] = delivery
+        }
+        #expect(older.delivery?.shots == [])
     }
 
     /// The example was rebased after its delivery, accepted at the commit
