@@ -35,8 +35,13 @@ import Testing
         }
     }
 
-    @Test func oneManagedMachine() throws {
+    @Test func theManagedMachineIsNoStandIn() throws {
         let members = try Self.members().map(NetMember.init)
         #expect(members.filter(\.managed).map(\.name) == ["dads-mac"])
+        let hub = try #require(members.first { $0.name == "hub" })
+        let peers = members.map(\.peer)
+        let candidates = HubFailover.candidates(primary: ServerConfig(host: "hub", irohEndpointId: hub.endpointId), peers: peers)
+        #expect(candidates.map(\.name) == [nil, "gmktec"])
+        #expect(candidates.last?.relayURL == "https://relay.example/")
     }
 }

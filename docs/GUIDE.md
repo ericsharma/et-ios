@@ -185,5 +185,6 @@ E.T. keeps the connection alive for you, so there's rarely anything to manage.
 
 - **Opens where you left off:** launches straight into your network.
 - **Reconnects itself:** after switching networks or coming back to the app, the last screen stays dimmed until it's live again.
+- **When the hub sleeps:** if it does not answer within 4 seconds, E.T. connects through another of your machines and Home says so: *via gmktec (trigkey is asleep)*. A managed machine (someone you help) never stands in. The saved hub stays the one tried first, and while another machine stands in, the phone writes no push or Live Activity token there. Needs an E.T. build with etd c45a96c or newer; any etd on the machines.
 - **Which build am I on?** At the bottom of the ⋯ menu, such as `b 10-15 21:45 · direct`.
 - **Something off?** ⋯ → Settings → Debug log → Share.

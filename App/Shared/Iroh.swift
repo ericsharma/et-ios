@@ -731,6 +731,9 @@ extension NetMember {
     init(_ m: NetworkMember) {
         self.init(endpointId: m.endpointId, name: m.name, isMachine: m.isMachine, managed: m.managed, relayUrls: m.relayUrls)
     }
+
+    /// As a machine that may stand in for the hub (plans/005).
+    var peer: HubPeer { HubPeer(endpointId: endpointId, name: name, relays: relayUrls, isMachine: isMachine, managed: managed) }
 }
 
 struct NetInfo: Sendable, Equatable {

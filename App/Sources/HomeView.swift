@@ -66,6 +66,13 @@ struct AgentList: View {
 
     var body: some View {
         List {
+            if let standIn = session.standIn {
+                Section {
+                    Label(standIn, systemImage: "arrow.triangle.branch")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
             if feed.waiting > 0 {
                 Section {
                     ForEach(feed.confirms) { ConfirmCard(confirm: $0, answer: board) }

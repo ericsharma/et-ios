@@ -221,8 +221,16 @@ final class SessionController {
     private var presetChoices = PresetChoices<KeyPreset>()
 
     @ObservationIgnored let log: DebugLog
-    /// The hub: the etd this server names.
+    /// The hub: the etd this server names, or a peer that stands in while
+    /// it sleeps (`hubEndpoint`).
     @ObservationIgnored private var connection: IrohHost?
+    /// The endpoint of `connection`: the saved hub's, or a peer's. Never
+    /// saved as the server's (plans/005 step 5).
+    @ObservationIgnored private var hubEndpoint: HubFailover.Candidate?
+    /// "via gmktec (trigkey is asleep)" while a peer stands in for the saved hub.
+    private(set) var standIn: String?
+    /// The network's machines that may stand in, from the last network.
+    @ObservationIgnored private let peerStore = HubPeerStore(file: AppModel.peersURL)
     /// "direct" or "relay", for the ⋯ menu's footer.
     private(set) var pathLabel: String?
     @ObservationIgnored private var pathTask: Task<Void, Never>?
@@ -375,14 +383,23 @@ final class SessionController {
         guard runs.isCurrent(run) else { return }
         do {
             guard let endpointId = server.irohEndpointId else { throw HostError.notPaired }
-            log.add("Connecting to \(server.host) over iroh (\(endpointId.prefix(8)))")
+            // The saved hub first; while it does not answer, the network's
+            // other machines that may stand in (never a managed one).
+            let candidates = HubFailover.candidates(primary: server, peers: peerStore.peers(of: server.id))
+            let peers = candidates.compactMap(\.name)
+            log.add("Connecting to \(server.host) over iroh (\(endpointId.prefix(8)))"
+                + (peers.isEmpty ? "" : "; after \(HubFailover.probe.components.seconds) s also \(peers.joined(separator: ", "))"))
             if !IrohLink.shared.isStarted { state = .connecting("Starting network…") }
-            let host = try await IrohLink.shared.connect(endpointId: endpointId, relayURL: server.irohRelayURL)
+            let (host, candidate) = try await HubFailover.first(of: candidates) { candidate in
+                try await IrohLink.shared.connect(endpointId: candidate.endpointId, relayURL: candidate.relayURL)
+            } discard: { await $0.close() }
             // Left, or connecting again, meanwhile: iroh doesn't stop a
             // connect when its task is cancelled.
             guard runs.isCurrent(run) else { return await host.close() }
+            if let peer = candidate.name { log.add("\(server.host) did not answer: connected to \(peer) instead") }
             watchPath(host)
             connection = host
+            hubEndpoint = candidate
             try await startManymux(host, run: run)
         } catch {
             guard runs.isCurrent(run) else { return log.add("An old connect attempt ended: \(error)") }
@@ -413,6 +430,8 @@ final class SessionController {
         heartbeatTask = nil
         pathTask?.cancel()
         pathLabel = nil
+        hubEndpoint = nil
+        standIn = nil
         for task in tasks { task.cancel() }
         tasks.removeAll()
         mmRefreshTask?.cancel()
@@ -640,6 +659,9 @@ final class SessionController {
     /// changes (`activityTokenChanged`).
     private func registerPushToken() async {
         guard let connection, let token = Push.shared.token else { return }
+        // The record, and its Live Activity token, only on the saved hub
+        // (plans/005): a peer that stands in gets none.
+        guard hubEndpoint?.isPeer == false else { return log.add("Push token not written: \(standIn ?? "via a peer")") }
         let id = UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
         let activityToken = LiveActivities.shared.token
         // JSON, then one shell word: a quote or backslash in the name stays text (plans/007).
@@ -663,7 +685,7 @@ final class SessionController {
     /// The Live Activity token arrived or changed, or Live Activities were
     /// turned on or off: write the device file again (the last attach wins).
     func activityTokenChanged() {
-        guard state == .connected, LiveActivities.shared.token != registeredActivityToken else { return }
+        guard state == .connected, hubEndpoint?.isPeer == false, LiveActivities.shared.token != registeredActivityToken else { return }
         Task { await registerPushToken() }
     }
 
@@ -855,8 +877,8 @@ final class SessionController {
     /// when its endpoint is not known (then Cancel only stops waiting).
     private func sendHost(_ machine: String, for send: PhoneSend) async throws -> IrohHost {
         let endpoint: (id: String, relay: String?)
-        if machine == hubName, let id = server.irohEndpointId {
-            endpoint = (id, server.irohRelayURL)
+        if machine == hubName, let hub = hubEndpoint {
+            endpoint = (hub.endpointId, hub.relayURL)
         } else if let member = networkMachines.first(where: { $0.name == machine }) {
             endpoint = (member.endpointId, member.relayUrls.first)
         } else {
@@ -1420,10 +1442,12 @@ extension SessionController {
         return network?.archive.lazy.compactMap { hosts[$0] }.first ?? connection
     }
 
-    /// The network's machines other than the hub, by name.
+    /// The network's machines other than the hub, by name. While a peer
+    /// stands in, the saved hub is one of them (it may wake).
     private var networkMachines: [NetMember] {
-        (network?.members ?? [])
-            .filter { $0.isMachine && $0.endpointId != server.irohEndpointId }
+        let hub = hubEndpoint?.endpointId ?? server.irohEndpointId
+        return (network?.members ?? [])
+            .filter { $0.isMachine && $0.endpointId != hub }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -1475,7 +1499,12 @@ extension SessionController {
         hubHostName = hostName
         await loadNetwork(host)
         guard runs.isCurrent(run) else { return }
-        hubName = network?.members.first { $0.endpointId == server.irohEndpointId }?.name ?? hostName
+        hubName = network?.members.first { $0.endpointId == hubEndpoint?.endpointId }?.name ?? hostName
+        if hubEndpoint?.isPeer == true, let hubName {
+            let saved = network?.members.first { $0.endpointId == server.irohEndpointId }?.name ?? server.host
+            standIn = HubFailover.banner(peer: hubName, hub: saved)
+            flash(standIn ?? "")
+        }
         // Give the network machines a moment, so the first list has them; a
         // late one joins it when it connects (scheduleMmRefresh).
         connectNetworkMachines()
@@ -1565,14 +1594,27 @@ extension SessionController {
             let info = try await hub.network()
             guard connection === hub else { return }
             if info != network {
-                log.add("Network \(info.name): \(info.members.map { "\($0.name)\($0.isMachine ? "" : " (device)")" }.joined(separator: ", "))")
+                log.add("Network \(info.name): \(info.members.map { "\($0.name)\($0.isMachine ? "" : " (device)")\($0.managed ? " (managed)" : "")" }.joined(separator: ", "))")
                 network = info
             }
             networkError = nil
+            savePeers(info)
         } catch {
             guard connection === hub else { return }
             if networkError == nil { log.add("Network: \(error)") }
             networkError = Self.describeMm(error)
+        }
+    }
+
+    /// The machines that may stand in for the saved hub next time it does
+    /// not answer: the owner's machines, never a managed one, never the hub.
+    private func savePeers(_ info: NetInfo) {
+        let peers = info.members.map(\.peer)
+            .filter { $0.mayStandIn && $0.endpointId != server.irohEndpointId }
+        do {
+            try peerStore.save(peers, of: server.id)
+        } catch {
+            log.add("Could not save the hub's peers: \(error)")
         }
     }
 
@@ -2399,11 +2441,11 @@ extension SessionController {
     /// machines, each with its own endpoint (the extension connects to it
     /// directly), and their sessions. Then sends what the extension left.
     func publishForShare() {
-        guard let hubName, let hubId = server.irohEndpointId else { return }
+        guard let hubName, let hub = hubEndpoint else { return }
         let shared: [ShareStore.Machine] = machines.compactMap { machine in
             let endpoint: (id: String, relay: String?)
             if machine.name == hubName {
-                endpoint = (hubId, server.irohRelayURL)
+                endpoint = (hub.endpointId, hub.relayURL)
             } else if let member = networkMachines.first(where: { $0.name == machine.name }) {
                 // The relay the app connects it with (connectMember), Board #195.
                 endpoint = (member.endpointId, member.relayUrls.first)

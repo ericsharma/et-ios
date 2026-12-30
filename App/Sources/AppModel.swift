@@ -46,6 +46,8 @@ final class AppModel {
         return dir
     }()
     private let storeURL = AppModel.supportDir.appendingPathComponent("servers.json")
+    /// Each server's peers that may stand in for its hub (`HubPeerStore`).
+    static let peersURL = AppModel.supportDir.appendingPathComponent("hub-peers.json")
 
     init() {
         if let data = try? Data(contentsOf: storeURL),
@@ -191,6 +193,7 @@ final class AppModel {
     func delete(_ server: ServerConfig) {
         servers.removeAll { $0.id == server.id }
         persist()
+        try? HubPeerStore(file: Self.peersURL).remove(server.id)
     }
 
     private func persist() {

@@ -12,7 +12,7 @@ numbers are local to each repository. Board numbers are shared.
 | 002 | [A composed message is sent, or it stays on the screen](002-keep-composed-text.md) | P1 | S | 001 | DONE |
 | 003 | [Unified deep-link graph across Home, Board, Logbook, Terminal, Push, and Mac](003-unified-deep-link-graph.md) | P1 | M | #304 (Board #308) | DONE |
 | 004 | [Universal agent plumbing (finish PLAN-multi-agent M2)](004-universal-agent-plumbing.md) | P1 | L | #337 for Phase B | DONE 2026-12-28 (Board #370) |
-| 005 | [Autopilot Control Plane 2.0 & peer hub failover](005-autopilot-control-plane-2.md) | P2 | L | #304, 003/#308 | DONE 2026-12-29 (Board #312) but peer hub failover: it waits for etd #427 (which members are managed) |
+| 005 | [Autopilot Control Plane 2.0 & peer hub failover](005-autopilot-control-plane-2.md) | P2 | L | #304, 003/#308 | DONE 2026-12-29 (Board #312; peer hub failover Board #429) |
 | 006 | [Bidirectional context & file flow (Files Phase 2 + URL/text share)](006-bidirectional-context-and-files-phase-2.md) | P2 | M–L | #304, etd #288 | DONE 2026-12-29: Phase A (Board #310); Phase B (Inbox) Board #428, with Vendor/etd on etd's main (G1, #318), before an etd release has it |
 | 007 | [Mac command-center parity (MenuBarExtra, Sparkle, revoke/relay UI & missing tools)](007-mac-command-center-parity.md) | P2 | L | #304, 004 Phase A/#309 | PARTLY DONE 2026-12-29 (Board #313): push token, push-suppression on the Mac, iOS log on disk, menu bar, Revoke, relay status. The rest is #430 |
 | 008 | [Reading, search & terminal essentials (Find, font size, iPad split, App Store-safe Select Mode)](008-reading-search-and-terminal-essentials.md) | P2 | L | #304 | DONE 2026-12-29 (Board #311), not released yet |
