@@ -21,6 +21,10 @@ struct LogbookSendSheet: View {
             List {
                 Text("A Markdown file goes to the session's machine. Its path is typed into the session, without Enter.")
                     .font(.caption).foregroundStyle(.secondary)
+                if case .finding(_, _, _?) = target.selection {
+                    Text("Only this change and its finding's evidence. The archive's etd must be newer than 0.0.52; an older one sends nothing.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 SessionPickerRows(machines: machines) { machine, session in
                     logbook.send(target.selection, to: machine, session: session)
                     dismiss()

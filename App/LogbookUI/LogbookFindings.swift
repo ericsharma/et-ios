@@ -462,9 +462,10 @@ struct LogbookFindingsView: View {
                                            description: Text("Run reads every machine's friction and changes the agents' instructions to avoid it."))
                 }
                 ForEach(findings.shown) { finding in
-                    FindingCard(finding: finding, logbook: logbook, createTask: { newTask = LogbookTaskDraft(finding: finding, logbook: logbook) }) {
-                        sending = LogbookSendTarget(selection: .finding(runId: findings.run?.id ?? "", findingId: finding.id),
-                                                    title: "the finding “\(finding.title)”")
+                    FindingCard(finding: finding, logbook: logbook, createTask: { newTask = LogbookTaskDraft(finding: finding, logbook: logbook) }) { proposal in
+                        sending = LogbookSendTarget(selection: .finding(runId: findings.run?.id ?? "", findingId: finding.id, proposalId: proposal?.id),
+                                                    title: proposal.map { "one change of “\(finding.title)”" + ($0.targets.first.map { " (\($0.path))" } ?? "") }
+                                                        ?? "the finding “\(finding.title)”")
                     }
                 }
                 if !(findings.run?.followup ?? []).isEmpty || !findings.earlierUndos.isEmpty {
@@ -516,7 +517,8 @@ struct FindingCard: View {
     let logbook: Logbook
     /// Create Board Task… with the finding's title and evidence.
     var createTask: (() -> Void)?
-    let send: () -> Void
+    /// Send to Agent…: the whole finding (nil), or one of its proposals.
+    let send: (_ proposal: MetaRun.Proposal?) -> Void
     @State private var details = false
 
     private var findings: LogbookFindings { logbook.findings }
@@ -530,7 +532,7 @@ struct FindingCard: View {
                 Spacer()
                 Menu {
                     if finding.proposals.contains(where: { $0.route == "agent" }) {
-                        Button("Send to Agent…", systemImage: "paperplane", action: send)
+                        Button("Send to Agent…", systemImage: "paperplane") { send(nil) }
                     }
                     if let createTask {
                         Button("Create Board Task…", systemImage: "checklist", action: createTask)
@@ -598,7 +600,10 @@ struct FindingCard: View {
         case "agent":
             HStack(spacing: 6) {
                 Text("In git: an agent has to commit it").font(.caption).foregroundStyle(.secondary)
-                Button("Send to Agent…", action: send).controlSize(.mini)
+                // Of several proposals, only this one (plans/009); alone, the
+                // finding, which any etd sends.
+                Button("Send to Agent…") { send(finding.proposals.count > 1 ? proposal : nil) }.controlSize(.mini)
+                    .help(finding.proposals.count > 1 ? "Only this change goes to the agent (the archive's etd must be newer than 0.0.52)" : "Send the finding to an agent")
             }
         default:
             Text("By hand: \(proposal.why)").font(.caption).foregroundStyle(.secondary).lineLimit(3)
