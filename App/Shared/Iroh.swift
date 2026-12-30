@@ -487,7 +487,7 @@ final class IrohHost: @unchecked Sendable {
         let info = try await mapped { try await host.network() }
         await IrohLink.shared.saveRelays()
         return NetInfo(name: info.name, key: info.key, members: info.members.map {
-            NetMember(endpointId: $0.endpointId, name: $0.name, isMachine: $0.isMachine, relayUrls: $0.relayUrls)
+            NetMember($0)
         }, archive: info.archive)
     }
 
@@ -719,9 +719,18 @@ struct NetMember: Sendable, Equatable, Identifiable {
     var name: String
     /// A machine runs etd and has sessions; otherwise a phone or tablet.
     var isMachine: Bool
+    /// Someone's the owner helps (`etd manage`): never the hub's stand-in
+    /// (docs/SECURITY.md, plans/005). From the signed network document.
+    var managed: Bool
     /// The machine's own relays; empty on n0's.
     var relayUrls: [String]
     var id: String { endpointId }
+}
+
+extension NetMember {
+    init(_ m: NetworkMember) {
+        self.init(endpointId: m.endpointId, name: m.name, isMachine: m.isMachine, managed: m.managed, relayUrls: m.relayUrls)
+    }
 }
 
 struct NetInfo: Sendable, Equatable {
