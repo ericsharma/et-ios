@@ -420,6 +420,68 @@ struct BoardAccepted: Decodable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey { case at, tip }
 }
 
+/// What a running session's folder has changed so far (etd's
+/// `review::FolderChanges`, Board #448), from that session's machine: not
+/// committed yet, or since the session began. Its files and commits are
+/// those of `changes`.
+struct FolderChanges: Decodable, Hashable, Sendable {
+    var folder: String
+    /// Not empty: nothing more is said (not a repository, Do not record).
+    var why: String
+    var top: String
+    var branch: String
+    var head: String
+    /// When the session began; 0: not known.
+    var began: UInt64
+    var sinceStart: Bool
+    var from: String
+    var commits: [BoardChanges.Commit]
+    var files: [BoardChanges.File]
+    var diff: String
+    var cut: Bool
+    /// Files in each scope, whichever was asked: the count on the button.
+    var uncommitted: Int
+    var sinceBegan: Int
+    /// Other sessions of that machine in the same checkout.
+    var others: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case folder, why, top, branch, head, began, from, commits, files, diff, cut, uncommitted, others
+        case sinceStart = "since_start"
+        case sinceBegan = "since_began"
+    }
+
+    /// Every field is optional: an etd that leaves one out says none.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) throws -> String { try c.decodeIfPresent(String.self, forKey: key) ?? "" }
+        func count(_ key: CodingKeys) throws -> Int { try c.decodeIfPresent(Int.self, forKey: key) ?? 0 }
+        folder = try text(.folder)
+        why = try text(.why)
+        top = try text(.top)
+        branch = try text(.branch)
+        head = try text(.head)
+        began = try c.decodeIfPresent(UInt64.self, forKey: .began) ?? 0
+        sinceStart = try c.decodeIfPresent(Bool.self, forKey: .sinceStart) ?? false
+        from = try text(.from)
+        commits = try c.decodeIfPresent([BoardChanges.Commit].self, forKey: .commits) ?? []
+        files = try c.decodeIfPresent([BoardChanges.File].self, forKey: .files) ?? []
+        diff = try text(.diff)
+        cut = try c.decodeIfPresent(Bool.self, forKey: .cut) ?? false
+        uncommitted = try count(.uncommitted)
+        sinceBegan = try count(.sinceBegan)
+        others = try c.decodeIfPresent([String].self, forKey: .others) ?? []
+    }
+
+    var added: Int { files.reduce(0) { $0 + ($1.added ?? 0) } }
+    var removed: Int { files.reduce(0) { $0 + ($1.removed ?? 0) } }
+
+    /// "3 files · +40 −2".
+    var sizeLine: String {
+        "\(files.count) file\(files.count == 1 ? "" : "s") · +\(added) −\(removed)"
+    }
+}
+
 /// A task's branch as etd's op `changes` shows it (docs/PLAN-review.md §3.3):
 /// its commits, files, diff, and the checks etd recorded on its commits.
 struct BoardChanges: Decodable, Hashable, Sendable {

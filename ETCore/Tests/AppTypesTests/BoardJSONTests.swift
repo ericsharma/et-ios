@@ -42,6 +42,32 @@ import Testing
                                           at: 1_766_650_000, read: 1_766_650_001, shell: "laptop")])
     }
 
+    /// What a running session's folder changed (Board #448), as etd's
+    /// fixture has it.
+    @Test func folderChanges() throws {
+        let changes = try JSONDecoder().decode(FolderChanges.self, from: Data(EtdJSON.text("folder-changes").utf8))
+        #expect(changes.folder == "/home/eric/et-ios-slot-2")
+        #expect(changes.why.isEmpty)
+        #expect(changes.top == "/home/eric/et-ios-slot-2")
+        #expect(changes.branch == "main")
+        #expect(changes.head == "3f6c2a9e8d1b4f7a0c5e2d9b8a7f6e5d4c3b2a19")
+        #expect(changes.began == 1_766_650_000)
+        #expect(changes.sinceStart)
+        #expect(changes.from == "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d")
+        #expect(changes.commits == [BoardChanges.Commit(id: "3f6c2a9e8d1b4f7a0c5e2d9b8a7f6e5d4c3b2a19", at: 1_766_650_300, subject: "feat: the build")])
+        #expect(changes.files.map(\.path) == ["src/a.rs", "logo.png", "src/new.rs"])
+        #expect(changes.files[1].added == nil && changes.files[1].removed == nil, "binary")
+        #expect(changes.files[2].from == "src/old.rs")
+        #expect(changes.diff.hasPrefix("diff --git a/src/a.rs"))
+        #expect(!changes.cut)
+        #expect((changes.uncommitted, changes.sinceBegan) == (2, 3))
+        #expect(changes.others == ["shell"])
+        #expect(changes.sizeLine == "3 files · +4 −1")
+        // An older etd's answer, or a field left out: none.
+        let bare = try JSONDecoder().decode(FolderChanges.self, from: Data(#"{"folder":"/w","why":"not in a git repository"}"#.utf8))
+        #expect((bare.why, bare.files.count, bare.uncommitted) == ("not in a git repository", 0, 0))
+    }
+
     @Test func overview() throws {
         let reply = try reply("overview")
         let mine = try #require(reply.forYou?.first)

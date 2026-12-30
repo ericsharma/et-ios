@@ -403,6 +403,14 @@ final class IrohHost: @unchecked Sendable {
         return reply
     }
 
+    /// What `folder` of this machine's manymux session `session` has changed
+    /// (Board #448): not committed yet, or since the session began. An etd
+    /// up to 0.0.52 does not know it: an error.
+    func folderChanges(session: String, folder: String, sinceStart: Bool) async throws -> FolderChanges {
+        let json = try await mapped { try await host.folderChanges(session: session, folder: folder, sinceStart: sinceStart) }
+        return try JSONDecoder().decode(FolderChanges.self, from: Data(json.utf8))
+    }
+
     /// Types the owner's answer into an agent's session on this machine and
     /// sends it. False: the agent has moved on from the question `askID`,
     /// and nothing was typed.
