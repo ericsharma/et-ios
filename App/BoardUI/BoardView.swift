@@ -384,7 +384,15 @@ final class BoardModel {
         return open.filter { !mine.contains($0.id) }
     }
 
+    #if DEBUG
+    /// Answers from a file instead of the Board (`DebugReview`).
+    var canned: [BoardReply]?
+    #endif
+
     func ask(_ op: BoardOp) async throws -> BoardReply {
+        #if DEBUG
+        if let canned { return try DebugReview.answer(op, from: canned) }
+        #endif
         guard let host = host() else { throw BoardError(message: "Not connected to the Board's machine yet") }
         return try await host.board(op)
     }
@@ -634,9 +642,9 @@ private struct TaskPage: View {
                         Text("Waiting since \(boardAgo(task.status.since ?? task.updated)). After 24 hours the task is open again. Start below chooses another machine.")
                     }
                 }
-                if task.status.state == "review" {
+                if task.status.state == "review" || (task.status.closed && task.delivery != nil) {
                     Section("Delivered") {
-                        if !(task.branch ?? "").isEmpty {
+                        if task.hasChanges {
                             NavigationLink(value: TaskChanges(id: id)) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Label("Changes and checks", systemImage: "plus.forwardslash.minus")
@@ -646,13 +654,26 @@ private struct TaskPage: View {
                                 }
                             }
                         }
-                        BoardText(text: task.status.delivery ?? "")
+                        if let text = task.status.delivery, !text.isEmpty {
+                            BoardText(text: text)
+                        } else if let summary = task.delivery?.summary, !summary.isEmpty {
+                            BoardText(text: summary)
+                        }
+                        if let accepted = task.accepted {
+                            Label("You accepted\(accepted.tip.isEmpty ? "" : " \(shortHash(accepted.tip))") \(boardAgo(accepted.at))", systemImage: "checkmark.seal")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if task.status.state == "done" {
+                            Label("Done without your Accept: a done is no review", systemImage: "seal")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if task.parentWaits, let parent = task.parent {
                             Text("This answer is for \(parent.by), not for your review. You need to do nothing.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        Text("Accept marks it done\(task.branch.map { $0.isEmpty ? "" : " and merges \($0)" } ?? ""). Revise sends your reply below to the same agent.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        if task.status.state == "review" {
+                            Text("Accept marks it done\(task.branch.map { $0.isEmpty ? "" : " and merges \($0)" } ?? ""). Revise sends your reply below to the same agent.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 if board.autopilot != nil, !task.status.closed {
@@ -736,7 +757,8 @@ private struct TaskPage: View {
             task = reply.task
             messages = reply.messages ?? []
             children = reply.children ?? []
-            if let task = reply.task, task.status.state == "review", !(task.branch ?? "").isEmpty {
+            // Since #405 etd also answers for a done task and for work on main.
+            if let task = reply.task, task.status.state == "review" || task.status.closed, task.hasChanges {
                 changes = (try? await board.ask(.changes(id, since: nil)))?.changes
             }
         } else if task == nil {

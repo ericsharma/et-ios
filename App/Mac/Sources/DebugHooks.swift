@@ -28,6 +28,8 @@ import SwiftUI
 ///   --logbook-earlier         with --logbook <id>: load the transcript, then
 ///                             Load earlier twice, logging each step
 ///   --board                   with --offscreen, build the Board window
+///   --review <file.json>      with --offscreen, only the changes page of
+///                             that file's task and changes (DebugReview)
 ///   --size <W>x<H>            the offscreen window's size (default 1100x700)
 ///   --offscreen               build the main window off screen (no display)
 ///   --hittest                 after 10 s, log the view under the top 160 pt
@@ -245,7 +247,9 @@ enum DebugHooks {
         let window = NSWindow(contentRect: frame,
                               styleMask: [.titled, .resizable, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.toolbar = NSToolbar()
-        window.contentViewController = if args.contains("--logbook"), let logbook {
+        window.contentViewController = if let review = DebugReview(args) {
+            NSHostingController(rootView: AnyView(review))
+        } else if args.contains("--logbook"), let logbook {
             NSHostingController(rootView: AnyView(LogbookScene().environment(fleet).environment(logbook)))
         } else if args.contains("--board"), let agents {
             NSHostingController(rootView: AnyView(BoardScene().environment(fleet).environment(agents)))

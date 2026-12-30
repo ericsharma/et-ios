@@ -7,6 +7,12 @@ import SwiftUI
 /// the commits, and each file's hunks. A tap on a hunk's header or on one
 /// line quotes it into the Revise draft at the bottom. Accept and Revise
 /// name the tip shown: etd merges nothing the owner did not see.
+///
+/// From an etd with #405's evidence (Board #406): what the agent says in
+/// fields first (revisions, what to look at, compatibility, what it skipped),
+/// then the checks the change needs as etd finds them on this commit, each
+/// stage of the work on its own, and every other run apart. An older etd's
+/// answer shows as before.
 struct ChangesPage: View {
     let board: BoardModel
     let id: UInt32
@@ -25,8 +31,13 @@ struct ChangesPage: View {
     @State private var sending = false
     @State private var error: String?
     @State private var askMoved = false
+    /// Every other run, not only the first `extraShown`.
+    @State private var allExtra = false
 
     enum Scope: Hashable { case sinceReview, all }
+
+    /// Other runs shown before "Show all".
+    private static let extraShown = 5
 
     /// Open every file when the whole diff has at most this many lines,
     /// else each file that has at most `openOne`.
@@ -34,29 +45,39 @@ struct ChangesPage: View {
     private static let openOne = 80
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page
+            #if DEBUG
+                .task(id: changes?.tip) {
+                    if let at = DebugReview.at, changes != nil { proxy.scrollTo(at, anchor: .top) }
+                }
+            #endif
+        }
+    }
+
+    private var page: some View {
         List {
             if let error = error ?? board.error {
                 Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
             }
-            if let task, (task.branch ?? "").isEmpty {
-                Text("#\(id) has no branch: its agent committed to main. The task page has what it says.")
+            if let task, !task.hasChanges {
+                Text("#\(id) has no branch, and its delivery names no commit. The task page has what it says.")
                     .foregroundStyle(.secondary)
             }
             if let changes {
                 head(changes)
-                checks(changes)
-                if let delivery = task?.status.delivery, !delivery.isEmpty {
-                    Section {
-                        BoardText(text: delivery)
-                    } header: {
-                        Text("The agent says")
-                    } footer: {
-                        Text("Its own words: etd did not check them.")
-                    }
+                if let evidence = changes.evidence {
+                    said(changes.delivery ?? task?.delivery).id("said")
+                    needed(changes, evidence.needed).id("needed")
+                    stages(changes).id("stages")
+                    extra(evidence.extra).id("extra")
+                } else {
+                    checks(changes).id("needed")
+                    said(changes.delivery ?? task?.delivery).id("said")
                 }
-                commits(changes)
+                commits(changes).id("commits")
                 files(changes)
-            } else if error == nil, task.map({ !($0.branch ?? "").isEmpty }) ?? true {
+            } else if error == nil, task.map(\.hasChanges) ?? true {
                 Label("Loading the changes…", systemImage: "hourglass").foregroundStyle(.secondary)
             }
         }
@@ -88,7 +109,8 @@ struct ChangesPage: View {
     private func head(_ changes: BoardChanges) -> some View {
         Section {
             if let task { Text(task.title).font(.headline).textSelection(.enabled) }
-            Label("\(changes.branch) on \(changes.machine)", systemImage: "arrow.triangle.branch")
+            Label(changes.branch.isEmpty ? "No branch: the delivered commit, on \(changes.machine)" : "\(changes.branch) on \(changes.machine)",
+                  systemImage: "arrow.triangle.branch")
                 .font(.subheadline).foregroundStyle(.secondary)
             LabeledContent(changes.from == changes.fork ? "Base (\(changes.main))" : "Your review") {
                 Text(shortHash(changes.from)).monospaced().textSelection(.enabled)
@@ -126,6 +148,100 @@ struct ChangesPage: View {
         } footer: {
             Text("What etd recorded when the agent ran each check (etd check) on exactly this commit. Unknown: no result for it.")
         }
+    }
+
+    /// What the agent says: in fields when its etd sends them (what to look
+    /// at, revisions, compatibility and gaps first), with the whole text
+    /// below; else the text alone, as before.
+    @ViewBuilder private func said(_ delivery: BoardDelivery?) -> some View {
+        let text = task?.status.delivery ?? ""
+        if let delivery {
+            Section {
+                if !delivery.summary.isEmpty { BoardText(text: delivery.summary) }
+                ForEach(delivery.focus, id: \.self) { SaidRow(icon: "eye", tint: Theme.accent, title: "Look at", text: $0) }
+                if !delivery.source.isEmpty {
+                    SaidRow(icon: "number", title: "Commit",
+                            text: shortHash(delivery.source) + (delivery.base.isEmpty ? "" : " (from \(shortHash(delivery.base)))"), mono: true)
+                }
+                ForEach(delivery.depends, id: \.self) { revision in
+                    SaidRow(icon: "shippingbox", title: "Depends on", text: "\(revision.name) \(revisionText(revision.revision))", mono: true)
+                }
+                if !delivery.compatibility.isEmpty {
+                    SaidRow(icon: "arrow.left.arrow.right", title: "Compatibility", text: delivery.compatibility)
+                }
+                ForEach(delivery.skipped, id: \.self) { SaidRow(icon: "exclamationmark.triangle", tint: .orange, title: "Not checked", text: $0.line) }
+                ForEach(delivery.risks, id: \.self) { SaidRow(icon: "bolt.trianglebadge.exclamationmark", tint: .orange, title: "Risk", text: $0) }
+                ForEach(delivery.ran, id: \.self) { SaidRow(icon: "quote.bubble", title: "Says it ran", text: $0.line) }
+                if !text.isEmpty {
+                    DisclosureGroup("The whole text") { BoardText(text: text) }.font(.subheadline)
+                }
+            } header: {
+                Text("The agent says")
+            } footer: {
+                Text("Its own words\(delivery.by.isEmpty ? "" : " (\(delivery.by))"): etd did not check them. A check it says ran elsewhere is no result here.")
+            }
+        } else if !text.isEmpty {
+            Section {
+                BoardText(text: text)
+            } header: {
+                Text("The agent says")
+            } footer: {
+                Text("Its own words: etd did not check them.")
+            }
+        }
+    }
+
+    /// The checks this change needs (or main's usual ones, where the project
+    /// has no rules), as etd finds them on exactly this commit.
+    private func needed(_ changes: BoardChanges, _ rows: [BoardChanges.CheckResult]) -> some View {
+        Section {
+            if rows.isEmpty {
+                Text(changes.stages?.verified == .nothingRequired
+                     ? "The project's rules require no check for these files."
+                     : "No required check is known for this commit.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(rows) { ResultRow(result: $0) }
+        } header: {
+            Text("\(rows.contains { $0.kind == .required } ? "Required checks" : "Checks") on \(shortHash(changes.tip))")
+        } footer: {
+            Text("What etd found on exactly this commit. A run on an earlier commit, by another command or on another machine is no result here.")
+        }
+    }
+
+    /// Implemented, verified, accepted, merged, released: each on its own.
+    @ViewBuilder private func stages(_ changes: BoardChanges) -> some View {
+        if let rows = changes.stageRows {
+            Section {
+                ForEach(rows) { StageRow(stage: $0) }
+            } header: {
+                Text("What there is evidence for")
+            } footer: {
+                Text("Each looked up on its own: none follows from another, and none says that a device runs it.")
+            }
+        }
+    }
+
+    /// Focused runs and checks the rules do not ask for: apart, and only the
+    /// first few until "Show all".
+    @ViewBuilder private func extra(_ rows: [BoardChanges.CheckResult]) -> some View {
+        if !rows.isEmpty {
+            Section {
+                ForEach(allExtra ? rows : Array(rows.prefix(Self.extraShown))) { ResultRow(result: $0) }
+                if rows.count > Self.extraShown {
+                    Button(allExtra ? "Show the first \(Self.extraShown)" : "Show all \(rows.count)") { allExtra.toggle() }
+                }
+            } header: {
+                Text("Other runs (\(rows.count))")
+            } footer: {
+                Text("Diagnostics: they do not verify the change.")
+            }
+        }
+    }
+
+    /// A commit's start; a version stays whole.
+    private func revisionText(_ revision: String) -> String {
+        revision.count >= 40 && revision.allSatisfy(\.isHexDigit) ? shortHash(revision) : revision
     }
 
     @ViewBuilder private func commits(_ changes: BoardChanges) -> some View {
@@ -224,7 +340,7 @@ struct ChangesPage: View {
             task = shown.task
             let reviewed = task?.reviewed ?? ""
             if first { scope = reviewed.isEmpty ? .all : .sinceReview }
-            guard !(task?.branch ?? "").isEmpty else { return }
+            guard task?.hasChanges == true else { return }
             let reply = try await board.ask(.changes(id, since: scope == .sinceReview ? reviewed : nil))
             guard let changes = reply.changes else { throw BoardError(message: "The Board's answer has no changes") }
             let parsed = UnifiedDiff.parse(changes.diff)
@@ -358,6 +474,126 @@ private struct CheckRow: View {
     }
 }
 
+/// One field of what the agent says.
+private struct SaidRow: View {
+    let icon: String
+    var tint: Color = .secondary
+    let title: String
+    let text: String
+    var mono = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(tint).frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(text).font(mono ? .subheadline.monospaced() : .subheadline).textSelection(.enabled)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A check as etd finds it on the commit (Board #405): a result of this
+/// commit, or why there is none; the agent's word of it apart.
+private struct ResultRow: View {
+    let result: BoardChanges.CheckResult
+
+    var body: some View {
+        if let tail = result.run?.tail, !tail.isEmpty {
+            DisclosureGroup {
+                Text(tail).font(.caption.monospaced()).textSelection(.enabled)
+            } label: {
+                label
+            }
+        } else {
+            label
+        }
+    }
+
+    private var label: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(result.name).font(.subheadline.monospaced()).lineLimit(2)
+                Text(detail).font(.caption).foregroundStyle(result.state.onTip ? Color.secondary : color)
+                if !result.said.isEmpty {
+                    Label("The agent says: \(result.said)", systemImage: "quote.bubble")
+                        .font(.caption.italic()).foregroundStyle(.secondary)
+                }
+                if !result.filesLine.isEmpty {
+                    Text("Needed for \(result.filesLine)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if !result.how.isEmpty, !result.state.onTip {
+                    Text(result.how).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var icon: String {
+        switch result.state {
+        case .passed: "checkmark.circle.fill"
+        case .failed: "xmark.octagon.fill"
+        case .notRun, .changed, .otherCommand: "exclamationmark.circle"
+        case .older: "clock.arrow.circlepath"
+        case .missing: "circle.dashed"
+        case .unknown: "questionmark.circle"
+        }
+    }
+
+    private var color: Color {
+        switch result.state {
+        case .passed: .green
+        case .failed: .red
+        case .notRun, .changed, .otherCommand, .older, .missing, .unknown: .orange
+        }
+    }
+
+    /// The state's words, then the run's time, length and agent.
+    private var detail: String {
+        guard let run = result.run, result.state != .unknown else { return result.stateLine }
+        var parts = [result.stateLine]
+        if let secs = run.secs, result.state.onTip { parts.append(secs < 60 ? "\(Int(secs.rounded())) s" : "\(Int((secs / 60).rounded())) min") }
+        if let by = run.by, !by.isEmpty { parts.append(by) }
+        parts.append(boardAgo(run.at))
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// A stage of the work and what there is for it.
+private struct StageRow: View {
+    let stage: BoardChanges.Stage
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(color).frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(stage.name).font(.subheadline.weight(.medium))
+                Text(stage.text + (stage.at.map { " · \(boardAgo($0))" } ?? "")).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var icon: String {
+        switch stage.mark {
+        case .yes: "checkmark.seal.fill"
+        case .no: "circle"
+        case .unknown: "questionmark.circle"
+        }
+    }
+
+    private var color: Color {
+        switch stage.mark {
+        case .yes: .green
+        case .no: .secondary
+        case .unknown: .orange
+        }
+    }
+}
+
 private struct FileLabel: View {
     let file: BoardChanges.File
 
@@ -462,3 +698,44 @@ private extension View {
             .listRowBackground(tint)
     }
 }
+
+#if DEBUG
+/// `--review <file.json>` (debug builds): the changes page of a file of
+/// Board answers, a `task` and a `changes` as etd's board.json has them,
+/// with no Board. For layouts on a simulator and a headless Mac (Board #406).
+/// `--review-at <said|needed|stages|extra|commits>` scrolls to that section.
+struct DebugReview: View {
+    let board: BoardModel
+    let id: UInt32
+
+    static let at: String? = {
+        let args = CommandLine.arguments
+        return args.firstIndex(of: "--review-at").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+    }()
+
+    init?(_ arguments: [String]) {
+        guard let at = arguments.firstIndex(of: "--review"), arguments.indices.contains(at + 1),
+              let data = FileManager.default.contents(atPath: arguments[at + 1]),
+              let replies = try? JSONDecoder().decode([BoardReply].self, from: data),
+              let task = replies.lazy.compactMap(\.task).first else { return nil }
+        board = BoardModel(host: { nil }, log: { _ in })
+        board.canned = replies
+        id = task.id
+    }
+
+    /// The file's answer to `op`: its task, its changes; nothing else.
+    static func answer(_ op: BoardOp, from replies: [BoardReply]) throws -> BoardReply {
+        let reply: BoardReply? = switch op {
+        case .show: replies.first { $0.task != nil }
+        case .changes: replies.first { $0.changes != nil }
+        default: nil
+        }
+        guard let reply else { throw BoardError(message: "Not in the --review file") }
+        return reply
+    }
+
+    var body: some View {
+        NavigationStack { ChangesPage(board: board, id: id) }
+    }
+}
+#endif

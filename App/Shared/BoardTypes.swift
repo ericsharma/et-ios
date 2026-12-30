@@ -87,11 +87,21 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     var shell: String? = nil
     /// The branch's commit when the owner last revised it (docs/PLAN-review.md §3.1).
     var reviewed: String? = nil
+    /// What the agent said of its last delivery, in fields; kept when the
+    /// task closes. Nil: none, or an etd up to 0.0.52 (Board #405).
+    var delivery: BoardDelivery? = nil
+    /// The owner's Accept. A `done` is none, whoever sent it.
+    var accepted: BoardAccepted? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs, parent, shell, reviewed
+        case delivery, accepted
         case forWho = "for"
     }
+
+    /// The task has work that `changes` can show: its branch, or the commit
+    /// its delivery names (also after the task closed, or on main).
+    var hasChanges: Bool { !(branch ?? "").isEmpty || !(delivery?.source ?? "").isEmpty }
 
     var saidBy: String { boardSaidBy(by, shell: shell) }
 
@@ -278,6 +288,111 @@ struct BoardCheckout: Decodable, Identifiable, Hashable, Sendable {
     var blind: Bool { state == "blind" }
 }
 
+/// What an agent says of its work with `deliver` or `done` (etd
+/// `evidence::Delivery`, Board #405): its word, never a result. Every field
+/// may be absent; the task's text has all of it for an older app.
+struct BoardDelivery: Decodable, Hashable, Sendable {
+    /// A submodule's or another revision it builds on.
+    struct Revision: Decodable, Hashable, Sendable {
+        var name: String
+        var revision: String
+
+        init(name: String, revision: String) {
+            self.name = name
+            self.revision = revision
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+            revision = try c.decodeIfPresent(String.self, forKey: .revision) ?? ""
+        }
+
+        enum CodingKeys: String, CodingKey { case name, revision }
+    }
+
+    /// A check it says ran, or a thing it skipped, and its words of it.
+    struct Said: Decodable, Hashable, Sendable {
+        var name: String
+        var text: String
+
+        init(name: String, text: String) {
+            self.name = name
+            self.text = text
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+            text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        }
+
+        enum CodingKeys: String, CodingKey { case name, text }
+
+        /// "macos-check: passed on mac-mini".
+        var line: String { text.isEmpty ? name : "\(name): \(text)" }
+    }
+
+    /// Who delivered it, when, and the machine whose checkout has `source`:
+    /// the Board sets them.
+    var by: String
+    var at: UInt64
+    var machine: String
+    /// The commit delivered; empty: none named.
+    var source: String
+    /// The commit before the work's first.
+    var base: String
+    var depends: [Revision]
+    var summary: String
+    var ran: [Said]
+    var skipped: [Said]
+    var compatibility: String
+    var risks: [String]
+    /// What to look at first.
+    var focus: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case by, at, machine, source, base, depends, summary, ran, skipped, compatibility, risks, focus
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) throws -> String { try c.decodeIfPresent(String.self, forKey: key) ?? "" }
+        by = try text(.by)
+        at = try c.decodeIfPresent(UInt64.self, forKey: .at) ?? 0
+        machine = try text(.machine)
+        source = try text(.source)
+        base = try text(.base)
+        depends = try c.decodeIfPresent([Revision].self, forKey: .depends) ?? []
+        summary = try text(.summary)
+        ran = try c.decodeIfPresent([Said].self, forKey: .ran) ?? []
+        skipped = try c.decodeIfPresent([Said].self, forKey: .skipped) ?? []
+        compatibility = try text(.compatibility)
+        risks = try c.decodeIfPresent([String].self, forKey: .risks) ?? []
+        focus = try c.decodeIfPresent([String].self, forKey: .focus) ?? []
+    }
+}
+
+/// The owner's Accept of a delivery (etd `evidence::Accepted`).
+struct BoardAccepted: Decodable, Hashable, Sendable {
+    var at: UInt64
+    /// The commit accepted; empty: not known (an older app, a text delivery).
+    var tip: String
+
+    init(at: UInt64, tip: String) {
+        self.at = at
+        self.tip = tip
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        at = try c.decodeIfPresent(UInt64.self, forKey: .at) ?? 0
+        tip = try c.decodeIfPresent(String.self, forKey: .tip) ?? ""
+    }
+
+    enum CodingKeys: String, CodingKey { case at, tip }
+}
+
 /// A task's branch as etd's op `changes` shows it (docs/PLAN-review.md §3.3):
 /// its commits, files, diff, and the checks etd recorded on its commits.
 struct BoardChanges: Decodable, Hashable, Sendable {
@@ -310,6 +425,13 @@ struct BoardChanges: Decodable, Hashable, Sendable {
     var checks: [CheckRun]
     /// The names of the checks that main's commits had lately.
     var usual: [String]
+    /// How each check stands on `tip`, as etd finds it (Board #405); empty
+    /// from an older etd.
+    var results: [CheckResult]
+    /// What the agent says, beside what etd finds.
+    var delivery: BoardDelivery?
+    /// Nil: the Board's etd is older; `checkRows` as before.
+    var stages: Stages?
 
     struct Commit: Decodable, Hashable, Sendable, Identifiable {
         var id: String
@@ -339,10 +461,140 @@ struct BoardChanges: Decodable, Hashable, Sendable {
         var by: String?
         /// The last lines it printed.
         var tail: String?
+        /// The command it ran; nil from an older etd.
+        var cmd: String? = nil
+    }
+
+    /// One check on `tip` (etd `evidence::CheckResult`): its class, how it
+    /// stands, and the agent's word of it apart.
+    struct CheckResult: Decodable, Hashable, Sendable, Identifiable {
+        enum Kind: String, Sendable {
+            /// The project's rules want it for the changed files.
+            case required
+            /// The project has no rules: a name of main's last commits.
+            case usual
+            /// Any other run: a focused one, a diagnostic.
+            case extra
+            /// A word of a newer etd.
+            case unknown
+        }
+
+        enum State: String, Sendable {
+            case passed, failed
+            /// Exit 3: something it needs was missing.
+            case notRun = "not_run"
+            /// Exit 4: the checkout changed while it ran.
+            case changed
+            /// Only another command than the rule's ran under this name.
+            case otherCommand = "other_command"
+            /// No run on this commit; `run` is one on an earlier commit.
+            case older
+            case missing
+            /// A word of a newer etd: never shown as passed.
+            case unknown
+
+            /// It ran, whole, on this exact commit.
+            var onTip: Bool { self == .passed || self == .failed }
+        }
+
+        var name: String
+        var kind: Kind
+        var state: State
+        /// The word as etd sent it, for a state this app does not know.
+        var word: String
+        /// The run `state` is about; nil: missing.
+        var run: CheckRun?
+        /// Required: how to run it, and the changed files that need it.
+        var how: String
+        var files: [String]
+        var more: Int
+        /// What the delivery says of it: a claim, which changes no `state`.
+        var said: String
+
+        var id: String { name }
+
+        enum CodingKeys: String, CodingKey {
+            case name, state, run, how, files, more, said
+            case kind = "class"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+            kind = Kind(rawValue: try c.decodeIfPresent(String.self, forKey: .kind) ?? "") ?? .unknown
+            word = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
+            state = State(rawValue: word) ?? .unknown
+            run = try c.decodeIfPresent(CheckRun.self, forKey: .run)
+            how = try c.decodeIfPresent(String.self, forKey: .how) ?? ""
+            files = try c.decodeIfPresent([String].self, forKey: .files) ?? []
+            more = try c.decodeIfPresent(Int.self, forKey: .more) ?? 0
+            said = try c.decodeIfPresent(String.self, forKey: .said) ?? ""
+        }
+
+        /// How it stands, in words, without times.
+        var stateLine: String {
+            switch state {
+            case .passed: "passed on this commit"
+            case .failed: "failed on this commit\(run.map { ", exit \($0.code)" } ?? "")"
+            case .notRun: "did not run on this commit: something it needs was missing"
+            case .changed: "no result: the checkout changed while it ran"
+            case .otherCommand: "no result: only another command ran under this name\(run?.cmd.map { " (\($0))" } ?? "")"
+            case .older: "no result on this commit; \(run.map { "\($0.code == 0 ? "passed" : "failed") on \(shortHash($0.commit))" } ?? "only on an earlier commit")"
+            case .missing: "no result: not run on this commit"
+            case .unknown: "unknown: \"\(word)\" is a word of a newer etd"
+            }
+        }
+
+        /// "src/a.rs and 2 more".
+        var filesLine: String {
+            guard !files.isEmpty else { return "" }
+            return files.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
+        }
+    }
+
+    /// What there is evidence for, each looked up on its own (etd
+    /// `evidence::Stages`): none follows from another.
+    struct Stages: Decodable, Hashable, Sendable {
+        enum Verified: String, Sendable {
+            case passed, failed, incomplete
+            case nothingRequired = "nothing_required"
+            case unknown
+        }
+
+        /// The required checks on `tip`'s exact tree.
+        var verified: Verified
+        /// Why `verified` is unknown.
+        var why: String
+        var accepted: BoardAccepted?
+        /// Origin's main has `tip`, as that checkout last fetched it.
+        var merged: Bool
+        var mainTip: String
+        /// The first release tag that has `tip`; empty: none.
+        var release: String
+        /// The newest release tag there; empty: none, or an older etd there.
+        var lastRelease: String
+
+        enum CodingKeys: String, CodingKey {
+            case verified, why, accepted, merged, release
+            case mainTip = "main_tip"
+            case lastRelease = "last_release"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            verified = Verified(rawValue: try c.decodeIfPresent(String.self, forKey: .verified) ?? "") ?? .unknown
+            why = try c.decodeIfPresent(String.self, forKey: .why) ?? ""
+            accepted = try c.decodeIfPresent(BoardAccepted.self, forKey: .accepted)
+            merged = try c.decodeIfPresent(Bool.self, forKey: .merged) ?? false
+            mainTip = try c.decodeIfPresent(String.self, forKey: .mainTip) ?? ""
+            release = try c.decodeIfPresent(String.self, forKey: .release) ?? ""
+            lastRelease = try c.decodeIfPresent(String.self, forKey: .lastRelease) ?? ""
+        }
     }
 
     enum CodingKeys: String, CodingKey {
         case id, machine, project, branch, main, fork, from, tip, delivered, reviewed, commits, files, diff, cut, checks, usual
+        case results, delivery, stages
         case sinceWhy = "since_why"
     }
 
@@ -366,6 +618,9 @@ struct BoardChanges: Decodable, Hashable, Sendable {
         cut = try c.decodeIfPresent(Bool.self, forKey: .cut) ?? false
         checks = try c.decodeIfPresent([CheckRun].self, forKey: .checks) ?? []
         usual = try c.decodeIfPresent([String].self, forKey: .usual) ?? []
+        results = try c.decodeIfPresent([CheckResult].self, forKey: .results) ?? []
+        delivery = try c.decodeIfPresent(BoardDelivery.self, forKey: .delivery)
+        stages = try c.decodeIfPresent(Stages.self, forKey: .stages)
     }
 
     /// The branch is not at the commit that was delivered.
@@ -405,8 +660,85 @@ struct BoardChanges: Decodable, Hashable, Sendable {
         }
     }
 
+    /// The review's rows from etd's own results (Board #405): what the change
+    /// needs (required, or usual where the project has no rules; a class of
+    /// a newer etd too), and every other run apart. Nil: an older etd, whose
+    /// `checks` and `usual` give `checkRows`.
+    var evidence: (needed: [CheckResult], extra: [CheckResult])? {
+        guard stages != nil || !results.isEmpty else { return nil }
+        return (results.filter { $0.kind != .extra }, results.filter { $0.kind == .extra })
+    }
+
+    /// One stage of the work and what there is for it, each on its own.
+    struct Stage: Hashable, Identifiable {
+        enum Mark { case yes, no, unknown }
+
+        var name: String
+        var mark: Mark
+        var text: String
+        /// When, if etd says (the Accept).
+        var at: UInt64? = nil
+
+        var id: String { name }
+    }
+
+    /// Implemented, verified, accepted, merged, released. Nil: an older etd
+    /// says nothing of them.
+    var stageRows: [Stage]? {
+        guard let stages else { return nil }
+        let place = branch.isEmpty ? machine : "\(branch) on \(machine)"
+        let implemented = Stage(name: "Implemented", mark: .yes,
+                                text: "\(shortHash(tip)) on \(place)" + (moved ? ", delivered as \(shortHash(delivered))" : ""))
+        let verified = switch stages.verified {
+        case .passed: Stage(name: "Verified", mark: .yes, text: "every required check passed on this commit")
+        case .failed: Stage(name: "Verified", mark: .no, text: "no: a required check failed on this commit")
+        case .incomplete: Stage(name: "Verified", mark: .no, text: "not yet: a required check has no result on this commit")
+        case .nothingRequired: Stage(name: "Verified", mark: .yes, text: "no check is required for these files")
+        case .unknown: Stage(name: "Verified", mark: .unknown,
+                             text: "the required checks are not known" + (stages.why.isEmpty ? "" : ": \(stages.why)"))
+        }
+        let accepted = if let accepted = stages.accepted {
+            accepted.tip.isEmpty || accepted.tip == tip
+                ? Stage(name: "Accepted", mark: .yes, text: "by you" + (accepted.tip.isEmpty ? "" : ", \(shortHash(accepted.tip))"), at: accepted.at)
+                : Stage(name: "Accepted", mark: .unknown, text: "you accepted \(shortHash(accepted.tip)), not this commit", at: accepted.at)
+        } else {
+            Stage(name: "Accepted", mark: .no, text: "not accepted: a done is no Accept")
+        }
+        let trunk = main.isEmpty ? "main" : main
+        let fetched = (machine.isEmpty ? "as last fetched" : "as \(machine) last fetched")
+            + (stages.mainTip.isEmpty ? "" : " (\(shortHash(stages.mainTip)))")
+        let merged = stages.merged
+            ? Stage(name: "Merged", mark: .yes, text: "origin's \(trunk) has it, \(fetched)")
+            : Stage(name: "Merged", mark: .no, text: "origin's \(trunk) does not have this commit, \(fetched)")
+        let newest = stages.lastRelease.isEmpty || stages.lastRelease == stages.release ? "" : "; newest \(stages.lastRelease)"
+        let released = if !stages.release.isEmpty {
+            Stage(name: "Released", mark: .yes, text: "in the tag \(stages.release)\(newest). A tag is not a build that a device runs")
+        } else if !stages.lastRelease.isEmpty {
+            Stage(name: "Released", mark: .no, text: "in no release yet; newest \(stages.lastRelease)")
+        } else {
+            Stage(name: "Released", mark: .unknown, text: "no release tag known there")
+        }
+        return [implemented, verified, accepted, merged, released]
+    }
+
     /// "2 passed · 1 unknown"; "No checks recorded" when there are none.
+    /// From etd's results: "1 failed · 2 passed · 3 without a result on
+    /// this commit · 4 other runs".
     var checksLine: String {
+        if let evidence {
+            let (needed, extra) = evidence
+            let counts: [(String, (CheckResult.State) -> Bool)] = [
+                ("failed", { $0 == .failed }), ("passed", { $0 == .passed }),
+                ("without a result on this commit", { !$0.onTip && $0 != .unknown }), ("unknown", { $0 == .unknown }),
+            ]
+            var parts = counts.compactMap { word, has in
+                let n = needed.filter { has($0.state) }.count
+                return n == 0 ? nil : "\(n) \(word)"
+            }
+            if parts.isEmpty { parts.append(stages?.verified == .nothingRequired ? "No check required" : "No required check known") }
+            if !extra.isEmpty { parts.append("\(extra.count) other run\(extra.count == 1 ? "" : "s")") }
+            return parts.joined(separator: " · ")
+        }
         let rows = checkRows
         guard !rows.isEmpty else { return "No checks recorded" }
         let counts: [(Check.State, String)] = [(.failed, "failed"), (.passed, "passed"), (.unknown, "unknown")]

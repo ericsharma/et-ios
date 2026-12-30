@@ -136,7 +136,7 @@ import Testing
         #expect(changes.diff.hasPrefix("diff --git a/src/old.rs b/src/a.rs\n"))
         #expect(changes.cut)
         #expect(changes.checks == [BoardChanges.CheckRun(commit: tip, name: "cargo test", code: 0, at: 1_766_650_000, secs: 42,
-                                                      by: "hub/task-7", tail: "test result: ok. 12 passed")])
+                                                      by: "hub/task-7", tail: "test result: ok. 12 passed", cmd: "cargo test")])
         #expect(changes.usual == ["cargo test", "cargo clippy"])
         #expect(changes.checkRows.map(\.state) == [.passed, .unknown])
     }

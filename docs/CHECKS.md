@@ -56,6 +56,14 @@ Home's and Read's live state is checked below the UI instead
 iOS's own "Open in E.T.?" prompt, so links are not tried either. Those
 flows are the owner's on a device.
 
+A page's layout without a Board (Board #406): a Debug build launched with
+`--review <file.json>` (a `task` and a `changes` answer, as etd's board.json
+has them) shows only that changes page; `--review-at <said|needed|stages|extra|commits>`
+scrolls to a section. On the iOS Simulator: `xcrun simctl launch <device>
+xyz.ericsharma.et --review <file>`, then `xcrun simctl io <device> screenshot`.
+On the Mac: `E.T. --stage join --offscreen --size 393x2600 --review <file>
+--snapshot <file.png>`. That draws the page; it taps nothing.
+
 
 ## Reading a result
 

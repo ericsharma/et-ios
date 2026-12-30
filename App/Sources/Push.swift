@@ -293,6 +293,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         MainActor.assumeIsolated {
+            #if DEBUG
+            // A layout check of one review page asks for no permission.
+            if CommandLine.arguments.contains("--review") { return }
+            #endif
             Push.shared.register()
             WidgetRefresh.shared.register()
         }
