@@ -4,7 +4,11 @@ import Foundation
 import Observation
 import Speech
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// A name the user added so dictation spells it right.
 struct VocabTerm: Codable, Hashable, Identifiable {
@@ -42,7 +46,9 @@ final class Vocabulary {
     @ObservationIgnored private var cachedMatcher: VocabMatcher?
     @ObservationIgnored private var buildTask: Task<Void, Never>?
     @ObservationIgnored private var commonWords: [String: Bool] = [:]
+    #if canImport(UIKit)
     @ObservationIgnored private let checker = UITextChecker()
+    #endif
 
     private static let supportDir: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -234,8 +240,13 @@ final class Vocabulary {
 
     private func isCommon(_ word: String) -> Bool {
         if let known = commonWords[word] { return known }
+        #if canImport(UIKit)
         let range = checker.rangeOfMisspelledWord(in: word, range: NSRange(location: 0, length: (word as NSString).length),
                                                   startingAt: 0, wrap: false, language: "en")
+        #else
+        let range = NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false,
+                                                        inSpellDocumentWithTag: 0, wordCount: nil)
+        #endif
         let known = range.location == NSNotFound
         commonWords[word] = known
         return known
@@ -408,8 +419,8 @@ enum VocabDiscovery {
 /// "Dictation words": the user's own names, what was found on the servers,
 /// the speech model's state, and a box to try a correction.
 struct VocabularyView: View {
-    /// The live session, for "Search again".
-    let session: SessionController?
+    /// The live connection, for "Search again".
+    let desk: (any AgentDesk)?
     @State private var vocabulary = Vocabulary.shared
     @State private var newText = ""
     @State private var newSoundsLike = ""
@@ -420,14 +431,14 @@ struct VocabularyView: View {
     @State private var lastHeard: String?
 
     var body: some View {
-        List {
+        Form {
             Section {
                 TextField("Exact spelling, e.g. nam-shub", text: $newText)
                     .font(.body.monospaced())
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .plainEntry()
                 HStack {
                     TextField("Sounds like (optional), e.g. nom shub", text: $newSoundsLike)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .plainEntry()
                     Button { Task { await toggleMic() } } label: {
                         Image(systemName: voice.state == .listening ? "stop.fill" : "mic.fill")
                             .foregroundStyle(voice.state == .listening ? .white : Color(Theme.background))
@@ -472,11 +483,16 @@ struct VocabularyView: View {
                     .onDelete { offsets in
                         offsets.map { vocabulary.custom[$0] }.forEach(vocabulary.remove)
                     }
+                    #if os(macOS)
+                    .contextMenu(forSelectionType: String.self) { ids in
+                        Button("Remove") { vocabulary.custom.filter { ids.contains($0.id) }.forEach(vocabulary.remove) }
+                    }
+                    #endif
                 }
             }
             Section {
                 TextField("Type what dictation heard", text: $trial, axis: .vertical)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .plainEntry()
                 if !trial.isEmpty {
                     Text(vocabulary.correct(trial, mention: "@")).font(.callout.monospaced())
                 }
@@ -488,11 +504,11 @@ struct VocabularyView: View {
             Section {
                 LabeledContent("Speech model", value: vocabulary.modelStatus)
                 LabeledContent("Found", value: vocabulary.discoveryStatus)
-                if let session {
+                if let desk {
                     Button(searching ? "Searching…" : "Search again") {
                         searching = true
                         Task {
-                            await session.discoverVocabulary()
+                            await desk.discoverVocabulary()
                             searching = false
                         }
                     }
@@ -507,6 +523,7 @@ struct VocabularyView: View {
                 Text("Git repos and their files on every machine, plus session names and unusual words on screen.")
             }
         }
+        .formStyle(.grouped)
         .navigationTitle("Dictation words")
         .onDisappear { if voice.state == .listening { Task { _ = await voice.stop() } } }
     }
@@ -547,5 +564,77 @@ struct VocabularyView: View {
         if !alikes.contains(heard) { alikes.append(heard) }
         newSoundsLike = alikes.filter { !$0.isEmpty }.joined(separator: ", ")
         lastHeard = "Heard \"\(heard)\""
+    }
+}
+
+private extension View {
+    /// Names, paths and sounds: no capitals or corrections of their own.
+    func plainEntry() -> some View {
+        #if os(iOS)
+        textInputAutocapitalization(.never).autocorrectionDisabled()
+        #else
+        autocorrectionDisabled()
+        #endif
+    }
+}
+
+/// "Learn: nom shub → nam-shub" chips for the words the owner corrected in
+/// dictated text (`original`, as dictation gave it; nil: nothing to learn,
+/// such as after a rewrite). On the iPhone's editor and in any
+/// DictationField (a reply, a new agent's prompt), on the Mac too.
+struct LearnBar: View {
+    let original: String?
+    let edited: String
+    @State private var suggestions: [VocabTerm] = []
+    @State private var learned: [String] = []
+
+    var body: some View {
+        Group {
+            if !suggestions.isEmpty || !learned.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(learned, id: \.self) { name in
+                            Label("Learned \(name)", systemImage: "checkmark")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.green)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                        }
+                        ForEach(suggestions) { term in
+                            Button { learn(term) } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "plus.circle.fill")
+                                    Text("Learn ")
+                                    Text(term.soundsLike.first ?? "").foregroundStyle(.secondary)
+                                    Text("→")
+                                    Text(term.text).font(.caption.monospaced().weight(.semibold))
+                                }
+                                .font(.caption)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Theme.accent.opacity(0.25), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Dictation will spell \"\(term.soundsLike.first ?? "")\" as \(term.text)")
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                }
+            }
+        }
+        .task(id: [original ?? "", edited]) {
+            // Debounced: offer names once typing pauses.
+            guard let original else { suggestions = []; return }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            suggestions = Vocabulary.shared.suggestions(original: original, edited: edited)
+                .filter { !learned.contains($0.text) }
+        }
+    }
+
+    private func learn(_ term: VocabTerm) {
+        Vocabulary.shared.learn(term)
+        learned.append(term.text)
+        suggestions.removeAll { $0.text == term.text }
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
     }
 }

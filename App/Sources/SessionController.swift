@@ -1285,9 +1285,6 @@ final class SessionController {
     }
 
     /// Finds git repos and their files for dictation (Vocabulary).
-    func discoverVocabulary() async {
-        await discoverMmVocabulary()
-    }
 
     /// Pastes clipboard text into the window. When the program asked for
     /// bracketed paste (shells, Claude Code), the text is marked as a paste,
@@ -1690,30 +1687,6 @@ extension SessionController {
         }
     }
 
-    /// Dictation names: git repos and files on every machine.
-    private func discoverMmVocabulary() async {
-        let names = machines.filter { $0.error == nil && !$0.connecting }.map(\.name)
-        guard !names.isEmpty else { return }
-        Vocabulary.shared.setDiscoveryStatus("Searching \(names.joined(separator: ", "))…")
-        let script = VocabDiscovery.searchScript
-        var repos: [DiscoveredRepo] = []
-        var searched: [String] = []
-        for name in names {
-            do {
-                let output = try await run(script, on: name).output
-                repos += VocabDiscovery.parse(output, localLabel: name)
-                searched.append(name)
-            } catch {
-                log.add("Dictation name search on \(name) failed: \(error)")
-            }
-        }
-        guard !searched.isEmpty else {
-            Vocabulary.shared.setDiscoveryStatus("Search failed")
-            return
-        }
-        Vocabulary.shared.setRepos(repos, hosts: searched)
-        log.add("Dictation names: \(repos.count) repos on \(searched.joined(separator: ", "))")
-    }
 
     private func mmConnectionEnded(_ host: IrohHost, error: any Error) {
         guard connection === host else { return }

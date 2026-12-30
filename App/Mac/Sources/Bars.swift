@@ -90,7 +90,10 @@ struct InputBar: View {
     static func toggle(_ voice: VoiceInput, _ visit: SessionVisit) async {
         switch voice.state {
         case .idle:
-            await voice.start(contextualStrings: visit.desk.spokenNames) { heard($0, visit) }
+            let names = visit.desk.spokenNames
+            Vocabulary.shared.refreshFromScreens(windowNames: names, screens: [])
+            await voice.start(contextualStrings: names + Vocabulary.shared.contextualStrings,
+                              languageModel: Vocabulary.shared.languageModel) { heard($0, visit) }
         case .listening:
             heard(await voice.stop(), visit)
         case .stopping:
@@ -99,7 +102,9 @@ struct InputBar: View {
     }
 
     /// The words of a stop, clicked or at the time limit.
-    private static func heard(_ text: String, _ visit: SessionVisit) {
+    private static func heard(_ said: String, _ visit: SessionVisit) {
+        // The owner's names spelled right; "at <file>" as the agent's mention.
+        let text = Vocabulary.shared.correct(said, mention: visit.row?.profile?.mention)
         visit.desk.log.add("Dictated \(text.count) characters into \(visit.page.id)")
         visit.write(text)
         visit.focus()

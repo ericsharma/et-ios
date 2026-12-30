@@ -155,6 +155,7 @@
 		E8DCE9C2F73F714AE6BBCAA6 /* LogbookTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCA81B266760544B175CB11 /* LogbookTypes.swift */; };
 		E9E11AA1FFD106C37C885F01 /* LogbookReportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDB766205ACA88AFE4503F86 /* LogbookReportViews.swift */; };
 		EB28BC4D4608DBE3C2FD9D80 /* Vocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE5E31C39DDE31580DBCAB4E /* Vocabulary.swift */; };
+		EB28BC4D4608DBE3C2FD9D81 /* Vocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE5E31C39DDE31580DBCAB4E /* Vocabulary.swift */; };
 		EBD84653806CD1F4B3F10156 /* ShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FBF0491C3AEC4AE125F75D8 /* ShareStore.swift */; };
 		EEBCAA1A936538064AF9140F /* ETCore in Frameworks */ = {isa = PBXBuildFile; productRef = E77D439CE39322DFC4891B39 /* ETCore */; };
 		F3CAB8E059A60882B3AF151F /* AgentFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A9C9D9AD2867FD69C16FC64 /* AgentFeed.swift */; };
@@ -389,6 +390,7 @@
 				43EC910496B220F3507B899A /* StartSheet.swift */,
 				6ED5E931E986978987DB5D06 /* TerminalMenu.swift */,
 				91D17721FF7A25A6C2D92C6D /* UnsentMessage.swift */,
+				DE5E31C39DDE31580DBCAB4E /* Vocabulary.swift */,
 			);
 			path = HomeUI;
 			sourceTree = "<group>";
@@ -502,7 +504,6 @@
 				DD862AA08B0790FEA8C32121 /* Speaker.swift */,
 				0E6F2758FBA3C3ABEBD1ADFA /* TerminalHost.swift */,
 				AAC2C774B86C691F339F5290 /* Views.swift */,
-				DE5E31C39DDE31580DBCAB4E /* Vocabulary.swift */,
 				175E8D2F9B6999615A8AAF59 /* VoiceInput.swift */,
 				6643B444DEC1C52098247355 /* VolumeButtons.swift */,
 				A2AF96276C4B6725BA55F7EC /* WidgetRefresh.swift */,
@@ -800,6 +801,7 @@
 				CC03559BD56CA80EA0F234D8 /* ChangesPage.swift in Sources */,
 				5513D8628FF9265A5B7C110D /* DebugHooks.swift in Sources */,
 				0E35CA78C4F24929CFD66A15 /* Dictation.swift in Sources */,
+				EB28BC4D4608DBE3C2FD9D81 /* Vocabulary.swift in Sources */,
 				8EAA58E1D8A3A674820C9F67 /* ETMacApp.swift in Sources */,
 				D4554EE45EB5D5B3C0D28BB5 /* EtLinkTurns.swift in Sources */,
 				7A66CC527EA1D8C14DB89D3C /* FileSendViews.swift in Sources */,

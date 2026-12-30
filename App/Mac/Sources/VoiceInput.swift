@@ -30,6 +30,7 @@ final class VoiceInput {
     @ObservationIgnored private var current = ""
     @ObservationIgnored private var recognizer: SFSpeechRecognizer?
     @ObservationIgnored private var contextualStrings: [String] = []
+    @ObservationIgnored private var languageModel: SFSpeechLanguageModel.Configuration?
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private let sink = RequestSink()
     @ObservationIgnored private var task: SFSpeechRecognitionTask?
@@ -47,10 +48,12 @@ final class VoiceInput {
     }
 
     /// `contextualStrings`: names the recognizer should prefer (sessions, machines).
+    /// `languageModel`: the custom name model (Vocabulary), if built.
     /// `handOver`: gets the words when the mic stops without a click: the
     /// time limit on a forgotten mic, or `finish()`. Hand them over as after
     /// a click on stop.
-    func start(contextualStrings: [String], handOver: @escaping @MainActor (String) async -> Void) async {
+    func start(contextualStrings: [String], languageModel: SFSpeechLanguageModel.Configuration?,
+               handOver: @escaping @MainActor (String) async -> Void) async {
         guard state == .idle else { return }
         error = nil
         text = ""
@@ -67,6 +70,8 @@ final class VoiceInput {
         }
         self.recognizer = recognizer
         self.contextualStrings = contextualStrings
+        self.languageModel = languageModel
+        Vocabulary.shared.permissionGranted()
 
         let engine = AVAudioEngine()
         do {
@@ -144,6 +149,7 @@ final class VoiceInput {
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
         request.contextualStrings = contextualStrings
+        if let languageModel { request.customizedLanguageModel = languageModel }
         sink.set(request)
         generation += 1
         let generation = generation

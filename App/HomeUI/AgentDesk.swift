@@ -45,6 +45,33 @@ import Foundation
 }
 
 extension AgentDesk {
+    // MARK: - Dictation names (Vocabulary)
+
+    /// Git repos and their files on every machine that answers.
+    func discoverVocabulary() async {
+        let names = machines.filter { $0.error == nil && !$0.connecting }.map(\.name)
+        guard !names.isEmpty else { return }
+        Vocabulary.shared.setDiscoveryStatus("Searching \(names.joined(separator: ", "))…")
+        let script = VocabDiscovery.searchScript
+        var repos: [DiscoveredRepo] = []
+        var searched: [String] = []
+        for name in names {
+            do {
+                let output = try await run(script, on: name).output
+                repos += VocabDiscovery.parse(output, localLabel: name)
+                searched.append(name)
+            } catch {
+                log.add("Dictation name search on \(name) failed: \(error)")
+            }
+        }
+        guard !searched.isEmpty else {
+            Vocabulary.shared.setDiscoveryStatus("Search failed")
+            return
+        }
+        Vocabulary.shared.setRepos(repos, hosts: searched)
+        log.add("Dictation names: \(repos.count) repos on \(searched.joined(separator: ", "))")
+    }
+
     // MARK: - Questions (docs/PLAN-focus.md §3.2, §3.4)
 
     /// Types the owner's answer into the agent's session, on its own machine.

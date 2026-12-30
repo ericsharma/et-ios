@@ -10,10 +10,21 @@ struct SettingsView: View {
         TabView {
             NetworkSettings()
                 .tabItem { Label("Network", systemImage: "network") }
+            DictationSettings()
+                .tabItem { Label("Dictation", systemImage: "mic") }
             AboutSettings()
                 .tabItem { Label("About", systemImage: "info.circle") }
         }
         .frame(width: 520, height: 420)
+    }
+}
+
+/// The names dictation spells right (Vocabulary), as on the iPhone.
+struct DictationSettings: View {
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        VocabularyView(desk: fleet.phase == .ready ? fleet : nil)
     }
 }
 

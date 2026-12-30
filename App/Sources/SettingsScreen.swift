@@ -48,7 +48,7 @@ struct SettingsLinks: View {
 
     var body: some View {
         Section {
-            NavigationLink { VocabularyView(session: session) } label: {
+            NavigationLink { VocabularyView(desk: session) } label: {
                 Label("Dictation words", systemImage: "character.book.closed")
             }
             NavigationLink { ReadAloudSettingsView(session: session) } label: {

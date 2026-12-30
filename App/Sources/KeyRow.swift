@@ -417,8 +417,7 @@ struct ComposeSheet: View {
     @State private var box: ComposeBox
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
-    @State private var suggestions: [VocabTerm] = []
-    @State private var learned: [String] = []
+
     /// The text before Tighten rewrote it, for Undo.
     @State private var beforeTighten: String?
     @State private var tightening = CurrentRun()
@@ -456,9 +455,8 @@ struct ComposeSheet: View {
                 if isAgent {
                     tightenBar
                 }
-                if !suggestions.isEmpty || !learned.isEmpty {
-                    learnBar
-                }
+                // A rewrite isn't a spelling fix: nothing to learn from it.
+                LearnBar(original: beforeTighten == nil ? dictated : nil, edited: text)
                 TextEditor(text: $box.field.text)
                     .font(.body)
                     .textInputAutocapitalization(isAgent ? .sentences : .never)
@@ -494,49 +492,6 @@ struct ComposeSheet: View {
             box.isOpen = false
         }
         .onChange(of: session.state) { _, state in if state == .connected { refused = nil } }
-        .task(id: text) {
-            // Debounced: offer names once typing pauses. A rewrite isn't a
-            // spelling fix, so nothing to learn from it.
-            guard let dictated, beforeTighten == nil else { suggestions = []; return }
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            suggestions = Vocabulary.shared.suggestions(original: dictated, edited: text)
-                .filter { !learned.contains($0.text) }
-        }
-    }
-
-    /// "Learn: nom shub → nam-shub" chips for words the user corrected.
-    private var learnBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(learned, id: \.self) { name in
-                    Label("Learned \(name)", systemImage: "checkmark")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.green)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                }
-                ForEach(suggestions) { term in
-                    Button {
-                        Vocabulary.shared.learn(term)
-                        learned.append(term.text)
-                        suggestions.removeAll { $0.text == term.text }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "plus.circle.fill")
-                            Text("Learn ")
-                            Text(term.soundsLike.first ?? "").foregroundStyle(.secondary)
-                            Text("→")
-                            Text(term.text).font(.caption.monospaced().weight(.semibold))
-                        }
-                        .font(.caption)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Theme.accent.opacity(0.25), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-        }
     }
 
     /// ✨ Tighten: the summary model rewrites a rambling dictation into a

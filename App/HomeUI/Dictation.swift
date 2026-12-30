@@ -5,11 +5,17 @@ import SwiftUI
 /// agent's first prompt.
 @MainActor @Observable
 final class Dictation {
-    var text = ""
+    var text = "" {
+        // Sent or cleared: nothing of it to learn from.
+        didSet { if text.isEmpty { dictated = nil } }
+    }
     /// The agent's prefix for files: a spoken "at <file>" becomes `@path`.
     @ObservationIgnored var mention: String?
     /// Its sheet is open: the mic listens only then.
     @ObservationIgnored fileprivate(set) var isOpen = false
+    /// The text as the last dictation left it: names the owner corrects
+    /// after it can be learned (LearnBar).
+    private(set) var dictated: String?
     private let voice = VoiceInput()
 
     #if os(macOS)
@@ -31,13 +37,14 @@ final class Dictation {
         if listening { return await finish() }
         #if os(iOS)
         Speaker.shared.stop()
-        await voice.start(contextualStrings: Vocabulary.shared.contextualStrings,
+        let names: [String] = []
+        #else
+        Vocabulary.shared.refreshFromScreens(windowNames: names, screens: [])
+        #endif
+        await voice.start(contextualStrings: names + Vocabulary.shared.contextualStrings,
                           languageModel: Vocabulary.shared.languageModel) { [weak self] heard in
             self?.add(heard)
         }
-        #else
-        await voice.start(contextualStrings: names) { [weak self] heard in self?.add(heard) }
-        #endif
         // It asked for the mic, and the sheet closed meanwhile.
         if !isOpen { await finish() }
     }
@@ -49,11 +56,8 @@ final class Dictation {
     }
 
     private func add(_ heard: String) {
-        #if os(iOS)
         text = join(text, Vocabulary.shared.correct(heard, mention: mention))
-        #else
-        text = join(text, heard)
-        #endif
+        dictated = text
     }
 
     private func join(_ a: String, _ b: String) -> String {
@@ -113,6 +117,7 @@ struct DictationField: View {
                 #endif
             }
             if let error = dictation.error { Text(error).font(.caption).foregroundStyle(.red) }
+            if !listening { LearnBar(original: dictation.dictated, edited: dictation.text) }
         }
     }
 }

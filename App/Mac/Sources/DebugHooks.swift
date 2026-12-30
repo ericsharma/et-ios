@@ -32,6 +32,7 @@ import SwiftUI
 ///                             that file's task and changes (DebugReview)
 ///   --size <W>x<H>            the offscreen window's size (default 1100x700)
 ///   --offscreen               build the main window off screen (no display)
+///   --dictation               with --offscreen, Settings → Dictation instead
 ///   --view-only <m/session>   with --offscreen, a view-only window of that
 ///                             session instead (plans/007); --type then types
 ///                             into it, as keys and as the Send button
@@ -269,6 +270,8 @@ enum DebugHooks {
             NSHostingController(rootView: AnyView(review))
         } else if args.contains("--logbook"), let logbook {
             NSHostingController(rootView: AnyView(LogbookScene().environment(fleet).environment(logbook)))
+        } else if args.contains("--dictation") {
+            NSHostingController(rootView: AnyView(DictationSettings().environment(fleet)))
         } else if args.contains("--board"), let agents {
             NSHostingController(rootView: AnyView(BoardScene().environment(fleet).environment(agents)))
         } else {

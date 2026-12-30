@@ -337,6 +337,8 @@ final class Fleet: AgentDesk {
                 await self.refreshMachines()
             }
         })
+        // Dictation names: the repos and files on every machine.
+        Task { await discoverVocabulary() }
         // The agents' news, while a window is on the screen.
         tasks.append(Task { [weak self] in
             while !Task.isCancelled {
