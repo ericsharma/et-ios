@@ -20,6 +20,13 @@ import Testing
         #expect(json == #"{"bundle":"b","environment":"e","name":"n","server":"s","token":"t"}"#)
     }
 
+    /// et-notify pushes a file only to the record with the device's endpoint id.
+    @Test func theEndpointID() throws {
+        let json = DeviceRecord.json(token: "t", environment: "e", bundle: "b", server: "s", name: "n", activityToken: nil,
+                                     endpointId: "ae58ff")
+        #expect(json == #"{"bundle":"b","endpoint_id":"ae58ff","environment":"e","name":"n","server":"s","token":"t"}"#)
+    }
+
     /// The command as sh runs it, with a home of its own: the file holds
     /// exactly the JSON, and nothing in a name runs.
     @Test func shWritesTheJSONAsItIs() throws {

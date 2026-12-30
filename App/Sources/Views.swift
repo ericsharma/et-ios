@@ -196,6 +196,8 @@ struct SessionView: View {
     /// terminal show it.
     @State private var agents: Agents?
     @State private var showFiles = false
+    /// A pushed file that Files fetches and shows.
+    @State private var openingFile: ReceivedRequest?
     @State private var showBrowser = false
     /// The Board or the Logbook, full screen (an iPad needs the width for 3
     /// columns). One at a time: a link from one to the other replaces it.
@@ -307,9 +309,9 @@ struct SessionView: View {
         } message: {
             Text(session.mmRestoreOutput ?? "")
         }
-        .sheet(isPresented: $showFiles) {
+        .sheet(isPresented: $showFiles, onDismiss: { openingFile = nil }) {
             NavigationStack {
-                FilesView(session: session).toolbar {
+                FilesView(session: session, opening: openingFile).toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { showFiles = false } }
                 }
             }
@@ -378,6 +380,10 @@ struct SessionView: View {
         case .home:
             cover = nil
             session.showHome()
+        case .file(let machine, let file):
+            cover = nil
+            openingFile = ReceivedRequest(machine: session.mmMachineName(for: machine), file: file)
+            showFiles = true
         case .pair:
             break
         }

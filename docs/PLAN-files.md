@@ -169,7 +169,7 @@ Time: S1 about 1 day, S2 about 1 day, S3 about 1 day.
 | Step | Owner | What |
 |---|---|---|
 | G1 | A | Device tags, `Inbox`, `Done`, 7-day sweep, `NotifyFile` + `ETD_TARGET`, et-notify filter — BUILT in etd `3ab618c` (Board #318, after 0.0.52), with et-link's `inbox()`, `fetchInbox` and `done(hash:)`; et-notify in nixos-config `bd1c82a`. Not released or deployed |
-| G2 | B | iOS Files screen, fetch on open and on push tap, Quick Look |
+| G2 | B | iOS Files screen, fetch on open and on push tap, Quick Look — BUILT (Board #428): Files → Received (each machine's `Inbox`; a tap fetches into Application Support/Received and sends `Done`; Quick Look, Share, Save to Files, Delete), `endpoint_id` in the device record, a `kind=file` push opens that file (ETCore `Received`, `AppRoute.file`). Not tried with a real file: no machine runs an etd with G1 yet |
 
 Time: about 2 days.
 

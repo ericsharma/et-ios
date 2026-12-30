@@ -151,6 +151,9 @@ func showRoute(_ route: AppRoute, fleet: Fleet, openWindow: OpenWindowAction) {
         showInMainWindow(SessionRef(machine: machine, name: session), fleet: fleet, openWindow: openWindow)
     case .pair(let url):
         AppDelegate.setup?.receive(link: url.absoluteString)
+    case .file:
+        // A file for a device (etd's Inbox): the Mac is a machine, with none.
+        NSApp.activate()
     }
 }
 

@@ -36,6 +36,7 @@
 		273834FD679594F0EFD222D3 /* Manymux.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE76CB262FB7EA0605C99EB /* Manymux.swift */; };
 		2A1F550459F9CB87B53E2A44 /* Sidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37BBE6200C798B149C81A349 /* Sidebar.swift */; };
 		2A2EBF9E28BA7866D10E4FAB /* FilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84694A6364E84BA9ACFD2E2B /* FilesView.swift */; };
+		D1A9E0C4F2B347A8B6C20428 /* ReceivedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A9E0C4F2B347A8B6C10428 /* ReceivedFiles.swift */; };
 		2BA4BFB56BFFDCDE69626339 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4B240045A63A4ACF76F2A19 /* SettingsScreen.swift */; };
 		2DD2565AA79A7249D6DAD7BA /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = E016E05FBF8DE467C1BC1F30 /* SwiftTerm */; };
 		31F3F13EE8608AD5117FAEC7 /* QRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68B7189D418370DCE2A29810 /* QRScanner.swift */; };
@@ -256,6 +257,7 @@
 		775D2BD71278DE9B66655A0C /* EtLink */ = {isa = PBXFileReference; lastKnownFileType = folder; name = EtLink; path = ../Vendor/etd/apple/EtLink; sourceTree = SOURCE_ROOT; };
 		7822CB1BC190CADBE6753CDF /* AgentsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentsViews.swift; sourceTree = "<group>"; };
 		84694A6364E84BA9ACFD2E2B /* FilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesView.swift; sourceTree = "<group>"; };
+		D1A9E0C4F2B347A8B6C10428 /* ReceivedFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceivedFiles.swift; sourceTree = "<group>"; };
 		897E5EE0F90FB3B7D643E059 /* SharedFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedFiles.swift; sourceTree = "<group>"; };
 		89DB0886F532D6DAE2B499B3 /* MainWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindow.swift; sourceTree = "<group>"; };
 		8EBFAF160549603DEED7B609 /* AgentProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentProfiles.swift; sourceTree = "<group>"; };
@@ -482,6 +484,7 @@
 				23D00D38126433369DDB5E17 /* Copilot.swift */,
 				EE328D04440F47561CB04404 /* ETApp.swift */,
 				84694A6364E84BA9ACFD2E2B /* FilesView.swift */,
+				D1A9E0C4F2B347A8B6C10428 /* ReceivedFiles.swift */,
 				1BDEB76E833EBCEE1AF2CA67 /* HomeView.swift */,
 				FFCBF94AC41590A9B15E7FAA /* KeyRow.swift */,
 				A83B3623C9F253CE5DC2EA5E /* LanProxy.swift */,
@@ -876,6 +879,7 @@
 				F8F1BACDD89A3936FDBA3DCA /* ETApp.swift in Sources */,
 				6D483EE6FF38DA6FA6F954BD /* EtLinkTurns.swift in Sources */,
 				2A2EBF9E28BA7866D10E4FAB /* FilesView.swift in Sources */,
+				D1A9E0C4F2B347A8B6C20428 /* ReceivedFiles.swift in Sources */,
 				637818DBA4E3470C7B5F81C9 /* HomeSnapshotStore.swift in Sources */,
 				ACBFDDE3C07AA275E0AE234B /* HomeView.swift in Sources */,
 				58F3229B35D71250C678BC3D /* Iroh.swift in Sources */,

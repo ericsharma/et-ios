@@ -20,11 +20,15 @@ public enum AppRoute: Hashable, Sendable {
     case logbook(machine: String, session: String)
     /// An `et://pair?t=…` link, as it came: pairing reads it.
     case pair(URL)
+    /// A file that waits on `machine` for this device (etd's `Inbox`): Files
+    /// fetches it. `file` is its hash, 64 hex digits in lower case.
+    case file(machine: String, file: String)
 
     /// `et://home`, `et://board`, `et://board/task/12`, `et://board/changes/12`, `et://board/confirm/3`,
-    /// `et://session?machine=…&session=…`, `et://logbook?machine=…&session=…`
-    /// and `et://pair…`. Nil for anything else: another scheme, an id that is
-    /// not a number, a name with `/` (but a managed session's) or `..` in it.
+    /// `et://session?machine=…&session=…`, `et://logbook?machine=…&session=…`,
+    /// `et://file?machine=…&file=…` and `et://pair…`. Nil for anything else:
+    /// another scheme, an id that is not a number, a name with `/` (but a
+    /// managed session's) or `..` in it, a file that is no hash.
     public init?(url: URL) {
         guard url.scheme?.lowercased() == "et",
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
@@ -53,14 +57,28 @@ public enum AppRoute: Hashable, Sendable {
         case "session" where path.isEmpty, "logbook" where path.isEmpty:
             guard let (machine, session) = Self.names(parts.queryItems ?? []) else { return nil }
             self = host == "session" ? .session(machine: machine, session: session) : .logbook(machine: machine, session: session)
+        case "file" where path.isEmpty:
+            let items = parts.queryItems ?? []
+            let machines = items.filter { $0.name == "machine" }.compactMap(\.value)
+            let files = items.filter { $0.name == "file" }.compactMap(\.value)
+            guard machines.count == 1, files.count == 1, Self.isName(machines[0]),
+                  let file = Self.fileHash(files[0]) else { return nil }
+            self = .file(machine: machines[0], file: file)
         default:
             return nil
         }
     }
 
     /// What a tapped push names (et-notify): a Board push opens its Confirm,
-    /// else its task, else the Board; any other its session. Nil: no place.
+    /// else its task, else the Board; a file push (`kind` `file`) its file;
+    /// any other its session. Nil: no place.
     public init?(push info: [AnyHashable: Any]) {
+        if info["kind"] as? String == "file" {
+            guard let machine = info["machine"] as? String, Self.isName(machine),
+                  let file = (info["file"] as? String).flatMap(Self.fileHash) else { return nil }
+            self = .file(machine: machine, file: file)
+            return
+        }
         if info["kind"] as? String == "board" {
             if let id = Self.id(info["confirm"]) {
                 self = .boardConfirm(id)
@@ -87,6 +105,12 @@ public enum AppRoute: Hashable, Sendable {
         case .session(let machine, let session): return Self.make("session", machine: machine, session: session)
         case .logbook(let machine, let session): return Self.make("logbook", machine: machine, session: session)
         case .pair(let url): return url
+        case .file(let machine, let file):
+            var parts = URLComponents()
+            parts.scheme = "et"
+            parts.host = "file"
+            parts.queryItems = [URLQueryItem(name: "machine", value: machine), URLQueryItem(name: "file", value: file)]
+            return parts.url ?? URL(string: "et://home")!
         }
     }
 
@@ -138,6 +162,14 @@ public enum AppRoute: Hashable, Sendable {
     /// managed one's ("managed/" and 8 hex digits, plans/012). Opening it
     /// shows what is there; it never starts anything.
     public static func isSessionName(_ name: String) -> Bool { isName(name) || Live.isManaged(name) }
+
+    /// An iroh-blobs hash in hex (etd's `InboxItem.hash`, a push's `file`),
+    /// in lower case; nil for anything else.
+    public static func fileHash(_ text: String) -> String? {
+        let hex = text.lowercased()
+        guard hex.utf8.count == 64, hex.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return hex
+    }
 
     /// `machine` and `session`, each once.
     private static func names(_ items: [URLQueryItem]) -> (String, String)? {

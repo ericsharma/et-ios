@@ -102,6 +102,12 @@ final class IrohLink: @unchecked Sendable {
         }
     }
 
+    /// This device's endpoint id, once the endpoint has started. A file push
+    /// goes to the device record that has it (`endpoint_id`, etd 0.0.53).
+    func endpointId() async throws -> String {
+        try await started().endpointId()
+    }
+
     func connect(endpointId: String, relayURL: String?) async throws -> IrohHost {
         let link = try await started()
         do {
@@ -346,6 +352,28 @@ final class IrohHost: @unchecked Sendable {
 
     func unshareFile(_ path: String) async throws {
         try await mapped { try await host.unshareFile(path: path) }
+    }
+
+    // MARK: - Files for this device (etd's Inbox, 0.0.53)
+
+    /// The files that wait on this machine for this device, newest first.
+    /// An etd before 0.0.53 answers an error.
+    func inbox() async throws -> [InboxEntry] {
+        try await mapped { try await host.inbox() }.map(InboxEntry.init)
+    }
+
+    /// Copies an inbox entry into the local folder `into` (as
+    /// `<hash16>/<name>`); returns its local path. It waits on the machine
+    /// until `done`.
+    func fetchInbox(_ entry: InboxEntry, into folder: String,
+                    progress: @escaping @Sendable (UInt64, UInt64) -> Void) async throws -> String {
+        try await mapped { try await host.fetchInbox(item: entry.item, into: folder, progress: ProgressRelay(progress)) }
+    }
+
+    /// This device has the file `hash`, or does not want it: the machine
+    /// forgets it. Also when it is gone there already.
+    func done(hash: String) async throws {
+        try await mapped { try await host.done(hash: hash) }
     }
 
     // MARK: - LAN pages (PLAN-lan L4)
@@ -877,6 +905,20 @@ struct SharedItem: Sendable, Hashable, Identifiable {
     /// The session it was typed into, if any.
     var session: String?
     var id: String { machine + ":" + path }
+}
+
+extension InboxEntry {
+    /// EtLink's `InboxItem`; `sent` is Unix seconds there.
+    init(_ item: InboxItem) {
+        self.init(hash: item.hash, machine: item.machine, name: item.name, size: item.size, isDir: item.isDir,
+                  sent: Date(timeIntervalSince1970: TimeInterval(item.sent)))
+    }
+
+    /// Back, for `fetchInbox`.
+    var item: InboxItem {
+        InboxItem(hash: hash, machine: machine, name: name, size: size, isDir: isDir,
+                  sent: UInt64(max(0, sent.timeIntervalSince1970.rounded())))
+    }
 }
 
 /// EtLink's `Delivered`: the top-level paths in ~/etd-downloads on the
