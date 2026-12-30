@@ -46,6 +46,8 @@ scripts/build-link.sh       # builds EtLink from Vendor/etd
 open App/ET.xcodeproj       # targets: ET (iOS), ET-mac
 ```
 
+The first build fetches Sparkle (E.T. for Mac's updates, a SwiftPM package) from GitHub. On a headless Mac pass `-packageAuthorizationProvider netrc` to `xcodebuild`, as the scripts do: else a keychain prompt that nobody answers stops its download.
+
 Checks: `scripts/check all`, or one name of `scripts/check list` ([docs/CHECKS.md](docs/CHECKS.md)): what each covers, what it needs, and what it leaves out.
 
 Changing E.T.: [AGENTS.md](AGENTS.md), for people and agents.

@@ -127,9 +127,11 @@ if rs:
 }
 
 # xcodebuild for a check: no signing identity, no provisioning, logs in
-# .build-checks. Prints the errors when it fails.
+# .build-checks. Prints the errors when it fails. Package downloads (Sparkle's
+# binary) look for credentials in netrc, not the keychain: a keychain prompt
+# nobody answers on a headless Mac hangs the build (Board #430).
 XCODEBUILD_COMMON=(-project App/ET.xcodeproj -clonedSourcePackagesDirPath .spm
-  -skipPackagePluginValidation -skipMacroValidation)
+  -skipPackagePluginValidation -skipMacroValidation -packageAuthorizationProvider netrc)
 
 # arm64 only: EtLinkFFI has no x86_64 simulator slice.
 build_ios_sim() {

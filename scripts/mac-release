@@ -93,6 +93,7 @@ echo "Building $BUILD ($COMMIT)…"
 xcodebuild -project App/ET.xcodeproj -scheme ET-mac -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath .build-mac/release-dd \
   -clonedSourcePackagesDirPath .spm -skipPackagePluginValidation -skipMacroValidation \
+  -packageAuthorizationProvider netrc \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$IDENTITY" DEVELOPMENT_TEAM="$ASC_TEAM_ID" \
   OTHER_CODE_SIGN_FLAGS="--timestamp" CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
   CURRENT_PROJECT_VERSION="$BUILD" ET_GIT_COMMIT="$COMMIT" build > "$OUT/build.log" 2>&1 \
@@ -129,6 +130,32 @@ spctl -a -vv "$APP"
 rm "$OUT/notarize.zip"
 ditto -c -k --keepParent "$APP" "$ZIP"
 echo "OK: $ZIP (commit $COMMIT)"
+
+# Sparkle (plans/007): an appcast with this zip's EdDSA signature, only when
+# the build names its feed and the private key is on this Mac, never in git:
+# a file (generate_keys -x; ET_SPARKLE_KEY_FILE, default
+# ~/.config/et/sparkle-ed25519) or the login keychain (generate_keys). Where
+# the appcast and the zip are served is the owner's (ET_SPARKLE_DOWNLOAD_PREFIX:
+# the https folder of the zip); this only writes them to $OUT/appcast.
+SPARKLE_BIN=.spm/artifacts/sparkle/Sparkle/bin
+SPARKLE_KEY=${ET_SPARKLE_KEY_FILE:-$HOME/.config/et/sparkle-ed25519}
+FEED=$(/usr/libexec/PlistBuddy -c "Print SUFeedURL" "$APP/Contents/Info.plist" 2>/dev/null || true)
+if [ -z "$FEED" ]; then
+  echo "Sparkle: this build names no appcast (ET_SPARKLE_FEED_URL in App/project.yml); none written."
+elif [ ! -x "$SPARKLE_BIN/generate_appcast" ]; then
+  echo "Sparkle: no $SPARKLE_BIN/generate_appcast (the package's tools); no appcast written."
+elif [ ! -f "$SPARKLE_KEY" ] && ! "$SPARKLE_BIN/generate_keys" -p >/dev/null 2>&1; then
+  echo "Sparkle: no private key on this Mac ($SPARKLE_KEY or the keychain); the appcast is not signed or written."
+elif [ -z "${ET_SPARKLE_DOWNLOAD_PREFIX:-}" ]; then
+  echo "Sparkle: ET_SPARKLE_DOWNLOAD_PREFIX (where the zip will be served) is not set; no appcast written."
+else
+  rm -rf "$OUT/appcast" && mkdir -p "$OUT/appcast"
+  cp "$ZIP" "$OUT/appcast/"
+  KEY_ARGS=()
+  [ -f "$SPARKLE_KEY" ] && KEY_ARGS=(--ed-key-file "$SPARKLE_KEY")
+  "$SPARKLE_BIN/generate_appcast" ${KEY_ARGS[@]+"${KEY_ARGS[@]}"} --download-url-prefix "$ET_SPARKLE_DOWNLOAD_PREFIX" "$OUT/appcast"
+  echo "Sparkle: signed $OUT/appcast/appcast.xml for $FEED. Upload it and the zip there; this script does not."
+fi
 if [ "${1:-}" = "--publish" ]; then
   publish "$ZIP"
 fi

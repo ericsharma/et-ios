@@ -157,6 +157,10 @@ Hold ⌘ anywhere to see the list. In a terminal, every other key, including Ctr
 
 The sidebar is Home: what waits for you, with **Yes** and **Reply**, then who works, who finished, and what you have seen. Under that are the quiet sessions and the files. The ▤ button shows the list by machine. Drop files on a session or on a machine's name to send them there.
 
+As on the iPhone, the sidebar has **N Board tasks for you** (it opens the Board) and **N closed sessions** with **Restore**: what the hub's 15-minute checkpoint has that no longer runs. **Restore** starts those again and leaves running ones alone; **Hide** (in the row, or by right-click) stops offering them.
+
+Right-click a session → **Open View Only** for a window that only watches: the terminal attaches read-only, the page answers nothing, and the bar at the bottom says *View only*. Nothing you type, paste, drop or click there reaches the session. **Open to Type** opens it in a normal window.
+
 An agent opens as a page. The button beside **+** changes to its terminal and back, and E.T. remembers that for this session. On a page, **Return** sends, **⇧Return** makes a new line, and **Esc** stops the agent.
 
 **+** (⌘T) starts an agent: type what it must do, or say it (⇧⌘D), click the project, press **Return**. If you close the sheet, that window keeps the words until an agent starts with them. ⇧⌘T is for the rest: a shell, a command, or another folder.
@@ -167,6 +171,10 @@ The bell in the menu bar counts what waits for you. Click it for the same cards 
 
 
 **Settings → Network** lists every member with how this Mac reaches it (direct, through a relay, or not connected) and its relays. **Revoke…** removes a member everywhere: its connections close within seconds, and it comes back only with a new invite. It runs `etd revoke` here, since this Mac holds the network key; this Mac and this app have no Revoke. The iPhone's **⋯ → Settings → Network** shows the same paths and relays, without Revoke.
+
+**Settings → Dictation** is the iPhone's list of names that dictation spells right (with what you say for each), what was found on your machines, and a box to try a correction. After you fix a dictated name in a reply or a new agent's prompt, **Learn heard → name** chips save it.
+
+**Settings → About → Check for Updates…** works once the build names its update feed and key (Sparkle); until then it says *Updates are not set up in this build*, and nothing checks.
 
 | Keys | Action |
 | --- | --- |

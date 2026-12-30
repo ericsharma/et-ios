@@ -13,6 +13,11 @@ packages:
   # Vendored without its build plugin (Vendor/SwiftTerm/PATCHES.md).
   SwiftTerm:
     path: ../Vendor/SwiftTerm
+  # E.T. for Mac's updates (plans/007). No updater runs until the build names
+  # its appcast and public key (ET_SPARKLE_FEED_URL, ET_SPARKLE_PUBLIC_KEY).
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.0
 settings:
   base:
     DEVELOPMENT_TEAM: 9MY2559FS4
@@ -161,6 +166,7 @@ targets:
       - package: EtLink
       - package: ETCore
         product: ETOnboarding
+      - package: Sparkle
     # etd + etd-ssh (cargo, from Vendor/etd) and the login item's plist.
     postCompileScripts:
       - name: Bundle etd
@@ -174,6 +180,9 @@ targets:
         CFBundleShortVersionString: "0.1"
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ETGitCommit: $(ET_GIT_COMMIT)
+        # Sparkle: empty until the owner names the appcast and makes the key.
+        SUFeedURL: $(ET_SPARKLE_FEED_URL)
+        SUPublicEDKey: $(ET_SPARKLE_PUBLIC_KEY)
         LSApplicationCategoryType: public.app-category.developer-tools
         NSMicrophoneUsageDescription: E.T. uses the microphone when you click Dictate to speak text into the terminal.
         NSSpeechRecognitionUsageDescription: E.T. turns your dictation into text on this Mac. Audio never leaves the Mac.
@@ -223,5 +232,9 @@ targets:
         ARCHS: arm64
         CURRENT_PROJECT_VERSION: "1"
         ET_GIT_COMMIT: dev
+        # The appcast (https, a domain of the owner's) and the EdDSA public
+        # key from Sparkle's generate_keys. Both empty: no updates (plans/007).
+        ET_SPARKLE_FEED_URL: ""
+        ET_SPARKLE_PUBLIC_KEY: ""
         MARKETING_VERSION: "0.1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

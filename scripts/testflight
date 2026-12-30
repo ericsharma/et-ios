@@ -28,7 +28,7 @@ echo "Archiving build $BUILD…"
 xcodebuild -project ET.xcodeproj -scheme ET -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
   -derivedDataPath ../.build-app -clonedSourcePackagesDirPath ../.spm \
-  -skipPackagePluginValidation -skipMacroValidation $AUTH \
+  -skipPackagePluginValidation -skipMacroValidation -packageAuthorizationProvider netrc $AUTH \
   CURRENT_PROJECT_VERSION="$BUILD" ET_GIT_COMMIT="$COMMIT" archive > ../.build-app/archive.log 2>&1 \
   || { grep -E 'error:' ../.build-app/archive.log | sort -u; exit 1; }
 release_checkout

@@ -27,6 +27,9 @@ struct ETMacApp: App {
         _logbook = State(initialValue: logbook)
         let agents = Agents(hosts: { fleet.directHosts() }, log: { fleet.log.add($0) })
         _agents = State(initialValue: agents)
+        // Sparkle checks on its own schedule, once this build names its
+        // appcast and key; until then nothing starts.
+        _ = Updates.shared
         #if DEBUG
         DebugHooks.logbook = logbook
         DebugHooks.agents = agents

@@ -194,6 +194,7 @@ struct AboutSettings: View {
             Text("E.T. for Mac").font(.title2.bold())
             Text(AppInfo.buildLabel).font(.caption.monospaced()).textSelection(.enabled)
             Text("Your manymux sessions on every machine, over etd.").foregroundStyle(.secondary)
+            UpdatesRow().padding(.top, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
