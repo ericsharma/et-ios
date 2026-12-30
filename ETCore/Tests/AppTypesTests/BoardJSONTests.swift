@@ -109,6 +109,24 @@ import Testing
         #expect(reply.opened == ["hub/task-7": 1_766_650_003])
     }
 
+    /// A task that waits for a date, and one that came back (Board #450):
+    /// the one in `later`, out of For you; the other first there.
+    @Test func laterAndBack() throws {
+        let reply = try reply("overview")
+        let later = try #require(reply.later?.first)
+        #expect(later.id == 23 && later.status.state == "blocked" && later.status.why == "uploads need it from April")
+        #expect(later.waitsUntil == 1_801_490_400)
+        #expect(reply.forYou?.contains { $0.id == 23 } == false)
+        #expect(reply.forYou?.first?.back == 1_766_650_030)
+        #expect(reply.forYou?.first?.waitsUntil == nil)
+        // A date counts only while the task is blocked.
+        var opened = later
+        opened.status.state = "open"
+        #expect(opened.waitsUntil == nil)
+        let json = BoardOp.change(23, .later(why: "", until: 1_801_490_400)).json
+        #expect(json.contains(#""do":"later""#) && json.contains(#""until":1801490400"#))
+    }
+
     /// etd's `NewTask`: project and needs only when given.
     @Test func addOp() throws {
         let plain = try JSONSerialization.jsonObject(with: Data(BoardOp.add(title: "T", body: "", forWho: "anyone").json.utf8)) as? NSDictionary

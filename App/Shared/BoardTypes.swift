@@ -99,11 +99,22 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     /// An agent's question to you: the answers to tap (Board #447). Nil: none,
     /// or an older etd, which has them as lines of `body` only.
     var choices: [String]? = nil
+    /// While it is blocked: when etd opens it again (Unix seconds, UTC;
+    /// Board #450). Nil: never, or an etd up to 0.0.52.
+    var later: UInt64? = nil
+    /// When it came back from `later`, until its next change.
+    var back: UInt64? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs, parent, shell, reviewed
-        case delivery, accepted, after, budget, choices
+        case delivery, accepted, after, budget, choices, later, back
         case forWho = "for"
+    }
+
+    /// When it comes back, while it waits for a date (Board #450).
+    var waitsUntil: UInt64? {
+        guard status.state == "blocked", let later, later > 0 else { return nil }
+        return later
     }
 
     /// The task has work that `changes` can show: its branch, or the commit
@@ -936,12 +947,14 @@ struct BoardReply: Decodable, Sendable {
     var repos: [BoardRepo]?
     // changes
     var changes: BoardChanges? = nil
+    // overview: the tasks that wait for a date, soonest first (Board #450)
+    var later: [BoardTask]? = nil
     // shot (etd Board #449): `png` or `jpeg`, and the bytes in base64
     var kind: String? = nil
     var data: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, with, repos, changes, kind, data
+        case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, with, repos, changes, kind, data, later
         case review, autopilot, on, machines, approvals, next, confirms, children, opened, model
         case nextWhy = "next_why"
         case forYou = "for_you"
@@ -1068,6 +1081,9 @@ enum BoardChange: Sendable {
     case revise(String, tip: String?)
     case auto(Bool)
     case priority(Bool)
+    /// Blocked until `until` (Unix seconds), then open again (Board #450).
+    /// A Board up to etd 0.0.52 refuses it.
+    case later(why: String, until: UInt64)
 
     var json: [String: Any] {
         switch self {
@@ -1080,6 +1096,7 @@ enum BoardChange: Sendable {
         case .revise(let text, let tip): Self.with(tip, ["do": "revise", "text": text])
         case .auto(let on): ["do": "auto", "on": on]
         case .priority(let on): ["do": "priority", "on": on]
+        case .later(let why, let until): ["do": "later", "why": why, "until": until]
         }
     }
 
