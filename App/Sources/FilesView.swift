@@ -5,20 +5,27 @@ import SwiftUI
 /// ⋯ → Files (PLAN-files §4.7): every file sent to any machine, newest
 /// first. Tap for Quick Look; the menu types it into a session, sends it on,
 /// copies its path or deletes it. Above them, what the share sheet left
-/// for the app to send, with Retry and Discard (plans/006).
+/// for the app to send, with Retry and Discard, and what agents sent to
+/// this device (plans/006).
 struct FilesView: View {
     let session: SessionController
+    /// A pushed file to fetch and show.
+    var opening: ReceivedRequest?
     @State private var files: SharedFiles
+    @State private var received: ReceivedFiles
     @State private var picking: SharedFilePick?
 
-    init(session: SessionController) {
+    init(session: SessionController, opening: ReceivedRequest? = nil) {
         self.session = session
+        self.opening = opening
         _files = State(initialValue: SharedFiles(hosts: { session.directHosts() }, log: { session.log.add($0) }))
+        _received = State(initialValue: ReceivedFiles(hosts: { session.directHosts() }, log: { session.log.add($0) }))
     }
 
     var body: some View {
         List {
             outbox
+            ReceivedSection(received: received)
             if files.items.isEmpty {
                 Text(files.loading ? "Loading…" : "No files yet. Send one with the paperclip, or from the share sheet.")
                     .foregroundStyle(.secondary)
@@ -51,14 +58,20 @@ struct FilesView: View {
                 if files.loading { ProgressView() }
             }
         }
-        .refreshable { files.reload() }
-        .quickLookPreview(Binding(get: { files.preview }, set: { files.preview = $0 }))
+        .refreshable {
+            files.reload()
+            received.reload()
+        }
+        .quickLookPreview(Binding(get: { received.preview ?? files.preview }, set: {
+            files.preview = $0
+            received.preview = $0
+        }))
         .sheet(item: $picking) { pick in
             SharedFilePicker(pick: pick, files: files, machines: session.machines)
                 .environment(\.rankedSessions, session.feed.picks)
         }
         .overlay(alignment: .bottom) {
-            if let notice = files.notice {
+            if let notice = received.notice ?? files.notice {
                 Text(notice)
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 16).padding(.vertical, 10)
@@ -67,6 +80,7 @@ struct FilesView: View {
                     .task(id: notice) {
                         try? await Task.sleep(for: .seconds(3))
                         if files.notice == notice { files.notice = nil }
+                        if received.notice == notice { received.notice = nil }
                     }
             }
         }
@@ -74,6 +88,12 @@ struct FilesView: View {
             files.reload()
             session.reloadOutbox()
         }
+        .onChange(of: opening, initial: true) { _, request in
+            if let request { received.opening = request }
+            received.reload()
+        }
+        // A push can open Files before its machine is connected.
+        .onChange(of: session.machines.map(\.name)) { received.reload() }
     }
 
     /// The share extension's outbox: each job, its state, Retry, Discard.

@@ -13,6 +13,7 @@ import Testing
             .session(machine: "trigkey", session: "my agent"),
             .session(machine: "trigkey", session: "a&b=c+d%e?f#g"),
             .logbook(machine: "Erics-MacBook-Air", session: "café ☕"),
+            .file(machine: "trigkey", file: hash),
         ]
         for route in routes {
             #expect(AppRoute(url: route.url) == route, "\(route.url)")
@@ -84,6 +85,36 @@ import Testing
         #expect(AppRoute(push: ["manymux": mm, "ask": "q1"]) == .session(machine: "trigkey", session: "task-308"))
         #expect(AppRoute(push: ["manymux": ["machine": "trigkey", "session": "../x"]]) == nil)
         #expect(AppRoute(push: ["server": "x"]) == nil)
+    }
+
+    let hash = String(repeating: "0123456789abcdef", count: 4)
+
+    /// et-notify's push for `etd send <path> <device>` (nixos-config).
+    @Test func aFilePushNamesItsFile() {
+        #expect(AppRoute(push: ["kind": "file", "machine": "trigkey", "file": hash, "server": "x"]) == .file(machine: "trigkey", file: hash))
+        #expect(AppRoute(push: ["kind": "file", "machine": "trigkey", "file": hash.uppercased()]) == .file(machine: "trigkey", file: hash))
+        // A file push never falls back to a session it also names.
+        let mm: [String: Any] = ["machine": "trigkey", "session": "task-308"]
+        for info: [AnyHashable: Any] in [
+            ["kind": "file", "machine": "trigkey", "manymux": mm],
+            ["kind": "file", "machine": "trigkey", "file": String(hash.dropLast()), "manymux": mm],
+            ["kind": "file", "machine": "trigkey", "file": hash + "0"],
+            ["kind": "file", "machine": "trigkey", "file": String(hash.dropLast()) + "g"],
+            ["kind": "file", "machine": "../x", "file": hash],
+            ["kind": "file", "file": hash],
+            ["kind": "file", "machine": "trigkey", "file": 12],
+        ] {
+            #expect(AppRoute(push: info) == nil, "\(info)")
+        }
+    }
+
+    @Test func aFileLink() {
+        #expect(AppRoute.file(machine: "trigkey", file: hash).url.absoluteString == "et://file?machine=trigkey&file=\(hash)")
+        for link in ["et://file?machine=trigkey", "et://file?file=\(hash)", "et://file?machine=a&file=\(hash)&file=\(hash)",
+                     "et://file?machine=..&file=\(hash)", "et://file?machine=a&file=\(hash.dropLast())", "et://file/x?machine=a&file=\(hash)",
+                     "et://file?machine=a&file=%20\(hash)"] {
+            #expect(route(link) == nil, "\(link)")
+        }
     }
 
     @Test func idsFromJSON() throws {

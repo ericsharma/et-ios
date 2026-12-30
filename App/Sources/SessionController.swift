@@ -634,15 +634,18 @@ final class SessionController {
 
     /// Writes this phone's push token to ~/.config/et/devices on the server,
     /// where et-notify reads it, with the Live Activity push-to-start token
-    /// when there is one (PLAN-board §6.1). Runs after each attach, and when
-    /// the Live Activity token changes (`activityTokenChanged`).
+    /// when there is one (PLAN-board §6.1), and this device's iroh endpoint
+    /// id: a file for it (etd 0.0.53, `NotifyFile`) is pushed to the record
+    /// that has it. Runs after each attach, and when the Live Activity token
+    /// changes (`activityTokenChanged`).
     private func registerPushToken() async {
         guard let connection, let token = Push.shared.token else { return }
         let id = UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
         let activityToken = LiveActivities.shared.token
         // JSON, then one shell word: a quote or backslash in the name stays text (plans/007).
         let json = DeviceRecord.json(token: token, environment: Push.environment, bundle: "xyz.ericsharma.et",
-                                     server: server.id.uuidString, name: UIDevice.current.name, activityToken: activityToken)
+                                     server: server.id.uuidString, name: UIDevice.current.name, activityToken: activityToken,
+                                     endpointId: try? await IrohLink.shared.endpointId())
         let command = DeviceRecord.command(id: id, json: json)
         do {
             let result = try await connection.run(command)
