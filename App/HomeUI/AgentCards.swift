@@ -310,22 +310,32 @@ struct QuestionCard: View {
 
     var body: some View {
         let choices = BoardQuestion.ordered(task.choices ?? [])
-        let text = BoardQuestion.text(task.body ?? "", choices: task.choices ?? [])
+        let text = task.askText
         VStack(alignment: .leading, spacing: 10) {
             CardHead(title: "Question from \(task.agent ?? task.by)", age: boardAgo(task.created))
             Text(task.title).font(.headline).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
             if !text.isEmpty {
                 Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
             }
-            ChoiceButtons(choices: choices, label: BoardQuestion.label, main: { BoardQuestion.recommended(choices[$0]) }) { i in
-                send(choices[i])
-            } trailing: {
-                Button("Reply") { open(.boardTask(task.id)) }
-                    .buttonStyle(.borderless).font(.footnote)
-                    .accessibilityHint("Opens the task, to answer in other words")
+            if let questions = task.questions, !questions.isEmpty {
+                // Several at once (Board #455): a row for each, then Send.
+                QuestionsForm(questions: questions) { send($0) } trailing: { reply }
+                    .disabled(sending)
+            } else {
+                ChoiceButtons(choices: choices, label: BoardQuestion.label, main: { BoardQuestion.recommended(choices[$0]) }) { i in
+                    send(choices[i])
+                } trailing: {
+                    reply
+                }
+                .disabled(sending)
             }
-            .disabled(sending)
         }
+    }
+
+    private var reply: some View {
+        Button("Reply") { open(.boardTask(task.id)) }
+            .buttonStyle(.borderless).font(.footnote)
+            .accessibilityHint("Opens the task, to answer in other words")
     }
 
     private func send(_ choice: String) {
@@ -344,6 +354,8 @@ struct ChoiceButtons<Trailing: View>: View {
     var label: (String) -> String = { $0 }
     /// Bold: the agent's first, or the one it recommends.
     var main: (Int) -> Bool = { $0 == 0 }
+    /// Filled: the one picked, of one of several questions (Board #455).
+    var selected: (Int) -> Bool = { _ in false }
     let answer: (Int) -> Void
     @ViewBuilder let trailing: () -> Trailing
 
@@ -352,17 +364,70 @@ struct ChoiceButtons<Trailing: View>: View {
         let layout = wide ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
             ForEach(Array(choices.enumerated()), id: \.offset) { i, choice in
-                Button {
-                    answer(i)
-                } label: {
-                    Text(label(choice)).fontWeight(main(i) ? .semibold : .regular)
-                        .frame(maxWidth: wide ? .infinity : CardButton.widest, minHeight: CardButton.height)
-                }
-                .buttonStyle(.bordered)
-                .tint(.orange)
-                .accessibilityLabel("Answer: \(label(choice))")
+                button(i, choice, wide: wide)
             }
             trailing()
+        }
+    }
+
+    @ViewBuilder private func button(_ i: Int, _ choice: String, wide: Bool) -> some View {
+        let tap = Button {
+            answer(i)
+        } label: {
+            Text(label(choice)).fontWeight(main(i) ? .semibold : .regular)
+                .frame(maxWidth: wide ? .infinity : CardButton.widest, minHeight: CardButton.height)
+        }
+        .tint(.orange)
+        .accessibilityLabel("Answer: \(label(choice))")
+        if selected(i) {
+            tap.buttonStyle(.borderedProminent).accessibilityAddTraits(.isSelected)
+        } else {
+            tap.buttonStyle(.bordered)
+        }
+    }
+}
+
+/// Several questions on one card (Board #455): a row of choices for each,
+/// a tap picks one, and Send answers all of them in one note once each has
+/// one. Nothing is ever picked for the owner.
+struct QuestionsForm<Trailing: View>: View {
+    let questions: [BoardAsk]
+    let send: (String) -> Void
+    @ViewBuilder let trailing: () -> Trailing
+    @State private var picked: [Int: String] = [:]
+
+    var body: some View {
+        let answer = BoardQuestion.answer(questions.map(\.text), picked: questions.indices.map { picked[$0] })
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(Array(questions.enumerated()), id: \.offset) { n, question in
+                let choices = BoardQuestion.ordered(question.choices)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(n + 1). \(question.text)").font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    ChoiceButtons(choices: choices, label: BoardQuestion.label, main: { BoardQuestion.recommended(choices[$0]) },
+                                  selected: { picked[n] == choices[$0] }) { i in
+                        picked[n] = choices[i]
+                    } trailing: {
+                        EmptyView()
+                    }
+                }
+            }
+            HStack(spacing: 12) {
+                Button {
+                    if let answer { send(answer) }
+                } label: {
+                    Text("Send").fontWeight(.semibold).frame(minWidth: 80, minHeight: CardButton.height)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+                .disabled(answer == nil)
+                if answer == nil {
+                    let left = questions.count - picked.count
+                    Text(left == 1 ? "1 question left" : "\(left) questions left").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                trailing()
+            }
         }
     }
 }

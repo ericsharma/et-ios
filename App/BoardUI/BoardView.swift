@@ -873,7 +873,17 @@ enum KeptReply {
 
 extension BoardTask {
     /// An agent's question with choices to tap (Board #447).
-    var asks: Bool { BoardQuestion.asks(forWho: forWho, state: status.state, choices: choices) }
+    var asks: Bool {
+        BoardQuestion.asks(forWho: forWho, state: status.state, choices: choices)
+            || BoardQuestion.asks(forWho: forWho, state: status.state, questions: questions?.count ?? 0)
+    }
+
+    /// The text without the lines that etd adds for an older app.
+    var askText: String {
+        let body = body ?? ""
+        if let questions, !questions.isEmpty { return BoardQuestion.text(body, questions: questions.map { ($0.text, $0.choices) }) }
+        return BoardQuestion.text(body, choices: choices ?? [])
+    }
 }
 
 /// An agent's question: its choices, under its row and on its page. A tap is
@@ -886,20 +896,34 @@ private struct BoardChoices: View {
     @State private var sending = false
 
     var body: some View {
-        let choices = BoardQuestion.ordered(task.choices ?? [])
-        ChoiceButtons(choices: choices, label: BoardQuestion.label, main: { BoardQuestion.recommended(choices[$0]) }) { i in
-            sending = true
-            Task {
-                if await board.change(task.id, .done(note: choices[i])) {
-                    board.notice = "Answered #\(task.id): \(BoardQuestion.label(choices[i]))"
-                }
-                await answered()
-                sending = false
+        if let questions = task.questions, !questions.isEmpty {
+            // Several at once (Board #455): Send answers them all.
+            QuestionsForm(questions: questions) { answer in
+                send(answer, said: "Answered #\(task.id)")
+            } trailing: {
+                EmptyView()
             }
-        } trailing: {
-            EmptyView()
+            .disabled(sending)
+        } else {
+            let choices = BoardQuestion.ordered(task.choices ?? [])
+            ChoiceButtons(choices: choices, label: BoardQuestion.label, main: { BoardQuestion.recommended(choices[$0]) }) { i in
+                send(choices[i], said: "Answered #\(task.id): \(BoardQuestion.label(choices[i]))")
+            } trailing: {
+                EmptyView()
+            }
+            .disabled(sending)
         }
-        .disabled(sending)
+    }
+
+    private func send(_ note: String, said: String) {
+        sending = true
+        Task {
+            if await board.change(task.id, .done(note: note)) {
+                board.notice = said
+            }
+            await answered()
+            sending = false
+        }
     }
 }
 
@@ -948,8 +972,8 @@ private struct TaskPage: View {
                     if let by = task.status.by, let agent = AppRoute.agent(by) {
                         agentMenu(by, machine: agent.machine, session: agent.session, live: !task.status.closed)
                     }
-                    if let body = task.body.map({ BoardQuestion.text($0, choices: task.choices ?? []) }), !body.isEmpty {
-                        BoardText(text: body)
+                    if !task.askText.isEmpty {
+                        BoardText(text: task.askText)
                     }
                     if task.asks {
                         BoardChoices(task: task, board: board) { await load() }
