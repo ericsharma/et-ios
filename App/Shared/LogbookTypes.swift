@@ -171,6 +171,21 @@ struct LogbookReport: Codable, Equatable, Sendable {
     }
 }
 
+extension LogbookReport {
+    /// The project a session ("machine/sessionId") is in; nil: in none.
+    func projectID(of session: String) -> String? {
+        projects.first { $0.sessions.contains { $0.key == session } }?.id
+    }
+
+    /// The sessions the edit sheet offers (plans/009): every one the
+    /// Logbook knows, live and archived, in its order; then the report's
+    /// that it does not list. Each once.
+    func editable(known: [String]) -> [String] {
+        var seen = Set<String>()
+        return (known + projects.flatMap { $0.sessions.map(\.key) } + unassigned).filter { seen.insert($0).inserted }
+    }
+}
+
 /// One transcript in the Overview (PLAN-logbook-v2 §4.5): what it does,
 /// the last thing asked and said. Fields are optional: etd may add some.
 struct LogbookOverviewEntry: Decodable, Equatable, Sendable {

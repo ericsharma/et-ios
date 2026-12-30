@@ -25,10 +25,15 @@ struct LogbookEditSheet: View {
 
     private var projects: [LogbookReport.Project] { logbook.report?.projects ?? [] }
 
-    /// Every session in the report, with the project it is in.
-    private var members: [(key: String, project: String?)] {
-        guard let report = logbook.report else { return [] }
-        return report.projects.flatMap { p in p.sessions.map { ($0.key, Optional(p.id)) } } + report.unassigned.map { ($0, nil) }
+    /// Every session the Logbook knows, live and archived, and the report's.
+    private var members: [String] {
+        let known = logbook.sessions.map(\.id)
+        return logbook.report?.editable(known: known) ?? known
+    }
+
+    /// The project the session is in now ("": in none).
+    private func current(_ session: String) -> String {
+        logbook.report?.projectID(of: session) ?? ""
     }
 
     var body: some View {
@@ -46,8 +51,8 @@ struct LogbookEditSheet: View {
                     TextField("New name", text: $name)
                 case .move:
                     Picker("Session", selection: $session) {
-                        ForEach(members, id: \.key) { member in
-                            Text(logbook.session(id: member.key)?.label ?? member.key).tag(member.key)
+                        ForEach(members, id: \.self) { key in
+                            Text(logbook.session(id: key)?.label ?? key).tag(key)
                         }
                     }
                     Picker("To", selection: $target) {
@@ -68,7 +73,8 @@ struct LogbookEditSheet: View {
                         }
                         dismiss()
                     }
-                    .disabled(mode == .rename ? project.isEmpty || name.trimmingCharacters(in: .whitespaces).isEmpty : session.isEmpty)
+                    .disabled(mode == .rename ? project.isEmpty || name.trimmingCharacters(in: .whitespaces).isEmpty
+                              : session.isEmpty || target == current(session))
                 }
             }
         }
@@ -78,10 +84,12 @@ struct LogbookEditSheet: View {
         .onAppear {
             project = edit.project?.id ?? projects.first?.id ?? ""
             name = edit.project?.name ?? ""
-            session = edit.session ?? members.first?.key ?? ""
-            target = projects.first?.id ?? ""
+            session = edit.session ?? members.first ?? ""
+            // Where it is now: Save is for another place.
+            target = current(session)
             if edit.session != nil { mode = .move }
         }
         .onChange(of: project) { _, id in name = projects.first { $0.id == id }?.name ?? "" }
+        .onChange(of: session) { _, key in target = current(key) }
     }
 }
