@@ -202,6 +202,12 @@ struct BoardView: View {
         }
         .task { await board.watch() }
         .task { await agents?.watch() }
+        #if DEBUG
+        .task {
+            // `--board-autopilot` (DebugBoard): Autopilot's page.
+            if CommandLine.arguments.contains("--board-autopilot") { path.append(BoardPage.autopilot) }
+        }
+        #endif
         .onChange(of: opening.wrappedValue, initial: true) { _, route in
             guard let route else { return }
             opening.wrappedValue = nil
@@ -665,17 +671,65 @@ final class BoardModel {
     }
 
     func setAutopilot(_ on: Bool) async {
-        await run(.autopilotSet(on: on), on ? "Autopilot on" : "Autopilot off")
+        await run(.autopilotSet(on: on), on ? "Autopilot on" : "Autopilot off", busy: on ? "Turning Autopilot on" : "Turning Autopilot off")
+    }
+
+    /// The model of Autopilot's agents (etd Board #460); empty: each machine's default.
+    @discardableResult
+    func setModel(_ model: String) async -> Bool {
+        await run(.autopilotModel(model), "Autopilot's model", busy: "Saving the model") != nil
+    }
+
+    /// Slots and usage limits of `machines` (etd Board #287, #460); nil:
+    /// that one stays as it is.
+    @discardableResult
+    func setMachines(_ machines: [String], slots: Int?, limits: AutopilotLimits?) async -> Bool {
+        let ops = machines.flatMap { machine -> [(BoardOp, String)] in
+            var ops: [(BoardOp, String)] = []
+            if let slots { ops.append((.slots(machine: machine, slots: slots), "slots of \(machine)")) }
+            if let limits {
+                ops.append((.autopilotLimits(machine: machine, fiveHour: limits.fiveHour, weekly: limits.weekly), "limits of \(machine)"))
+            }
+            return ops
+        }
+        return await runAll(ops, busy: machines.count == 1 ? "Saving \(machines[0])" : "Saving \(machines.count) machines")
+    }
+
+    /// A standing approval for each of `projects` (Board #462).
+    @discardableResult
+    func allow(projects: [String], perDay: Int, until: Date?, on: [String]) async -> Bool {
+        let until = until.map { UInt64($0.timeIntervalSince1970) }
+        let ops = projects.map { (BoardOp.allow(project: $0, forWho: nil, perDay: perDay, until: until, on: on), "approval for \($0)") }
+        return await runAll(ops, busy: projects.count == 1 ? "Allowing \(projects[0])" : "Allowing \(projects.count) projects")
     }
 
     @discardableResult
-    func allow(project: String, forWho: BoardWho?, perDay: Int, until: Date?, on: [String]) async -> Bool {
-        let until = until.map { UInt64($0.timeIntervalSince1970) }
-        return await run(.allow(project: project, forWho: forWho, perDay: perDay, until: until, on: on), "approval for \(project)") != nil
+    func revoke(_ ids: [UInt32]) async -> Bool {
+        let ops = ids.map { (BoardOp.revoke($0), "revoke approval #\($0)") }
+        return await runAll(ops, busy: ids.count == 1 ? "Revoking" : "Revoking \(ids.count) approvals")
     }
 
-    func revoke(_ id: UInt32) async {
-        await run(.revoke(id), "revoke approval #\(id)")
+    /// Changes one after the other, then one refresh; false (and `error`
+    /// set) at the first that failed, and the rest are not sent.
+    private func runAll(_ ops: [(BoardOp, String)], busy: String) async -> Bool {
+        await self.busy(busy) {
+            var failed: (error: any Error, what: String)?
+            for (op, what) in ops {
+                do {
+                    _ = try await ask(op)
+                } catch {
+                    failed = (error, what)
+                    break
+                }
+            }
+            await refresh()
+            if let failed {
+                show(failed.error, failed.what)
+                return false
+            }
+            error = nil
+            return true
+        }
     }
 
     func markRead() async {
@@ -1137,6 +1191,10 @@ private struct BudgetSection: View {
                     }
                     gauge(meter.callsText, meter.callsFraction)
                     gauge(meter.timeText, meter.timeFraction)
+                    // Board #460: the model Autopilot started it with.
+                    if let model = budget.model, !model.isEmpty {
+                        Text("Model: \(model)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                 }
             }
         }
@@ -1208,81 +1266,221 @@ private struct AutopilotCard: View {
     }
 }
 
-/// "trigkey 1/1 · 5h 34% · wk 12%", or why it waits.
+/// "trigkey 1/1 · 5h 34/80% · wk 12/70%", or why it waits.
 private func machineLine(_ m: AutopilotMachine) -> String {
+    let limits = AutopilotLimits(fiveHour: m.fiveHourCeiling, weekly: m.weeklyCeiling) ?? .defaults
     var parts = ["\(m.machine) \(m.running.count)/\(m.slots)"]
-    if let five = m.fiveHour { parts.append("5h \(Int(five.used))%") }
-    if let week = m.weekly { parts.append("wk \(Int(week.used))%") }
+    if let five = m.fiveHour { parts.append("5h \(Int(five.used))/\(limits.fiveHour)%") }
+    if let week = m.weekly { parts.append("wk \(Int(week.used))/\(limits.weekly)%") }
     if let why = m.why, !why.isEmpty { parts.append(why) }
     return parts.joined(separator: " · ")
 }
 
+/// Autopilot's page (Board #462): on or off and its model; each machine's
+/// usage against its limits, with Edit (one machine, or all of them); the
+/// standing approvals, several allowed or revoked at once.
 private struct AutopilotPage: View {
     let board: BoardModel
     /// A running task's page.
     let openTask: (UInt32) -> Void
     @State private var adding = false
+    @State private var editing: MachineEdit?
+    /// Select on the approvals: those picked to revoke.
+    @State private var selecting = false
+    @State private var picked: Set<UInt32> = []
+    @State private var revoking = false
+    /// Model → Other…: the field's alert.
+    @State private var typingModel = false
+    @State private var typedModel = ""
+
+    /// The Picker's tag for Other….
+    private static let otherModel = "\u{0}other"
+
+    private var machines: [AutopilotMachine] { board.autopilot?.machines ?? [] }
+    private var approvals: [AutopilotApproval] { board.autopilot?.approvals ?? [] }
+    /// The Board's etd sets limits and the model (etd Board #460): its machines
+    /// say their limits. With no machine, the change is tried.
+    private var settable: Bool { machines.isEmpty || machines.contains { $0.fiveHourCeiling != nil } }
 
     var body: some View {
         List {
             if let error = board.error {
                 Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
             }
-            let autopilot = board.autopilot
             Section {
-                Toggle("Autopilot", isOn: Binding(get: { autopilot?.on == true }, set: { on in Task { await board.setAutopilot(on) } }))
+                Toggle("Autopilot", isOn: Binding(get: { board.autopilot?.on == true }, set: { on in Task { await board.setAutopilot(on) } }))
+                modelPicker
             } footer: {
-                Text("Starts agents on approved tasks while a machine has unused Claude capacity: at most 80 % of the 5-hour window and 70 % of the weekly one. Deliveries wait for your Accept.")
-            }
-            Section("Machines") {
-                ForEach(autopilot?.machines ?? []) { machine in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(machineLine(machine)).font(.body.monospaced()).textSelection(.enabled)
-                        if let abilities = machine.abilitiesText, !abilities.isEmpty {
-                            Text(abilities).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                        }
-                        if !machine.running.isEmpty {
-                            HStack(spacing: 6) {
-                                Text("Running")
-                                ForEach(machine.running, id: \.self) { id in
-                                    Button("#\(id)") { openTask(id) }.buttonStyle(.borderless)
-                                }
-                            }
-                            .font(.caption)
-                        }
-                        if let until = machine.pausedUntil {
-                            Text("Paused until \(Date(timeIntervalSince1970: TimeInterval(until)).formatted(date: .omitted, time: .shortened))")
-                                .font(.caption).foregroundStyle(.orange)
-                        }
-                    }
-                }
+                Text(settable
+                     ? "Starts agents on approved tasks while a machine is under its usage limits, below. Deliveries wait for your Accept."
+                     : "Starts agents on approved tasks while a machine has used less than 80 % of its 5-hour window and 70 % of its weekly one. Deliveries wait for your Accept. Choosing the model and the limits needs etd newer than 0.0.52 on the Board's machine.")
             }
             Section {
-                ForEach(autopilot?.approvals ?? []) { approval in
-                    VStack(alignment: .leading, spacing: 2) {
-                        // "*" (etd #319): the projects without an approval of their own.
-                        Text(approval.project == "*" ? "Every other project" : approval.project.isEmpty ? "Every project" : approval.project)
-                            .font(.headline).textSelection(.enabled)
-                        Text(approvalLine(approval)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .swipeActions {
-                        Button("Revoke", systemImage: "xmark.circle", role: .destructive) { Task { await board.revoke(approval.id) } }
-                    }
+                if machines.isEmpty {
+                    Text("No machine has reported its usage yet").foregroundStyle(.secondary)
                 }
-                Button("Allow a project…", systemImage: "plus") { adding = true }
+                ForEach(machines) { machine in
+                    AutopilotMachineRow(machine: machine, openTask: openTask, edit: settable ? { open(MachineEdit([machine])) } : nil)
+                }
             } header: {
-                Text("Standing approvals")
+                HStack {
+                    Text("Machines")
+                    Spacer()
+                    if settable, machines.count > 1 {
+                        Button("Edit All") { open(MachineEdit(machines)) }.font(.caption).buttonStyle(.borderless)
+                    }
+                }
             } footer: {
-                Text("Tasks in an approved project run without asking, up to the count per day. Other tasks run only with their Autopilot switch on. Either way, only tasks for anyone run.")
+                Text("Autopilot starts nothing on a machine once its Claude login has used the limit of a window (the mark on each bar). It ends no agent that runs.")
             }
+            approvalsSection
         }
         .navigationTitle("Autopilot")
         .boardInlineTitle()
-        .sheet(isPresented: $adding) {
-            AllowSheet(projects: board.knownProjects, machines: (board.autopilot?.machines ?? []).map(\.machine)) { project, perDay, until, on in
-                await board.allow(project: project, forWho: nil, perDay: perDay, until: until, on: on)
+        .sheet(item: $editing) { edit in
+            AutopilotMachineSheet(edit: edit, error: board.error) { slots, limits in
+                await board.setMachines(edit.names, slots: slots, limits: limits)
             }
         }
+        .sheet(isPresented: $adding) {
+            let offered = AutopilotProjects.offered(known: board.knownProjects, approved: approvals.map(\.project))
+            AllowSheet(projects: offered.free, approved: offered.approved, every: approvals.contains { $0.project == "*" },
+                       machines: machines.map(\.machine), error: board.error) { projects, perDay, until, on in
+                await board.allow(projects: projects, perDay: perDay, until: until, on: on)
+            }
+        }
+        .alert("Model", isPresented: $typingModel) {
+            TextField("claude-opus-5-6", text: $typedModel)
+                .autocorrectionDisabled()
+            #if os(iOS)
+                .textInputAutocapitalization(.never)
+            #endif
+            Button("Save") { Task { await board.setModel(typedModel.trimmingCharacters(in: .whitespaces)) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("An alias for the latest of a family (fable, opus, sonnet, haiku) or a model's full name, as claude --model takes it.")
+        }
+        .confirmationDialog(picked.count == 1 ? "Revoke 1 approval?" : "Revoke \(picked.count) approvals?", isPresented: $revoking, titleVisibility: .visible) {
+            Button("Revoke", role: .destructive) {
+                let ids = picked.sorted()
+                Task {
+                    if await board.revoke(ids) { stopSelecting() }
+                }
+            }
+        } message: {
+            Text("Their tasks no longer run on their own. Running agents go on.")
+        }
+        #if DEBUG
+        .task {
+            // `--board-autopilot <edit|allow|select>` (DebugBoard), once the page has loaded.
+            let args = CommandLine.arguments
+            guard let at = args.firstIndex(of: "--board-autopilot"), args.indices.contains(at + 1) else { return }
+            try? await Task.sleep(for: .seconds(1))
+            switch args[at + 1] {
+            case "edit": editing = MachineEdit(machines)
+            case "allow": adding = true
+            case "select":
+                selecting = true
+                picked = Set(approvals.prefix(1).map(\.id))
+            default: break
+            }
+        }
+        #endif
+    }
+
+    private var modelPicker: some View {
+        let model = board.autopilot?.model ?? ""
+        return Picker("Model", selection: Binding(get: { model }, set: { chosen in
+            if chosen == Self.otherModel {
+                typedModel = AutopilotModel.presets.contains(model) ? "" : model
+                typingModel = true
+            } else if chosen != model {
+                Task { await board.setModel(chosen) }
+            }
+        })) {
+            ForEach(AutopilotModel.presets, id: \.self) { Text(AutopilotModel.label($0)).tag($0) }
+            if !AutopilotModel.presets.contains(model) { Text(model).tag(model) }
+            Text("Other…").tag(Self.otherModel)
+        }
+        .disabled(!settable || board.working != nil)
+    }
+
+    @ViewBuilder private var approvalsSection: some View {
+        Section {
+            if approvals.isEmpty {
+                Text("None: only tasks with their Autopilot switch on run").foregroundStyle(.secondary)
+            }
+            ForEach(approvals) { approval in
+                if selecting {
+                    pickRow(approval)
+                } else {
+                    approvalRow(approval)
+                        .swipeActions {
+                            Button("Revoke", systemImage: "xmark.circle", role: .destructive) { Task { await board.revoke([approval.id]) } }
+                        }
+                }
+            }
+            if selecting {
+                Button(picked.isEmpty ? "Revoke" : "Revoke \(picked.count)", systemImage: "xmark.circle", role: .destructive) { revoking = true }
+                    .disabled(picked.isEmpty || board.working != nil)
+            } else {
+                Button("Allow Projects…", systemImage: "plus") { board.error = nil; adding = true }
+            }
+        } header: {
+            HStack {
+                Text("Standing approvals")
+                Spacer()
+                if selecting {
+                    Button(picked.count == approvals.count ? "None" : "All") {
+                        picked = picked.count == approvals.count ? [] : Set(approvals.map(\.id))
+                    }
+                    .font(.caption).buttonStyle(.borderless)
+                    Button("Done") { stopSelecting() }.font(.caption).buttonStyle(.borderless)
+                } else if !approvals.isEmpty {
+                    Button("Select") { selecting = true }.font(.caption).buttonStyle(.borderless)
+                }
+            }
+        } footer: {
+            Text("Tasks in an approved project run without asking, up to the count per day. Other tasks run only with their Autopilot switch on. Either way, only tasks for anyone run.")
+        }
+    }
+
+    private func approvalRow(_ approval: AutopilotApproval) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // "*" (etd #319): the projects without an approval of their own.
+            Text(approval.project == "*" ? "Every other project" : approval.project.isEmpty ? "Every project" : approval.project)
+                .font(.headline).textSelection(.enabled)
+            Text(approvalLine(approval)).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func pickRow(_ approval: AutopilotApproval) -> some View {
+        let on = picked.contains(approval.id)
+        return Button {
+            if on { picked.remove(approval.id) } else { picked.insert(approval.id) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                    .accessibilityLabel(on ? "Picked" : "Not picked")
+                approvalRow(approval)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func stopSelecting() {
+        selecting = false
+        picked = []
+    }
+
+    /// The edit sheet, with no error from before it.
+    private func open(_ edit: MachineEdit) {
+        board.error = nil
+        editing = edit
     }
 
     private func approvalLine(_ a: AutopilotApproval) -> String {
@@ -1296,47 +1494,267 @@ private struct AutopilotPage: View {
     }
 }
 
-/// A standing approval: a project (one the Board knows, or typed), how many
-/// a day, until when, on which machines. Always for anyone (etd #257).
+/// One machine: what runs there, each window's use against its limit, and
+/// why it starts nothing now.
+private struct AutopilotMachineRow: View {
+    let machine: AutopilotMachine
+    let openTask: (UInt32) -> Void
+    /// Nil: this etd cannot change its limits.
+    let edit: (() -> Void)?
+
+    var body: some View {
+        let limits = AutopilotLimits(fiveHour: machine.fiveHourCeiling, weekly: machine.weeklyCeiling) ?? .defaults
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(machine.machine).font(.headline).textSelection(.enabled)
+                Text(machine.slots == 0 ? "takes no tasks" : "\(machine.running.count) of \(machine.slots) running")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if let edit {
+                    Button("Edit", action: edit).buttonStyle(.borderless)
+                }
+            }
+            AutopilotUsageBar(title: "5-hour", usage: machine.fiveHour, limit: limits.fiveHour)
+            AutopilotUsageBar(title: "Weekly", usage: machine.weekly, limit: limits.weekly)
+            if let until = machine.pausedUntil {
+                Text("Paused until \(Date(timeIntervalSince1970: TimeInterval(until)).formatted(date: .omitted, time: .shortened))\(machine.why.map { $0.isEmpty ? "" : ": \($0)" } ?? "")")
+                    .font(.caption).foregroundStyle(.orange)
+            } else if let why = machine.why, !why.isEmpty {
+                Text(why).font(.caption).foregroundStyle(.orange)
+            }
+            if !machine.running.isEmpty {
+                HStack(spacing: 6) {
+                    Text("Running")
+                    ForEach(machine.running, id: \.self) { id in
+                        Button("#\(id)") { openTask(id) }.buttonStyle(.borderless)
+                    }
+                }
+                .font(.caption)
+            }
+            if let abilities = machine.abilitiesText, !abilities.isEmpty {
+                Text(abilities).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+        .padding(.vertical, 2)
+        .copyMenu(machineLine(machine))
+    }
+}
+
+/// A window's use as a bar, with its limit marked.
+private struct AutopilotUsageBar: View {
+    let title: String
+    let usage: BoardUsage?
+    let limit: Int
+
+    var body: some View {
+        let used = usage?.used ?? 0
+        let level = AutopilotLimits.level(used: used, limit: limit)
+        let color: Color = switch level {
+        case .under: .green
+        case .near: .orange
+        case .at: .red
+        }
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(title)
+                if let resets = usage?.resets {
+                    let date = Date(timeIntervalSince1970: TimeInterval(resets))
+                    Text("· resets \(date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))").foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text(usage == nil ? "no report · limit \(limit) %" : "\(Int(used.rounded())) % used · limit \(limit) %").monospacedDigit()
+            }
+            .font(.caption)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            GeometryReader { geo in
+                let width = geo.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.secondary.opacity(0.2)).frame(height: 6)
+                    Capsule().fill(color).frame(width: max(0, width * min(used, 100) / 100), height: 6)
+                    Rectangle().fill(Color.primary).frame(width: 2, height: 12)
+                        .offset(x: min(max(0, width * Double(limit) / 100 - 1), width - 2))
+                }
+                .frame(height: 12)
+            }
+            .frame(height: 12)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title) window")
+        .accessibilityValue(usage == nil ? "no report, limit \(limit) percent" : "\(Int(used.rounded())) percent used, limit \(limit) percent")
+    }
+}
+
+/// The machines the edit sheet sets, and their values when it opened.
+private struct MachineEdit: Identifiable {
+    var names: [String]
+    var slots: Int
+    var limits: AutopilotLimits
+
+    /// The first machine's values stand for all of them.
+    init(_ machines: [AutopilotMachine]) {
+        names = machines.map(\.machine)
+        slots = machines.first?.slots ?? 1
+        limits = machines.first.flatMap { AutopilotLimits(fiveHour: $0.fiveHourCeiling, weekly: $0.weeklyCeiling) } ?? .defaults
+    }
+
+    var id: String { names.joined(separator: ",") }
+}
+
+/// Slots and usage limits of one machine, or of all of them. Only what
+/// changed is sent.
+private struct AutopilotMachineSheet: View {
+    let edit: MachineEdit
+    /// Why the last change failed: the Board's error, also over this sheet.
+    let error: String?
+    /// Nil: that one did not change.
+    let save: (Int?, AutopilotLimits?) async -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var slots = 1
+    @State private var fiveHour = 80
+    @State private var weekly = 70
+    @State private var saving = false
+
+    private var limits: AutopilotLimits { AutopilotLimits(fiveHour: fiveHour, weekly: weekly) }
+    private var changed: Bool { slots != edit.slots || limits != edit.limits }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
+                }
+                Section {
+                    Stepper(slots == 1 ? "1 agent at a time" : "\(slots) agents at a time", value: $slots, in: 0...8)
+                } footer: {
+                    Text("0: Autopilot starts nothing here. A window about to reset with much left gives one more.")
+                }
+                Section {
+                    Stepper("5-hour window: \(fiveHour) %", value: $fiveHour, in: AutopilotLimits.range, step: AutopilotLimits.step)
+                        .monospacedDigit()
+                    Stepper("Weekly window: \(weekly) %", value: $weekly, in: AutopilotLimits.range, step: AutopilotLimits.step)
+                        .monospacedDigit()
+                    if limits != .defaults {
+                        Button("Back to 80 % and 70 %") {
+                            fiveHour = AutopilotLimits.defaults.fiveHour
+                            weekly = AutopilotLimits.defaults.weekly
+                        }
+                    }
+                } header: {
+                    Text("Starts nothing at")
+                } footer: {
+                    Text("Autopilot starts no agent once the machine's Claude login has used this much of a window. What you run yourself counts too.")
+                }
+            }
+            .navigationTitle(edit.names.count == 1 ? edit.names[0] : "All \(edit.names.count) machines")
+            .boardInlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        saving = true
+                        Task {
+                            let ok = await save(slots != edit.slots ? slots : nil, limits != edit.limits ? limits : nil)
+                            saving = false
+                            if ok { dismiss() }
+                        }
+                    }
+                    .disabled(!changed || saving)
+                }
+            }
+            .onAppear {
+                slots = edit.slots
+                fiveHour = edit.limits.fiveHour
+                weekly = edit.limits.weekly
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 320)
+        #endif
+    }
+}
+
+/// Standing approvals for several projects at once (Board #462): each one
+/// the Board knows, or typed; how many a day, until when, on which machines.
+/// Always for anyone (etd #257). Each project gets an approval of its own.
 private struct AllowSheet: View {
+    /// Known projects without an approval.
     let projects: [String]
+    /// Projects with one: a second would count beside it.
+    let approved: [String]
+    /// An approval for every other project ("*") exists.
+    let every: Bool
     /// Autopilot's machines, for `on`.
     let machines: [String]
-    let allow: (String, Int, Date?, [String]) async -> Bool
+    /// As `AutopilotMachineSheet.error`.
+    let error: String?
+    let allow: ([String], Int, Date?, [String]) async -> Bool
     @Environment(\.dismiss) private var dismiss
-    @State private var project = ""
-    /// A project the Board has no task of yet.
-    @State private var other = ""
+    @State private var picked: Set<String> = []
+    /// Projects the Board has no task of yet, by commas or spaces.
+    @State private var typed = ""
+    @State private var everyOther = false
     @State private var perDay = 6
     @State private var hasEnd = true
     @State private var until = Date.now.addingTimeInterval(7 * 86400)
     @State private var on: Set<String> = []
     @State private var saving = false
 
-    /// The Picker's tag for a typed project.
-    private static let otherTag = "\u{0}other"
-
-    private var chosen: String {
-        (project == Self.otherTag ? other : project).trimmingCharacters(in: .whitespacesAndNewlines)
+    private var chosen: [String] {
+        let words = typed.split { $0 == "," || $0.isWhitespace }.map(String.init)
+        var all = picked.filter(projects.contains).sorted()
+        for word in words where !all.contains(word) && !approved.contains(word) { all.append(word) }
+        return everyOther ? all + ["*"] : all
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
+                }
                 Section {
-                    Picker("Project", selection: $project) {
-                        ForEach(projects, id: \.self) { Text($0).tag($0) }
-                        Text("Another project…").tag(Self.otherTag)
+                    if projects.isEmpty {
+                        Text("Every project the Board knows has an approval").foregroundStyle(.secondary)
                     }
-                    if project == Self.otherTag {
-                        TextField("Its name, as the repository's folder", text: $other)
-                            .autocorrectionDisabled()
-                        #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                        #endif
+                    ForEach(projects, id: \.self) { project in
+                        Toggle(project, isOn: Binding(get: { picked.contains(project) },
+                                                      set: { if $0 { picked.insert(project) } else { picked.remove(project) } }))
+                    }
+                    TextField("Other projects, as their folders' names", text: $typed)
+                        .autocorrectionDisabled()
+                    #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                    #endif
+                } header: {
+                    HStack {
+                        Text("Projects")
+                        Spacer()
+                        if projects.count > 1 {
+                            Button(picked.count == projects.count ? "None" : "All") {
+                                picked = picked.count == projects.count ? [] : Set(projects)
+                            }
+                            .font(.caption).buttonStyle(.borderless)
+                        }
                     }
                 } footer: {
                     Text("Only tasks for anyone run. A task for you or for an agent stays where it is, also with its Autopilot switch on.")
+                }
+                if !every {
+                    Section {
+                        Toggle("Every other project", isOn: $everyOther)
+                    } footer: {
+                        Text("Each project that has no approval of its own, \(perDay) a day in all.")
+                    }
+                }
+                if !approved.isEmpty {
+                    Section {
+                        ForEach(approved, id: \.self) { Text($0).foregroundStyle(.secondary) }
+                    } header: {
+                        Text("Approved already")
+                    } footer: {
+                        Text("To change one, revoke it first.")
+                    }
                 }
                 Section {
                     Stepper("\(perDay) tasks a day", value: $perDay, in: 1...50)
@@ -1344,6 +1762,8 @@ private struct AllowSheet: View {
                     if hasEnd {
                         DatePicker("Until", selection: $until, in: Date.now..., displayedComponents: .date)
                     }
+                } footer: {
+                    Text(chosen.count > 1 ? "For each project apart." : "")
                 }
                 if !machines.isEmpty {
                     Section {
@@ -1354,16 +1774,16 @@ private struct AllowSheet: View {
                     } header: {
                         Text("Machines")
                     } footer: {
-                        Text(on.isEmpty ? "Any machine. Pick some to keep its tasks on them (a project that needs Xcode: the Mac)." : "Only on the machines picked.")
+                        Text(on.isEmpty ? "Any machine. Pick some to keep the tasks on them (a project that needs Xcode: the Mac)." : "Only on the machines picked.")
                     }
                 }
             }
-            .navigationTitle("Allow a project")
+            .navigationTitle("Allow projects")
             .boardInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Allow") {
+                    Button(chosen.count > 1 ? "Allow \(chosen.count)" : "Allow") {
                         saving = true
                         Task {
                             if await allow(chosen, perDay, hasEnd ? until : nil, on.sorted()) { dismiss() }
@@ -1373,8 +1793,10 @@ private struct AllowSheet: View {
                     .disabled(chosen.isEmpty || saving)
                 }
             }
-            .onAppear { if project.isEmpty { project = projects.first ?? Self.otherTag } }
         }
+        #if os(macOS)
+        .frame(minWidth: 400, minHeight: 480)
+        #endif
     }
 }
 

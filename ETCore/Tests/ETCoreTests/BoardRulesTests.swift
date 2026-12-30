@@ -116,3 +116,33 @@ import Testing
         #expect(meter.timeText == "0 s of 1 min")
     }
 }
+
+/// Board #462: the Autopilot page's limits, models and projects.
+@Suite struct AutopilotPageTests {
+    @Test func anOlderEtdHasNoLimitsToChange() {
+        #expect(AutopilotLimits(fiveHour: nil, weekly: 70) == nil)
+        #expect(AutopilotLimits(fiveHour: 90, weekly: 75) == AutopilotLimits(fiveHour: 90, weekly: 75))
+        #expect(AutopilotLimits.defaults == AutopilotLimits(fiveHour: 80, weekly: 70), "etd's D4")
+    }
+
+    @Test func aWindowIsNearItsLimitTenPointsBefore() {
+        #expect(AutopilotLimits.level(used: 69.9, limit: 80) == .under)
+        #expect(AutopilotLimits.level(used: 70, limit: 80) == .near)
+        #expect(AutopilotLimits.level(used: 80, limit: 80) == .at)
+        #expect(AutopilotLimits.level(used: 3, limit: 5) == .near)
+    }
+
+    @Test func aModelReadsAsItsFamilyOrItsFullName() {
+        #expect(AutopilotModel.label(nil) == "Each machine's default")
+        #expect(AutopilotModel.label(" ") == "Each machine's default")
+        #expect(AutopilotModel.label("opus") == "Opus")
+        #expect(AutopilotModel.label("claude-opus-5-6[1m]") == "claude-opus-5-6[1m]")
+        #expect(AutopilotModel.presets.first == "")
+    }
+
+    @Test func approvedProjectsAreApart() {
+        let offered = AutopilotProjects.offered(known: ["etd", "et-ios", "", "nixos-config"], approved: ["etd", "*", "old"])
+        #expect(offered.free == ["et-ios", "nixos-config"])
+        #expect(offered.approved == ["etd", "old"], "an approval of a project the Board has no task of shows too")
+    }
+}

@@ -28,6 +28,9 @@ import SwiftUI
 ///   --logbook-earlier         with --logbook <id>: load the transcript, then
 ///                             Load earlier twice, logging each step
 ///   --board                   with --offscreen, build the Board window
+///   --board <file.json>       with --offscreen, the Board of that file's
+///                             answers, no network (DebugBoard; with
+///                             --board-autopilot [edit|allow|select])
 ///   --review <file.json>      with --offscreen, only the changes page of
 ///                             that file's task and changes (DebugReview)
 ///   --size <W>x<H>            the offscreen window's size (default 1100x700)
@@ -273,6 +276,8 @@ enum DebugHooks {
         window.toolbar = NSToolbar()
         window.contentViewController = if let review = DebugReview(args) {
             NSHostingController(rootView: AnyView(review))
+        } else if let board = DebugBoard(args) {
+            NSHostingController(rootView: AnyView(board))
         } else if args.contains("--logbook"), let logbook {
             NSHostingController(rootView: AnyView(LogbookScene().environment(fleet).environment(logbook)))
         } else if args.contains("--about") {

@@ -82,6 +82,65 @@ public enum BoardSearch {
     }
 }
 
+/// Where Autopilot starts nothing on a machine (etd Board #460): at or above
+/// these percents of its login's 5-hour and weekly windows. An etd up to
+/// 0.0.52 sends none: it has 80 and 70 everywhere, and cannot change them.
+public struct AutopilotLimits: Equatable, Sendable {
+    public static let defaults = AutopilotLimits(fiveHour: 80, weekly: 70)
+    /// What the page's steppers offer; etd takes 1 to 100.
+    public static let range = 5...100
+    public static let step = 5
+
+    public var fiveHour: Int
+    public var weekly: Int
+
+    public init(fiveHour: Int, weekly: Int) {
+        self.fiveHour = fiveHour
+        self.weekly = weekly
+    }
+
+    /// A machine's, as etd sent them; nil from an etd without them.
+    public init?(fiveHour: Int?, weekly: Int?) {
+        guard let fiveHour, let weekly else { return nil }
+        self.init(fiveHour: fiveHour, weekly: weekly)
+    }
+
+    /// How a window stands to its limit: Autopilot starts nothing at it.
+    public enum Level: Equatable, Sendable {
+        case under, near, at
+    }
+
+    /// Near: within 10 points of the limit.
+    public static func level(used: Double, limit: Int) -> Level {
+        used >= Double(limit) ? .at : used >= Double(limit - 10) ? .near : .under
+    }
+}
+
+/// The model Autopilot's agents start with (etd Board #460), for `claude
+/// --model`: an alias for the latest of a family, or a model's full name.
+public enum AutopilotModel {
+    /// What the page offers; "" is each machine's default.
+    public static let presets = ["", "fable", "opus", "sonnet", "haiku"]
+
+    /// "Each machine's default", "Opus", or a full name as it is.
+    public static func label(_ model: String?) -> String {
+        let model = (model ?? "").trimmingCharacters(in: .whitespaces)
+        if model.isEmpty { return "Each machine's default" }
+        return presets.contains(model) ? model.prefix(1).uppercased() + model.dropFirst() : model
+    }
+}
+
+/// The projects that Allow projects… offers (Board #462): those the Board
+/// knows that no standing approval names yet, in order. A second approval of
+/// a project would count beside the first, so the approved ones are apart.
+public enum AutopilotProjects {
+    public static func offered(known: [String], approved: [String]) -> (free: [String], approved: [String]) {
+        let named = Set(approved)
+        let all = Array(Set(known).union(named)).filter { !$0.isEmpty && $0 != "*" }.sorted()
+        return (all.filter { !named.contains($0) }, all.filter(named.contains))
+    }
+}
+
 /// An Autopilot task's budget (etd's `Budget`), as two gauges: tool calls
 /// and time, each of its limit. A limit of 0 is none (a child agent).
 public struct BudgetMeter: Equatable, Sendable {

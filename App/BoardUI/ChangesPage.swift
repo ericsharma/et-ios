@@ -733,6 +733,7 @@ struct DebugReview: View {
         case .list: replies.first { $0.reply == "tasks" }
         case .inbox: replies.first { $0.reply == "inbox" }
         case .change: replies.first { $0.reply == "changed" }
+        case .autopilot: replies.first { $0.reply == "autopilot" }
         default: nil
         }
         guard let reply else { throw BoardError(message: "Not in the --review file") }
@@ -748,7 +749,9 @@ struct DebugReview: View {
 /// `--review` has them, with no Board: for an agent's question with its
 /// choices (Board #447) on a simulator. `--board-open N`: task N's page;
 /// `--board-cards`: Home's cards of the questions for you; `--board-working
-/// <words>`: a change on its way that does not end (Board #461).
+/// <words>`: a change on its way that does not end (Board #461);
+/// `--board-autopilot [edit|allow|select]`: Autopilot's page, with that
+/// sheet or mode (Board #462).
 struct DebugBoard: View {
     /// Kept: the app's body makes this view again at each change.
     @State private var board: BoardModel
