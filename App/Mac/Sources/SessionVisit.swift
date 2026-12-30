@@ -18,10 +18,14 @@ final class SessionVisit: PageHost {
     /// owner was writing in it when the page came.
     private var terminalOnly = false
     private var isOver = false
+    /// A view-only window (plans/007): it watches; nothing of it reaches the
+    /// session, neither the terminal nor the page's answers.
+    let viewOnly: Bool
 
-    init(_ ref: SessionRef, desk: Fleet) {
+    init(_ ref: SessionRef, desk: Fleet, viewOnly: Bool = false) {
         self.desk = desk
-        terminal = desk.terminal(for: ref)
+        self.viewOnly = viewOnly
+        terminal = viewOnly ? desk.viewOnlyTerminal(for: ref) : desk.terminal(for: ref)
         transcript = row?.transcript
         terminalOnly = waitsAtMenu
         terminal.visit = self
@@ -33,6 +37,7 @@ final class SessionVisit: PageHost {
         isOver = true
         if hasTerminal { terminal.visit = nil }
         desk.left(page)
+        if viewOnly { desk.closeViewOnly(page) }
     }
 
     /// False: another window shows this session, and has its terminal.
@@ -43,7 +48,11 @@ final class SessionVisit: PageHost {
 
     var page: SessionRef { terminal.ref }
     var connected: Bool { desk.phase == .ready }
-    var takesText: Bool { if case .ended = terminal.status { false } else { true } }
+    var takesText: Bool {
+        if viewOnly { return false }
+        if case .ended = terminal.status { return false }
+        return true
+    }
     var showsMenu: Bool { terminal.showsMenu }
     var showsPage: Bool { !isOver && isReading }
     var isReading: Bool {
@@ -104,10 +113,10 @@ final class SessionVisit: PageHost {
     // MARK: - What the owner writes
 
     func type(_ text: String, pressEnter: Bool) async -> SendResult {
-        isManaged ? .notSent : await terminal.type(text, pressEnter: pressEnter)
+        isManaged || viewOnly ? .notSent : await terminal.type(text, pressEnter: pressEnter)
     }
-    func typeReturn() { if !isManaged, terminal.status == .live { terminal.send([0x0D]) } }
-    func stop() { if !isManaged { terminal.send([0x1B]) } }
+    func typeReturn() { if !isManaged, !viewOnly, terminal.status == .live { terminal.send([0x0D]) } }
+    func stop() { if !isManaged, !viewOnly { terminal.send([0x1B]) } }
 
     /// It detaches while the Mac is idle (`holdOnlyWhileUsed`); the first key
     /// brings it back, so the message can go.
@@ -118,21 +127,25 @@ final class SessionVisit: PageHost {
     /// Dictated or pasted words: under the page, or at the terminal's prompt.
     func write(_ text: String) {
         guard !text.isEmpty else { return }
+        guard !viewOnly else { return terminal.refuse() }
         if isReading || isManaged { desk.reader.write(text, to: page) } else { terminal.send(Array(text.utf8)) }
     }
 
     func pressReturn() {
+        guard !viewOnly else { return terminal.refuse() }
         if isReading, let transcript { enter(transcript) } else if !isManaged { terminal.send([0x0D]) }
     }
 
     /// The Paste button: words, or a picture.
     func paste() {
+        guard !viewOnly else { return terminal.refuse() }
         guard isReading else { return isManaged ? () : terminal.view.paste(terminal.view) }
         if let text = NSPasteboard.general.string(forType: .string) { write(text) } else { pastePicture() }
     }
 
     /// ⌘V on the page. Its field takes words itself, and no picture.
     func pasteKey() {
+        guard !viewOnly else { return terminal.refuse() }
         if NSPasteboard.general.string(forType: .string) == nil {
             pastePicture()
         } else if !NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) {
@@ -147,6 +160,7 @@ final class SessionVisit: PageHost {
     }
 
     func send(_ files: [URL]) {
+        guard !viewOnly else { return terminal.refuse() }
         guard !isManaged else { return desk.flash("A managed Pi has no prompt to type the paths at. Nothing was sent.") }
         terminal.sendFiles(files) { [self] in sent(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items") }
     }

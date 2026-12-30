@@ -32,6 +32,9 @@ import SwiftUI
 ///                             that file's task and changes (DebugReview)
 ///   --size <W>x<H>            the offscreen window's size (default 1100x700)
 ///   --offscreen               build the main window off screen (no display)
+///   --view-only <m/session>   with --offscreen, a view-only window of that
+///                             session instead (plans/007); --type then types
+///                             into it, as keys and as the Send button
 ///   --hittest                 after 10 s, log the view under the top 160 pt
 @MainActor
 enum DebugHooks {
@@ -161,6 +164,13 @@ enum DebugHooks {
                 for terminal in fleet.terminals.values where terminal.isVisible {
                     terminal.send(Array(text.replacingOccurrences(of: "\\n", with: "\r").utf8))
                 }
+                if let ref = viewOnly {
+                    let terminal = fleet.viewOnlyTerminal(for: ref)
+                    let bytes = Array(text.utf8)
+                    fleet.log.add("Debug: typing into the view-only \(ref.id) (\(terminal.status))")
+                    terminal.send(source: terminal.view, data: bytes[...])
+                    _ = await terminal.type(text, pressEnter: false)
+                }
             }
         }
         if let path = value("--drop") {
@@ -234,6 +244,14 @@ enum DebugHooks {
     }
 
     static var offscreenWindow: NSWindow?
+
+    /// `--view-only machine/session`.
+    static var viewOnly: SessionRef? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--view-only"), args.indices.contains(i + 1) else { return nil }
+        let parts = args[i + 1].split(separator: "/", maxSplits: 1).map(String.init)
+        return parts.count == 2 ? SessionRef(machine: parts[0], name: parts[1]) : nil
+    }
     static var logbook: Logbook?
     static var agents: Agents?
 

@@ -79,6 +79,9 @@ final class Fleet: AgentDesk {
     /// Attached (or attaching) sessions. The newest few stay attached so
     /// switching back is instant; older ones detach.
     private(set) var terminals: [SessionRef: SessionTerminal] = [:]
+    /// View-only windows' terminals (plans/007), attached read-only while
+    /// such a window shows them.
+    @ObservationIgnored private var viewOnlyTerminals: [SessionRef: SessionTerminal] = [:]
     private var recent: [SessionRef] = []
     private static let keepAttached = 4
 
@@ -268,6 +271,7 @@ final class Fleet: AgentDesk {
         refreshTask?.cancel()
         refreshTask = nil
         for terminal in terminals.values { terminal.detach() }
+        for terminal in viewOnlyTerminals.values { terminal.detach() }
         let hosts = Array(mmHosts.values) + [hubHost].compactMap { $0 }
         let oldFeeds = Array(feeds.values)
         Task {
@@ -564,7 +568,8 @@ final class Fleet: AgentDesk {
                     self.mmHostNames[name] = hostName
                     self.mmHostErrors[name] = nil
                     self.startEvents(host, machine: name)
-                    for terminal in self.terminals.values where terminal.ref.machine == name && terminal.isVisible && !terminal.isAttached {
+                    for terminal in Array(self.terminals.values) + self.viewOnlyTerminals.values
+                    where terminal.ref.machine == name && terminal.isVisible && !terminal.isAttached {
                         self.reattach(terminal)
                     }
                     self.tasks.append(Task { [weak self] in
@@ -848,6 +853,25 @@ final class Fleet: AgentDesk {
         return terminal
     }
 
+    /// A view-only window's terminal: its own, attached read-only, so the
+    /// window never writes to the session (plans/007).
+    func viewOnlyTerminal(for ref: SessionRef) -> SessionTerminal {
+        let terminal = viewOnlyTerminals[ref] ?? {
+            let new = SessionTerminal(ref: ref, fleet: self, readOnly: true)
+            viewOnlyTerminals[ref] = new
+            return new
+        }()
+        if !terminal.isAttached, phase == .ready { reattach(terminal) }
+        return terminal
+    }
+
+    /// The last view-only window of the session closed.
+    func closeViewOnly(_ ref: SessionRef) {
+        guard let terminal = viewOnlyTerminals[ref], !terminal.isVisible else { return }
+        terminal.detach()
+        viewOnlyTerminals[ref] = nil
+    }
+
     // MARK: - Attached only while in use
 
     /// Seconds since the last keyboard, mouse or trackpad input on this Mac.
@@ -868,8 +892,8 @@ final class Fleet: AgentDesk {
         #endif
         let active = NSApp.isActive
         let used = Self.idleSeconds < 120
-        for ref in recent {
-            guard let terminal = terminals[ref] else { continue }
+        for terminal in recent.compactMap({ terminals[$0] }) + viewOnlyTerminals.values {
+            let ref = terminal.ref
             let hold = used && (active || terminal.isVisible)
             if hold, !terminal.isAttached, terminal.status == .detached {
                 reattach(terminal)
@@ -895,15 +919,20 @@ final class Fleet: AgentDesk {
     /// The session ended: drop its terminal and list its machine again.
     func ended(_ ref: SessionRef) {
         terminals[ref] = nil
+        viewOnlyTerminals[ref] = nil
         recent.removeAll { $0 == ref }
         scheduleRefresh(ref.machine)
     }
 
     func renamed(_ ref: SessionRef, to name: String) {
         reader.renamed(ref.name, to: name, on: ref.machine)
-        guard let terminal = terminals.removeValue(forKey: ref) else { return }
         var new = ref
         new.name = name
+        if let viewOnly = viewOnlyTerminals.removeValue(forKey: ref) {
+            viewOnly.renamed(to: name)
+            viewOnlyTerminals[new] = viewOnly
+        }
+        guard let terminal = terminals.removeValue(forKey: ref) else { return }
         terminal.renamed(to: name)
         terminals[new] = terminal
         recent = recent.map { $0 == ref ? new : $0 }

@@ -34,7 +34,8 @@ struct ETMacApp: App {
         #if DEBUG
         if CommandLine.arguments.contains("--offscreen") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                DebugHooks.offscreen(MainWindow(initial: nil).environment(fleet).environment(setup).environment(files).environment(logbook).environment(agents), fleet: fleet, setup: setup)
+                let root = if let ref = DebugHooks.viewOnly { AnyView(ViewOnlyWindow(ref: ref)) } else { AnyView(MainWindow(initial: nil)) }
+                DebugHooks.offscreen(root.environment(fleet).environment(setup).environment(files).environment(logbook).environment(agents), fleet: fleet, setup: setup)
             }
         }
         #endif
@@ -61,6 +62,19 @@ struct ETMacApp: App {
         // names the ones it opens for, or SwiftUI opens a window here per file.
         .handlesExternalEvents(matching: ["et:"])
         .commands { ETCommands(fleet: fleet) }
+
+        // Open View Only: a session that this window only watches (plans/007).
+        WindowGroup("View Only", id: ViewOnlyWindow.scene, for: SessionRef.self) { $ref in
+            ViewOnlyWindow(ref: ref)
+                .environment(fleet)
+                .environment(setup)
+                .environment(files)
+                .environment(logbook)
+                .environment(agents)
+                .onAppear { started() }
+        }
+        .defaultSize(width: 900, height: 600)
+        .handlesExternalEvents(matching: [])
 
         Settings {
             SettingsView()

@@ -167,7 +167,8 @@ struct ReadView<Host: PageHost>: View {
                     if !read.cleared, noTranscript == nil {
                         if read.hasEarlier, !read.turns.isEmpty { earlier }
                         ForEach(read.turns) { turn in
-                            let plan = forkPlan(turn)
+                            // A view-only window forks nothing (plans/007).
+                            let plan = host.takesText ? forkPlan(turn) : nil
                             ReadTurnView(turn: turn, fork: plan.map { plan in { forkAsk = ForkAsk(id: turn.id, plan: plan) } })
                                 .id(turn.id)
                         }
@@ -249,8 +250,9 @@ struct ReadView<Host: PageHost>: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 unsentNotice
-                if let live = host.live, live.session.managed != nil { managedBar(live) }
-                if let live = host.live, let row { livePanel(live, row) }
+                // View only: they show, and answer nothing (plans/007).
+                if let live = host.live, live.session.managed != nil { managedBar(live).disabled(!host.takesText) }
+                if let live = host.live, let row { livePanel(live, row).disabled(!host.takesText) }
                 if host.isManaged, host.liveSession == nil {
                     // It does not run: Resume, on a tap only (plans/012).
                     endedBar
@@ -404,7 +406,7 @@ struct ReadView<Host: PageHost>: View {
             }
             .padding(12)
             .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
-        } else if !read.cleared, let row, let ask = row.ask, ask.yes, live.map({ $0.offer == .send }) ?? true {
+        } else if !read.cleared, host.takesText, let row, let ask = row.ask, ask.yes, live.map({ $0.offer == .send }) ?? true {
             YesButton { _ = await host.desk.answer(row, ask, with: "Yes") }
         } else if live == nil, row?.group == .working, read.turns.last?.ended == false || read.pending != nil {
             HStack(spacing: 8) {
@@ -489,7 +491,7 @@ struct ReadView<Host: PageHost>: View {
         let this = host.desk.feed.live.managed(on: key.machine)?.session(id: key.sessionId) ?? managed
         let desk = host.desk, machine = key.machine
         var resume: (@MainActor () async -> Void)?
-        if let this, this.resumable {
+        if let this, this.resumable, host.takesText {
             let sessionId = this.sessionId
             resume = {
                 if let name = await desk.resumeManaged(machine: machine, sessionId: sessionId) { desk.show(machine: machine, name: name) }

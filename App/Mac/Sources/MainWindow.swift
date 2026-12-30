@@ -294,8 +294,11 @@ struct Placeholder: View {
 /// terminal (docs/PLAN-focus.md §3.3).
 struct TerminalScreen<NewAgent: View>: View {
     @Environment(Fleet.self) private var fleet
+    @Environment(\.openWindow) private var openWindow
     @Binding var selection: SessionRef?
     let voice: VoiceInput
+    /// A view-only window (plans/007): no input bar, and nothing reaches the session.
+    var viewOnly = false
     /// Next / previous session, for a horizontal swipe.
     let step: (Int) -> Void
     /// The window's + button. It is here so that it stays the last one: the
@@ -351,7 +354,13 @@ struct TerminalScreen<NewAgent: View>: View {
                 }
             }
             .environment(\.colorScheme, .dark)
-            if let visit { InputBar(visit: visit, voice: voice) }
+            if let visit {
+                if visit.viewOnly {
+                    ViewOnlyBar { openWindow(value: visit.page) }
+                } else {
+                    InputBar(visit: visit, voice: voice)
+                }
+            }
         }
         .toolbar {
             if let visit, visit.transcript != nil, !visit.isManaged {
@@ -388,7 +397,7 @@ struct TerminalScreen<NewAgent: View>: View {
 
     private func show() {
         guard let selection else { return }
-        let new = SessionVisit(selection, desk: fleet)
+        let new = SessionVisit(selection, desk: fleet, viewOnly: viewOnly)
         new.terminal.view.onSwipe = step
         visit = new
     }
@@ -396,7 +405,7 @@ struct TerminalScreen<NewAgent: View>: View {
     @ViewBuilder private func overlay(for terminal: SessionTerminal, reading: Bool) -> some View {
         switch terminal.status {
         case .live:
-            if let size = terminal.sessionSize, !reading {
+            if let size = terminal.sessionSize, !reading, !terminal.readOnly {
                 VStack {
                     Spacer()
                     HStack {
@@ -430,6 +439,52 @@ private struct PasteKey: View {
             .keyboardShortcut("v")
             .opacity(0)
             .accessibilityHidden(true)
+    }
+}
+
+/// Under a view-only window's session, where the input bar is otherwise.
+struct ViewOnlyBar: View {
+    let open: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Label("View only", systemImage: "eye")
+                .font(.callout.weight(.semibold))
+            Text("Nothing you type or click here reaches the session.")
+                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 8)
+            Button("Open to Type", action: open)
+                .help("Open this session in a window that types into it")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(.bar)
+    }
+}
+
+/// A session in a window of its own that only watches (Open View Only,
+/// plans/007): the terminal attaches read-only, and the page has no
+/// answers. No sidebar and no window actions, so no menu acts on it.
+struct ViewOnlyWindow: View {
+    static let scene = "viewOnly"
+    @State private var selection: SessionRef?
+    @State private var voice = VoiceInput()
+
+    init(ref: SessionRef?) {
+        _selection = State(initialValue: ref)
+    }
+
+    var body: some View {
+        Group {
+            if selection != nil {
+                TerminalScreen(selection: $selection, voice: voice, viewOnly: true, step: { _ in }) { EmptyView() }
+                    .id(selection)
+            } else {
+                ContentUnavailableView("No session", systemImage: "eye")
+            }
+        }
+        .frame(minWidth: 480, minHeight: 320)
+        .navigationTitle(selection.map { "\(Nicknames.shared.session(machine: $0.machine, name: $0.name)) · View Only" } ?? "View Only")
+        .navigationSubtitle(selection.map { Nicknames.shared.machine($0.machine) } ?? "")
     }
 }
 

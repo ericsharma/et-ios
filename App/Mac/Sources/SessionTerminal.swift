@@ -152,6 +152,9 @@ final class SessionTerminal: NSObject {
     }
 
     private(set) var ref: SessionRef
+    /// View only (plans/007): attached read-only, and nothing of it reaches
+    /// the session: no keys, paste, files, rename or size.
+    let readOnly: Bool
     private(set) var status: Status = .detached
     /// The session's size when it isn't the view's (another client is smaller).
     private(set) var sessionSize: (cols: Int, rows: Int)?
@@ -178,9 +181,10 @@ final class SessionTerminal: NSObject {
     var hasScreen: Bool { status == .live && !awaitingOutput }
     var showsMenu: Bool { view.getTerminal().showsMenu }
 
-    init(ref: SessionRef, fleet: Fleet) {
+    init(ref: SessionRef, fleet: Fleet, readOnly: Bool = false) {
         self.ref = ref
         self.fleet = fleet
+        self.readOnly = readOnly
         view = ETTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 500),
                               font: NSFont.monospacedSystemFont(ofSize: Self.fontSize, weight: .regular))
         super.init()
@@ -224,7 +228,7 @@ final class SessionTerminal: NSObject {
         task = Task {
             do {
                 let handle = try await host.mmAttach(machine: machine, name: name, cols: size.cols, rows: size.rows,
-                                                     history: 5000, readOnly: false)
+                                                     history: 5000, readOnly: readOnly)
                 guard self.generation == generation else {
                     await handle.detach()
                     return
@@ -337,7 +341,7 @@ final class SessionTerminal: NSObject {
 
     /// The window changed size: ask the session for the view's size.
     private func viewResized(cols: Int, rows: Int) {
-        guard let handle, status == .live else { return }
+        guard let handle, status == .live, !readOnly else { return }
         if let sentSize, sentSize == (cols, rows) { return }
         sentSize = (cols, rows)
         Task {
@@ -357,20 +361,28 @@ final class SessionTerminal: NSObject {
     func renamed(to name: String) { ref.name = name }
 
     func rename(to name: String) {
-        guard let handle else { return }
+        guard let handle, !readOnly else { return }
         Task {
             do { try await handle.rename(to: name) } catch { fleet?.flash("Rename failed: \(Fleet.describe(error))") }
         }
     }
 
     func send(_ bytes: [UInt8]) {
+        guard !readOnly else { return refuse() }
         input?.type(bytes)
     }
+
+    /// A view-only terminal sends nothing.
+    func refuse() {
+        fleet?.flash(Self.viewOnly)
+    }
+
+    static let viewOnly = "View only: nothing was sent."
 
     /// A message. Several lines go as a paste: one message for the agent,
     /// not one per line. Returns when the session has it, or why it has not.
     func type(_ text: String, pressEnter: Bool) async -> SendResult {
-        guard status == .live, let input else { return .notSent }
+        guard status == .live, let input, !readOnly else { return .notSent }
         let result = await input.send((text.contains("\n") ? BracketedPaste.wrap(text) : Array(text.utf8)) + (pressEnter ? [0x0D] : []))
         if result != .sent { fleet?.log.add("A message to \(ref.id) did not get there: \(result)") }
         return result
@@ -384,6 +396,7 @@ final class SessionTerminal: NSObject {
     // MARK: - Images and files
 
     func pasteImage(_ png: Data, sent: @escaping () -> Void = {}) {
+        guard !readOnly else { return refuse() }
         guard let handle else { return }
         fleet?.log.add("Pasting image (\(png.count) bytes) into \(ref.id)")
         Task {
@@ -399,6 +412,7 @@ final class SessionTerminal: NSObject {
     /// Enter) unless etd typed them. Image data with no file (a drag from
     /// a browser) is pasted as before.
     func sendFiles(_ urls: [URL], sent: @escaping () -> Void = {}) {
+        guard !readOnly else { return refuse() }
         fleet?.send(urls, to: ref.machine, session: ref.name) { [weak self] delivered in
             guard let self else { return }
             if !delivered.typed, !delivered.paths.isEmpty {
@@ -415,6 +429,8 @@ final class SessionTerminal: NSObject {
 
 extension SessionTerminal: @preconcurrency TerminalViewDelegate {
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        // Nor the terminal's own reports, which start with Esc.
+        guard !readOnly else { return data.first == 0x1B ? () : refuse() }
         // Not the reports of the mouse and the terminal: they start with Esc.
         if data.last == 0x0D || data.first == 0x03 {
             isWriting = false
