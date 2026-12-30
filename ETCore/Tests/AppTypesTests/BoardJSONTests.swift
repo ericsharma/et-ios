@@ -109,6 +109,23 @@ import Testing
         #expect(reply.opened == ["hub/task-7": 1_766_650_003])
     }
 
+    /// Several questions on one task (Board #455): each with its choices,
+    /// the text without etd's lines for an older app, one answer for all.
+    @Test func severalQuestions() throws {
+        let reply = try reply("overview")
+        let task = try #require(reply.forYou?.first { $0.id == 3 })
+        let questions = try #require(task.questions)
+        #expect(questions == [BoardAsk(text: "Which date format?", choices: ["ISO (Recommended)", "Locale"]),
+                              BoardAsk(text: "Where do the logs go?", choices: ["stdout", "A file (Recommended)", "Both"])])
+        #expect(task.choices == nil && BoardQuestion.asks(forWho: task.forWho, state: task.status.state, questions: questions.count))
+        #expect(BoardQuestion.text(task.body ?? "", questions: questions.map { ($0.text, $0.choices) }) == "For the new logger.")
+        #expect(BoardQuestion.answer(questions.map(\.text), picked: ["ISO (Recommended)", "A file (Recommended)"])
+            == "1. Which date format? ISO\n2. Where do the logs go? A file")
+        // An older etd: none, and the lines stay in the text.
+        let one = try #require(reply.forYou?.first { $0.id == 1 })
+        #expect(one.questions == nil)
+    }
+
     /// A task that waits for a date, and one that came back (Board #450):
     /// the one in `later`, out of For you; the other first there.
     @Test func laterAndBack() throws {

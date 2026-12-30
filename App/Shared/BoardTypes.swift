@@ -57,6 +57,25 @@ struct BoardParent: Decodable, Hashable, Sendable {
     var ended: Bool?
 }
 
+/// One of several questions on a task (etd `board::Question`, Board #455).
+struct BoardAsk: Decodable, Hashable, Sendable {
+    var text: String
+    var choices: [String]
+
+    init(text: String, choices: [String]) {
+        self.text = text
+        self.choices = choices
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        choices = try c.decodeIfPresent([String].self, forKey: .choices) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey { case text, choices }
+}
+
 /// A child agent on its parent's task page: the status in one word.
 struct BoardChild: Decodable, Identifiable, Hashable, Sendable {
     var id: UInt32
@@ -99,6 +118,9 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     /// An agent's question to you: the answers to tap (Board #447). Nil: none,
     /// or an older etd, which has them as lines of `body` only.
     var choices: [String]? = nil
+    /// Several questions at once, each with its choices (Board #455). Nil:
+    /// none, or an older etd, which has them as lines of `body` only.
+    var questions: [BoardAsk]? = nil
     /// While it is blocked: when etd opens it again (Unix seconds, UTC;
     /// Board #450). Nil: never, or an etd up to 0.0.52.
     var later: UInt64? = nil
@@ -107,7 +129,7 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs, parent, shell, reviewed
-        case delivery, accepted, after, budget, choices, later, back
+        case delivery, accepted, after, budget, choices, later, back, questions
         case forWho = "for"
     }
 

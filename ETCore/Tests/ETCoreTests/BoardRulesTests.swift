@@ -2,6 +2,37 @@ import Foundation
 import Testing
 @testable import ETCore
 
+/// Board #455: several questions on one card.
+@Suite struct BoardQuestionsTests {
+    let questions = [(text: "Which date format?", choices: ["ISO (Recommended)", "Locale"]), (text: "Where do logs go?", choices: ["stdout", "a file"])]
+
+    @Test func theTextWithoutTheLinesForAnOlderApp() {
+        let body = "For the logs.\n\nQuestions:\n1. Which date format?\n   - ISO (Recommended)\n   - Locale\n2. Where do logs go?\n   - stdout\n   - a file"
+        #expect(BoardQuestion.text(body, questions: questions) == "For the logs.")
+        #expect(BoardQuestion.text(String(body.drop(while: { $0 != "Q" })), questions: questions) == "")
+        // Changed by hand: kept as it is.
+        #expect(BoardQuestion.text(body + " (edited)", questions: questions) == body + " (edited)")
+        #expect(BoardQuestion.text("Plain.", questions: []) == "Plain.")
+    }
+
+    /// Send only once each question has a choice: never one for the owner.
+    @Test func oneAnswerForAll() {
+        let texts = questions.map(\.text)
+        #expect(BoardQuestion.answer(texts, picked: ["ISO (Recommended)", nil]) == nil)
+        #expect(BoardQuestion.answer(texts, picked: [nil, nil]) == nil)
+        #expect(BoardQuestion.answer(texts, picked: ["ISO (Recommended)", "a file"]) == "1. Which date format? ISO\n2. Where do logs go? a file")
+        #expect(BoardQuestion.answer([], picked: []) == nil)
+        #expect(BoardQuestion.answer(texts, picked: ["stdout"]) == nil)
+    }
+
+    @Test func onlyAnOpenTaskForYouAsks() {
+        #expect(BoardQuestion.asks(forWho: "you", state: "open", questions: 2))
+        #expect(!BoardQuestion.asks(forWho: "you", state: "done", questions: 2))
+        #expect(!BoardQuestion.asks(forWho: "anyone", state: "open", questions: 2))
+        #expect(!BoardQuestion.asks(forWho: "you", state: "open", questions: 0))
+    }
+}
+
 @Suite struct BoardRulesTests {
     @Test func aSwipeMarksDoneOnlyATaskWithNobodyOnIt() {
         for state in ["open", "waiting", "blocked"] {

@@ -60,8 +60,40 @@ public enum BoardQuestion {
     /// The task's text without the lines that etd added for an older app;
     /// any other text stays as it is.
     public static func text(_ body: String, choices: [String]) -> String {
-        let lines = ([heading] + choices.map { "- \($0)" }).joined(separator: "\n")
-        guard !choices.isEmpty, body.hasSuffix(lines) else { return body }
+        strip(body, ([heading] + choices.map { "- \($0)" }).joined(separator: "\n"), when: !choices.isEmpty)
+    }
+
+    /// Several questions (Board #455): the text without the lines that etd
+    /// added for an older app, `Questions:` and each numbered with its choices.
+    public static func text(_ body: String, questions: [(text: String, choices: [String])]) -> String {
+        var lines = ["Questions:"]
+        for (n, question) in questions.enumerated() {
+            lines.append("\(n + 1). \(question.text)")
+            lines += question.choices.map { "   - \($0)" }
+        }
+        return strip(body, lines.joined(separator: "\n"), when: !questions.isEmpty)
+    }
+
+    /// Questions to tap: a task for you that is open, with questions.
+    public static func asks(forWho: String, state: String, questions: Int) -> Bool {
+        asks(forWho: forWho, state: state, choices: questions > 0 ? [""] : [])
+    }
+
+    /// One answer to several questions (Board #455): each numbered, with the
+    /// words of its choice. Nil until each question has one: no question is
+    /// ever answered for the owner.
+    public static func answer(_ questions: [String], picked: [String?]) -> String? {
+        guard questions.count == picked.count, !questions.isEmpty else { return nil }
+        var lines: [String] = []
+        for (n, (question, choice)) in zip(questions, picked).enumerated() {
+            guard let choice else { return nil }
+            lines.append("\(n + 1). \(question) \(label(choice))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func strip(_ body: String, _ lines: String, when asked: Bool) -> String {
+        guard asked, body.hasSuffix(lines) else { return body }
         let rest = body.dropLast(lines.count)
         guard rest.isEmpty || rest.hasSuffix("\n\n") else { return body }
         return String(rest).trimmingCharacters(in: .newlines)
