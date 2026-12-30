@@ -747,11 +747,13 @@ struct DebugReview: View {
 /// `--board <file.json>` (debug builds): the Board of a file of answers, as
 /// `--review` has them, with no Board: for an agent's question with its
 /// choices (Board #447) on a simulator. `--board-open N`: task N's page;
-/// `--board-cards`: Home's cards of the questions for you.
+/// `--board-cards`: Home's cards of the questions for you; `--board-working
+/// <words>`: a change on its way that does not end (Board #461).
 struct DebugBoard: View {
     /// Kept: the app's body makes this view again at each change.
     @State private var board: BoardModel
     let cards: Bool
+    let working: String?
     @State private var opening: AppRoute?
 
     init?(_ arguments: [String]) {
@@ -762,6 +764,7 @@ struct DebugBoard: View {
         board.canned = replies
         _board = State(initialValue: board)
         cards = arguments.contains("--board-cards")
+        working = arguments.firstIndex(of: "--board-working").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let open = arguments.firstIndex(of: "--board-open").flatMap { arguments.indices.contains($0 + 1) ? UInt32(arguments[$0 + 1]) : nil }
         _opening = State(initialValue: open.map { .boardTask($0) })
     }
@@ -776,6 +779,11 @@ struct DebugBoard: View {
             .task { await board.refresh() }
         } else {
             BoardView(board: board, machines: { [] }, openSession: { _, _, _ in }, opening: $opening)
+                .task {
+                    guard let working else { return }
+                    try? await Task.sleep(for: .seconds(1))
+                    await board.busy(working) { try? await Task.sleep(for: .seconds(3600)) }
+                }
         }
     }
 }

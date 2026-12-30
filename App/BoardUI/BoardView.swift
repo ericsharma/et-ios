@@ -186,7 +186,9 @@ struct BoardView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let notice = board.notice {
+            if let working = board.working {
+                BoardWorking(what: working.what, since: working.since)
+            } else if let notice = board.notice {
                 Text(notice)
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 16).padding(.vertical, 10)
@@ -342,7 +344,7 @@ struct BoardView: View {
                 Label("Start", systemImage: "play.circle.fill").font(.headline)
             }
             .fixedSize()
-            .disabled(picked.isEmpty || starting)
+            .disabled(picked.isEmpty || starting || board.working != nil)
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .background(.bar)
@@ -352,17 +354,19 @@ struct BoardView: View {
         let ids = picked
         starting = true
         Task {
-            let started = await board.start(ids, on: machine)
-            starting = false
-            // Not started: the error is at the top, and the picks stay.
-            guard let started else { return }
-            stopSelecting()
-            // An older etd started only the first: stay, so its error shows.
-            guard board.error == nil else { return }
-            board.notice = "Started \(idsText(ids)) on \(started.machine)"
-            // etd makes the manymux session after it answers.
-            try? await Task.sleep(for: .seconds(2))
-            openSession(started.machine, started.session, true)
+            await board.busy("Starting \(idsText(ids)) on \(machine)") {
+                let started = await board.start(ids, on: machine)
+                starting = false
+                // Not started: the error is at the top, and the picks stay.
+                guard let started else { return }
+                stopSelecting()
+                // An older etd started only the first: stay, so its error shows.
+                guard board.error == nil else { return }
+                // etd makes the manymux session after it answers.
+                try? await Task.sleep(for: .seconds(2))
+                board.notice = "Started \(idsText(ids)) on \(started.machine)"
+                openSession(started.machine, started.session, true)
+            }
         }
     }
 
@@ -399,6 +403,10 @@ final class BoardModel {
     var error: String?
     /// A short line over the screen ("Woke trigkey/claude").
     var notice: String?
+    /// A change on its way, in words ("Starting #12 on trigkey"), and since
+    /// when: a start takes about 5 s, so the Board shows a spinner and its
+    /// buttons wait (Board #461).
+    private(set) var working: (what: String, since: Date)?
     private let host: () -> IrohHost?
     private let log: (String) -> Void
     /// Each overview it reads: Home and the widget have the same.
@@ -551,31 +559,42 @@ final class BoardModel {
         }
     }
 
-    /// Runs one change; false (and `error` set) if it failed.
+    /// Runs one change, and the refresh after it, with `busy` as `working`;
+    /// nil (and `error` set) if it failed.
     @discardableResult
-    func run(_ op: BoardOp, _ what: String) async -> BoardReply? {
-        do {
-            let reply = try await ask(op)
-            error = nil
-            await refresh()
-            return reply
-        } catch {
-            show(error, what)
-            return nil
+    func run(_ op: BoardOp, _ what: String, busy: String? = nil) async -> BoardReply? {
+        await self.busy(busy ?? "Saving") {
+            do {
+                let reply = try await ask(op)
+                error = nil
+                await refresh()
+                return reply
+            } catch {
+                show(error, what)
+                return nil
+            }
         }
+    }
+
+    /// `body` with `what` as `working`; one inside another keeps the outer words.
+    func busy<T>(_ what: String, _ body: () async -> T) async -> T {
+        let outer = working == nil
+        if outer { working = (what, .now) }
+        defer { if outer { working = nil } }
+        return await body()
     }
 
     /// One change to task `id`; false (and `error` set) if it failed.
     @discardableResult
     func change(_ id: UInt32, _ change: BoardChange) async -> Bool {
-        await run(.change(id, change), "change #\(id)") != nil
+        await run(.change(id, change), "change #\(id)", busy: change.busy(id)) != nil
     }
 
     /// The owner's tap is the go-ahead to wake an idle agent (D3), so every
     /// message from the app asks etd to wake it.
     @discardableResult
     func tell(to: BoardWho, task: UInt32?, text: String) async -> Bool {
-        guard let reply = await run(.tell(to: to, task: task, text: text, wake: true), "message to \(to)") else { return false }
+        guard let reply = await run(.tell(to: to, task: task, text: text, wake: true), "message to \(to)", busy: "Sending to \(to)") else { return false }
         notice = reply.wake.flatMap { $0.isEmpty ? nil : $0 } ?? "Sent to \(to)"
         return true
     }
@@ -585,7 +604,7 @@ final class BoardModel {
     func start(_ ids: [UInt32], on machine: String) async -> (machine: String, session: String)? {
         guard let id = ids.first else { return nil }
         let with = Array(ids.dropFirst())
-        guard let reply = await run(.start(id, on: machine, with: with), "start \(idsText(ids))") else { return nil }
+        guard let reply = await run(.start(id, on: machine, with: with), "start \(idsText(ids))", busy: "Starting \(idsText(ids)) on \(machine)") else { return nil }
         if let waits = reply.task?.status.waits {
             notice = "\(machine) is off: #\(id) \(waits)"
             return nil
@@ -602,7 +621,8 @@ final class BoardModel {
     /// A new agent on the checkout's machine brings it level with origin;
     /// returns its manymux session.
     func fix(_ checkout: BoardCheckout) async -> (machine: String, session: String)? {
-        guard let reply = await run(.reposFix(repo: checkout.name, machine: checkout.machine), "fix \(checkout.id)") else { return nil }
+        let busy = "Starting an agent on \(checkout.machine)"
+        guard let reply = await run(.reposFix(repo: checkout.name, machine: checkout.machine), "fix \(checkout.id)", busy: busy) else { return nil }
         if let task = reply.task, let waits = task.status.waits {
             notice = "\(checkout.machine) is off: #\(task.id) \(waits)"
             return nil
@@ -616,12 +636,14 @@ final class BoardModel {
     /// does not carry.
     @discardableResult
     func add(_ task: NewBoardTask) async -> Bool {
-        let op = BoardOp.add(title: task.title, body: task.body, forWho: task.forWho, project: task.project, needs: task.needs)
-        guard let reply = await run(op, "new task") else { return false }
-        guard let id = reply.task?.id else { return true }
-        if task.auto { await change(id, .auto(true)) }
-        if task.priority { await change(id, .priority(true)) }
-        return true
+        await busy("Adding the task") {
+            let op = BoardOp.add(title: task.title, body: task.body, forWho: task.forWho, project: task.project, needs: task.needs)
+            guard let reply = await run(op, "new task") else { return false }
+            guard let id = reply.task?.id else { return true }
+            if task.auto { await change(id, .auto(true)) }
+            if task.priority { await change(id, .priority(true)) }
+            return true
+        }
     }
 
     /// Confirm or Deny a change a shell asked for. An unknown, answered or
@@ -657,7 +679,7 @@ final class BoardModel {
     }
 
     func markRead() async {
-        await run(.inbox(peek: false), "mark read")
+        await run(.inbox(peek: false), "mark read", busy: "Marking read")
     }
 
     private func show(_ error: Error, _ what: String) {
@@ -668,6 +690,22 @@ final class BoardModel {
 
     private static func text(_ error: any Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+    }
+}
+
+private extension BoardChange {
+    /// The spinner's words while it is on its way.
+    func busy(_ id: UInt32) -> String {
+        switch self {
+        case .done: "Marking #\(id) done"
+        case .drop: "Dropping #\(id)"
+        case .reopen: "Reopening #\(id)"
+        case .give(let to): "Giving #\(id) to \(to)"
+        case .note: "Adding the note to #\(id)"
+        case .accept: "Accepting #\(id)"
+        case .revise: "Sending the revision of #\(id)"
+        case .auto, .priority: "Saving #\(id)"
+        }
     }
 }
 
@@ -895,7 +933,7 @@ private struct TaskPage: View {
                     TextField(task.agent.map { "Reply to \($0)" } ?? "Add a note", text: $reply, axis: .vertical)
                         .lineLimit(1...6)
                     Button(task.agent == nil ? "Add note" : "Send", systemImage: "paperplane") { send(task) }
-                        .disabled(ReplyDraft.outgoing(reply).isEmpty || sending)
+                        .disabled(ReplyDraft.outgoing(reply).isEmpty || sending || board.working != nil)
                 }
             } else {
                 Text("Loading…").foregroundStyle(.secondary)
@@ -909,15 +947,18 @@ private struct TaskPage: View {
                     Button("Copy task", systemImage: "doc.on.doc") { Clipboard.copy(copyText(task)) }
                 }
                 ToolbarItemGroup(placement: .boardActions) {
+                    let busy = board.working != nil
                     if task.status.closed {
                         Button("Reopen", systemImage: "arrow.uturn.backward") { act(.reopen) }
+                            .disabled(busy)
                     } else if task.status.state == "review" {
                         // A child's answer is its parent's to take, not yours.
                         if BoardRules.canReview(state: task.status.state, parentWaits: task.parentWaits) {
                             Button("Accept", systemImage: "checkmark.seal") { act(.accept(tip: task.status.tip)) }
+                                .disabled(busy)
                             Spacer()
                             Button("Revise", systemImage: "arrow.uturn.left.circle") { sendReply { await board.change(id, .revise($0, tip: nil)) } }
-                                .disabled(ReplyDraft.outgoing(reply).isEmpty || sending)
+                                .disabled(ReplyDraft.outgoing(reply).isEmpty || sending || busy)
                         }
                     } else {
                         if !task.status.held {
@@ -928,10 +969,11 @@ private struct TaskPage: View {
                                     }
                                 }
                             }
+                            .disabled(busy)
                             Spacer()
                         }
                         Button("Done", systemImage: "checkmark.circle") { sendReply { await board.change(id, .done(note: $0)) } }
-                            .disabled(sending)
+                            .disabled(sending || busy)
                         Spacer()
                         Menu("Give to", systemImage: "arrowshape.turn.up.right") {
                             Button("Anyone") { act(.give(to: "anyone")) }
@@ -940,9 +982,10 @@ private struct TaskPage: View {
                                 Button(agent.name) { act(.give(to: agent.name)) }
                             }
                         }
+                        .disabled(busy)
                         Spacer()
                         Button("Drop", systemImage: "trash", role: .destructive) { sendReply { await board.change(id, .drop(note: $0)) } }
-                            .disabled(sending)
+                            .disabled(sending || busy)
                     }
                 }
             }
@@ -977,13 +1020,16 @@ private struct TaskPage: View {
 
     private func start(on machine: String) {
         Task {
-            guard let started = await board.start([id], on: machine) else {
+            await board.busy("Starting #\(id) on \(machine)") {
+                guard let started = await board.start([id], on: machine) else {
+                    await load()
+                    return
+                }
                 await load()
-                return
+                // etd makes the manymux session after it answers.
+                try? await Task.sleep(for: .seconds(2))
+                openSession(started.machine, started.session, true)
             }
-            // etd makes the manymux session after it answers.
-            try? await Task.sleep(for: .seconds(2))
-            openSession(started.machine, started.session, true)
         }
     }
 
@@ -1102,6 +1148,40 @@ private struct BudgetSection: View {
                 .tint(fraction >= 1 ? .red : fraction >= 0.8 ? .orange : .accentColor)
         } else {
             Text(text).font(.caption).monospacedDigit()
+        }
+    }
+}
+
+/// A change on its way: a spinner, its words and the seconds so far, in the
+/// notice's place (Board #461). Shown after a quarter second, so a quick
+/// change does not flash it.
+private struct BoardWorking: View {
+    let what: String
+    let since: Date
+    @State private var shown = false
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { context in
+            let seconds = max(0, Int(context.date.timeIntervalSince(since)))
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(seconds >= 1 ? "\(what)… \(seconds) s" : "\(what)…").monospacedDigit()
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: Capsule())
+            // Over a task page's bottom bar, whose buttons wait meanwhile.
+            #if os(iOS)
+            .padding(.bottom, 76)
+            #else
+            .padding(.bottom, 16)
+            #endif
+            .accessibilityElement(children: .combine)
+        }
+        .opacity(shown ? 1 : 0)
+        .task(id: since) {
+            try? await Task.sleep(for: .milliseconds(250))
+            withAnimation(.easeOut(duration: 0.15)) { shown = true }
         }
     }
 }
