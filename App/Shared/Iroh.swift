@@ -580,11 +580,7 @@ final class IrohHost: @unchecked Sendable {
     /// Writes the selection as Markdown on the archive, sends it to
     /// `machine` and types its path into `session`.
     func logbookSend(_ selection: LogbookSelection, to machine: String, session: String) async throws -> SentFiles {
-        let selection: LogSelection = switch selection {
-        case .turns(let key, let ids): .turns(key: key.link, turnIds: ids)
-        case .reportSection(let report, let project): .reportSection(reportId: report, projectId: project)
-        case .finding(let run, let finding): .finding(runId: run, findingId: finding)
-        }
+        let selection = LogSelection(selection)
         let delivered = try await mapped {
             try await host.logbookSend(selection: selection, to: machine, session: session, progress: ProgressRelay { _, _ in })
         }
@@ -719,6 +715,17 @@ extension Live.Snapshot {
             forks: s.forks.map { Live.ForkPoint(entry: $0.entry, text: $0.text) },
             total: s.total.map { Live.Total(input: $0.input, output: $0.output, cacheRead: $0.cacheRead, cacheWrite: $0.cacheWrite) },
             notice: s.notice.map { Live.Notice(level: $0.level, text: $0.text, at: date(ms: $0.at)) })
+    }
+}
+
+extension LogSelection {
+    init(_ selection: LogbookSelection) {
+        self = switch selection {
+        case .turns(let key, let ids): .turns(key: key.link, turnIds: ids)
+        case .reportSection(let report, let project): .reportSection(reportId: report, projectId: project)
+        // One proposal needs an archive after 0.0.52; an older one refuses it.
+        case .finding(let run, let finding, let proposal): .finding(runId: run, findingId: finding, proposalId: proposal)
+        }
     }
 }
 

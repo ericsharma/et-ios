@@ -98,8 +98,9 @@ enum LogbookSelection: Sendable, Equatable {
     /// Turns of one transcript, by prompt uuid.
     case turns(LogbookKey, [String])
     case reportSection(reportId: String, projectId: String)
-    /// A meta finding and its proposals, for an agent to carry out (D8).
-    case finding(runId: String, findingId: String)
+    /// A meta finding and its proposals, for an agent to carry out (D8);
+    /// with `proposalId`, only that proposal (etd after 0.0.52, Board #457).
+    case finding(runId: String, findingId: String, proposalId: String? = nil)
 }
 
 /// The watcher's report (PLAN-logbook §4.4).
