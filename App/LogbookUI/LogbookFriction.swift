@@ -1,3 +1,4 @@
+import ETCore
 import SwiftUI
 
 // Friction marks (PLAN-logbook-v2 B5): on cards, on turns, and in a strip
@@ -27,6 +28,99 @@ struct LogbookSignalKind {
 }
 
 /// A symbol and count per kind ("⚡2 ✋1 ⊗5"); nothing without friction.
+/// A Board task to make from the Logbook's friction (plans/009 step 5):
+/// what the sheet starts with.
+struct LogbookTaskDraft: Identifiable {
+    let id = UUID()
+    var title: String
+    var body: String
+    var project: String
+
+    /// A finding of the meta run, with its evidence.
+    @MainActor init(finding: MetaRun.Finding, logbook: Logbook) {
+        let sessions = finding.evidence.map { LogbookKey(id: $0.key).flatMap(logbook.session) }
+        let evidence = zip(finding.evidence, sessions).map { item, session in
+            FrictionTask.Evidence(machine: session?.key.machine ?? String(item.key.prefix { $0 != "/" }),
+                                  session: session.flatMap { $0.mmSession.isEmpty ? nil : $0.mmSession }, excerpt: item.excerpt)
+        }
+        let kind = LogbookSignalKind(finding.kind).name
+        title = finding.title
+        body = FrictionTask.body(summary: "\(kind), \(finding.count) time\(finding.count == 1 ? "" : "s") in \(finding.sessions) session\(finding.sessions == 1 ? "" : "s")",
+                                 evidence: evidence)
+        project = Self.mostCommon(sessions.compactMap { FrictionTask.project(repo: $0?.repo) }) ?? ""
+    }
+
+    /// A turn with friction marks.
+    @MainActor init(signals: [LogbookSignal], session: LogbookSession?, key: LogbookKey) {
+        let kinds = LogbookSignalKind.order.filter { kind in signals.contains { $0.kind == kind } }.map { LogbookSignalKind($0).name }
+        let names = kinds.isEmpty ? "Friction" : kinds.joined(separator: ", ")
+        let mm = session.flatMap { $0.mmSession.isEmpty ? nil : $0.mmSession }
+        title = FrictionTask.oneLine("\(names): \(signals.first?.excerpt ?? "")", max: 90)
+        body = FrictionTask.body(summary: "\(names) in one turn of \(session?.label ?? key.id)",
+                                 evidence: signals.map { FrictionTask.Evidence(machine: key.machine, session: mm, excerpt: $0.excerpt) })
+        project = FrictionTask.project(repo: session?.repo) ?? ""
+    }
+
+    private static func mostCommon(_ names: [String]) -> String? {
+        Dictionary(grouping: names, by: { $0 }).max { $0.value.count < $1.value.count }?.key
+    }
+}
+
+/// Create Board Task…: the draft to edit, added through the Board's
+/// machine; then the task's page opens (et://board/task/N, plans/003).
+struct LogbookTaskSheet: View {
+    @State var draft: LogbookTaskDraft
+    let logbook: Logbook
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var adding = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Title", text: $draft.title)
+                Section("Details") {
+                    TextEditor(text: $draft.body)
+                        .font(.callout)
+                        .frame(minHeight: 160)
+                }
+                TextField("Project (a repository's folder name)", text: $draft.project)
+                    .autocorrectionDisabled()
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.callout)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("New Board Task")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(adding ? "Adding…" : "Add") { Task { await add() } }
+                        .disabled(adding || ReplyDraft.outgoing(draft.title).isEmpty)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 520, minHeight: 420)
+        #endif
+    }
+
+    private func add() async {
+        adding = true
+        defer { adding = false }
+        do {
+            let project = ReplyDraft.outgoing(draft.project)
+            let id = try await logbook.addTask(title: ReplyDraft.outgoing(draft.title), body: draft.body,
+                                               project: project.isEmpty ? nil : project)
+            dismiss()
+            if let id { openURL(AppRoute.boardTask(id).url) } else { logbook.notice = "Added to the Board" }
+        } catch {
+            self.error = Logbook.describe(error)
+        }
+    }
+}
+
 struct LogbookFrictionMarks: View {
     let friction: [String: Int]
 

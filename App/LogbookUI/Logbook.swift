@@ -603,6 +603,15 @@ final class Logbook {
         LogbookTranscript(key: key, agent: agent(key), readers: EtLinkTurns.reader, archive: archive, log: log)
     }
 
+    /// A Board task for anyone, through the Board's machine; its number,
+    /// or nil from an etd that does not say it.
+    func addTask(title: String, body: String, project: String?) async throws -> UInt32? {
+        guard let host = archive() else { throw HostError.other("Not connected to the Board's machine") }
+        let reply = try await host.board(.add(title: title, body: body, forWho: "anyone", project: project))
+        log("Logbook: Board task \(reply.task.map { "#\($0.id)" } ?? "added"): \(title)")
+        return reply.task?.id
+    }
+
     nonisolated static func describe(_ error: any Error) -> String {
         guard let error = error as? HostError else { return String(describing: error) }
         return switch error {

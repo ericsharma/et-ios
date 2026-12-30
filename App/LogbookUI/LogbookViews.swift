@@ -38,6 +38,7 @@ struct LogbookTranscriptView: View {
     @State private var transcript: LogbookTranscript?
     @State private var selected: Set<String> = []
     @State private var sending: LogbookSendTarget?
+    @State private var newTask: LogbookTaskDraft?
     @State private var atBottom = true
     /// The turn to keep in view after Load earlier.
     @State private var anchor: String?
@@ -115,6 +116,7 @@ struct LogbookTranscriptView: View {
         .sheet(item: $sending) { target in
             LogbookSendSheet(target: target, machines: machines, logbook: logbook)
         }
+        .sheet(item: $newTask) { LogbookTaskSheet(draft: $0, logbook: logbook) }
         // Starts once the list has the session: its size picks the tail.
         .task(id: session != nil) {
             guard transcript == nil, let session else { return }
@@ -275,8 +277,16 @@ struct LogbookTranscriptView: View {
                     }
                     let byTurn = Dictionary(grouping: signals, by: \.turn)
                     ForEach(transcript.turns) { turn in
-                        LogbookTurnView(turn: turn, selected: selected.contains(turn.id), signals: byTurn[turn.id] ?? []) {
+                        let marks = byTurn[turn.id] ?? []
+                        LogbookTurnView(turn: turn, selected: selected.contains(turn.id), signals: marks) {
                             if selected.contains(turn.id) { selected.remove(turn.id) } else { selected.insert(turn.id) }
+                        }
+                        .contextMenu {
+                            if !marks.isEmpty {
+                                Button("Create Board Task…", systemImage: "checklist") {
+                                    newTask = LogbookTaskDraft(signals: marks, session: session, key: key)
+                                }
+                            }
                         }
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.orange, lineWidth: flashed == turn.id ? 2 : 0))
                         .id(turn.id)

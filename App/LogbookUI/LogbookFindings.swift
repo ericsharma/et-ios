@@ -443,6 +443,7 @@ struct LogbookFindingsView: View {
     let logbook: Logbook
     let machines: [MmMachine]
     @State private var sending: LogbookSendTarget?
+    @State private var newTask: LogbookTaskDraft?
 
     private var findings: LogbookFindings { logbook.findings }
 
@@ -461,7 +462,7 @@ struct LogbookFindingsView: View {
                                            description: Text("Run reads every machine's friction and changes the agents' instructions to avoid it."))
                 }
                 ForEach(findings.shown) { finding in
-                    FindingCard(finding: finding, logbook: logbook) {
+                    FindingCard(finding: finding, logbook: logbook, createTask: { newTask = LogbookTaskDraft(finding: finding, logbook: logbook) }) {
                         sending = LogbookSendTarget(selection: .finding(runId: findings.run?.id ?? "", findingId: finding.id),
                                                     title: "the finding “\(finding.title)”")
                     }
@@ -478,6 +479,7 @@ struct LogbookFindingsView: View {
         .navigationTitle("Findings")
         .task { await findings.load() }
         .sheet(item: $sending) { LogbookSendSheet(target: $0, machines: machines, logbook: logbook) }
+        .sheet(item: $newTask) { LogbookTaskSheet(draft: $0, logbook: logbook) }
     }
 
     private var header: some View {
@@ -512,6 +514,8 @@ struct LogbookFindingsView: View {
 struct FindingCard: View {
     let finding: MetaRun.Finding
     let logbook: Logbook
+    /// Create Board Task… with the finding's title and evidence.
+    var createTask: (() -> Void)?
     let send: () -> Void
     @State private var details = false
 
@@ -527,6 +531,9 @@ struct FindingCard: View {
                 Menu {
                     if finding.proposals.contains(where: { $0.route == "agent" }) {
                         Button("Send to Agent…", systemImage: "paperplane", action: send)
+                    }
+                    if let createTask {
+                        Button("Create Board Task…", systemImage: "checklist", action: createTask)
                     }
                     Button("Don't Propose Again", systemImage: "xmark", role: .destructive) { findings.reject(finding) }
                 } label: {
