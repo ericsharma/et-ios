@@ -34,7 +34,7 @@ import Testing
         #expect(task.saidBy == "a shell on laptop, not confirmed")
         #expect(task.reviewed == "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d")
         #expect(task.after == [3])
-        #expect(task.budget == BoardBudget(calls: 12, limitCalls: 400, limitSecs: 10_800, started: 1_766_650_005, claudeSession: "s-1"))
+        #expect(task.budget == BoardBudget(calls: 12, limitCalls: 400, limitSecs: 10_800, started: 1_766_650_005, claudeSession: "s-1", model: "opus"))
     }
 
     private func check(_ messages: [BoardMessage]?) {
@@ -138,11 +138,27 @@ import Testing
         #expect(reply.machines == [AutopilotMachine(
             machine: "hub", slots: 2, running: [7],
             fiveHour: BoardUsage(used: 41.5, resets: 1_766_653_600), weekly: BoardUsage(used: 80, resets: 1_766_653_600),
-            pausedUntil: 1_766_653_600, why: "weekly limit", abilitiesText: "macOS, arm64")])
+            pausedUntil: 1_766_653_600, why: "weekly limit", abilitiesText: "macOS, arm64",
+            fiveHourCeiling: 90, weeklyCeiling: 75)])
         #expect(reply.approvals == [AutopilotApproval(id: 3, project: "etd", forWho: "anyone", perDay: 4,
                                                       until: 1_766_736_400, usedToday: 1, on: ["hub"])])
         #expect(reply.next == 8)
         #expect(reply.nextWhy == "#8 needs xcode")
+        #expect(reply.model == "opus")
+    }
+
+    /// Board #460's ops, as etd's `Op` reads them.
+    @Test func autopilotSettingOps() throws {
+        let ops: [(BoardOp, NSDictionary)] = [
+            (.slots(machine: "hub", slots: 2), ["op": "slots", "machine": "hub", "slots": 2]),
+            (.autopilotLimits(machine: "hub", fiveHour: 90, weekly: 75),
+             ["op": "autopilot_limits", "machine": "hub", "five_hour": 90, "weekly": 75]),
+            (.autopilotModel(""), ["op": "autopilot_model", "model": ""]),
+        ]
+        for (op, want) in ops {
+            let json = try JSONSerialization.jsonObject(with: Data(op.json.utf8)) as? NSDictionary
+            #expect(json == ["by": ["kind": "you"], "op": want])
+        }
     }
 
     @Test func everyStatus() throws {

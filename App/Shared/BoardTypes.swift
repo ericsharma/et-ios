@@ -132,9 +132,11 @@ struct BoardBudget: Decodable, Hashable, Sendable {
     /// When the agent started (again, after a revision).
     var started: UInt64
     var claudeSession: String?
+    /// The model its agent starts with (etd Board #460); nil: the machine's default.
+    var model: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case calls, started
+        case calls, started, model
         case limitCalls = "limit_calls"
         case limitSecs = "limit_secs"
         case claudeSession = "claude_session"
@@ -216,6 +218,10 @@ struct AutopilotMachine: Decodable, Hashable, Sendable, Identifiable {
     var why: String?
     /// One-line summary of what this machine can do (`etd machines`).
     var abilitiesText: String? = nil
+    /// Where Autopilot starts nothing there, in percent of each window
+    /// (etd Board #460). Nil: an etd up to 0.0.52, with 80 and 70 everywhere.
+    var fiveHourCeiling: Int? = nil
+    var weeklyCeiling: Int? = nil
 
     var id: String { machine }
 
@@ -224,6 +230,8 @@ struct AutopilotMachine: Decodable, Hashable, Sendable, Identifiable {
         case fiveHour = "five_hour"
         case pausedUntil = "paused_until"
         case abilitiesText = "abilities_text"
+        case fiveHourCeiling = "five_hour_ceiling"
+        case weeklyCeiling = "weekly_ceiling"
     }
 }
 
@@ -857,6 +865,9 @@ struct BoardReply: Decodable, Sendable {
     var approvals: [AutopilotApproval]?
     var next: UInt32?
     var nextWhy: String? = nil
+    /// The model Autopilot's agents start with (etd Board #460); nil or
+    /// empty: each machine's default, or an etd up to 0.0.52.
+    var model: String? = nil
     var agents: [BoardAgent]?
     var open: Int?
     var unread: Int?
@@ -886,7 +897,7 @@ struct BoardReply: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, with, repos, changes
-        case review, autopilot, on, machines, approvals, next, confirms, children, opened
+        case review, autopilot, on, machines, approvals, next, confirms, children, opened, model
         case nextWhy = "next_why"
         case forYou = "for_you"
     }
@@ -918,6 +929,15 @@ enum BoardOp: Sendable {
     /// `on`: the machines its tasks may run on; empty: any.
     case allow(project: String, forWho: BoardWho?, perDay: Int, until: UInt64?, on: [String])
     case revoke(UInt32)
+    /// Autopilot agents at a time on `machine` (etd Board #287): 1 by default,
+    /// at most 8, 0 for none; answers `autopilot`.
+    case slots(machine: String, slots: Int)
+    /// Autopilot starts nothing on `machine` at these percents of its windows
+    /// (etd Board #460); answers `autopilot`. An etd up to 0.0.52 refuses it.
+    case autopilotLimits(machine: String, fiveHour: Int, weekly: Int)
+    /// The model of Autopilot's agents (etd Board #460); empty: each
+    /// machine's default. An etd up to 0.0.52 refuses it.
+    case autopilotModel(String)
     /// Confirm (`yes`) or Deny a change a shell asked for (`BoardConfirm`).
     /// Confirm answers with the change's own reply; Deny answers `ok`.
     /// `what` and `text`: the words the app showed, exactly as they came;
@@ -966,6 +986,10 @@ enum BoardOp: Sendable {
             if !on.isEmpty { allow["on"] = on }
             op = allow
         case .revoke(let id): op = ["op": "revoke", "id": id]
+        case .slots(let machine, let slots): op = ["op": "slots", "machine": machine, "slots": slots]
+        case .autopilotLimits(let machine, let fiveHour, let weekly):
+            op = ["op": "autopilot_limits", "machine": machine, "five_hour": fiveHour, "weekly": weekly]
+        case .autopilotModel(let model): op = ["op": "autopilot_model", "model": model]
         case .confirm(let id, let yes, let what, let text):
             var confirm: [String: Any] = ["op": "confirm", "id": id, "yes": yes]
             if let what { confirm["what"] = what }
