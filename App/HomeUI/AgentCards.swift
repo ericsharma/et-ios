@@ -388,3 +388,48 @@ struct NextBar: View {
         .accessibilityHint("Opens the agent that waits for you")
     }
 }
+
+/// Sessions the hub's checkpoint has that are not running: one row, Restore
+/// at hand, the list behind the disclosure. Swipe hides them. Home on the
+/// iPhone, the sidebar on the Mac.
+struct ClosedSessions<Desk: AgentDesk>: View {
+    let desk: Desk
+    let missing: ClosedSessionsState.Missing
+    @State private var expanded = false
+
+    var body: some View {
+        let closed = missing.sessions
+        Section {
+            DisclosureGroup(isExpanded: $expanded) {
+                ForEach(closed, id: \.target) { saved in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(saved.target).font(.callout.monospaced())
+                        Text(saved.command).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Button("Hide", systemImage: "eye.slash") { desk.hideMissing() }
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(closed.count) closed session\(closed.count == 1 ? "" : "s")")
+                        Text("Saved \(missing.checkpoint.savedAgo) ago · \(closed.map(\.target).joined(separator: ", "))")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    if desk.mmRestoring {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Restore") { desk.restoreCheckpoint() }
+                            .buttonStyle(.bordered).controlSize(.small)
+                    }
+                }
+                .swipeActions { Button("Hide", systemImage: "eye.slash") { desk.hideMissing() } }
+                .contextMenu { Button("Hide", systemImage: "eye.slash") { desk.hideMissing() } }
+            }
+        } footer: {
+            if expanded {
+                Text("From the checkpoint \(desk.hubName ?? "the hub") saves every 15 minutes. Restore starts these again; running sessions are left alone.")
+            }
+        }
+    }
+}

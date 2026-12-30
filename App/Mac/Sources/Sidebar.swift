@@ -100,6 +100,11 @@ struct Sidebar: View {
             fleet.flash(notice)
             logbook.notice = nil
         }
+        .alert("Restore", isPresented: Binding(get: { fleet.mmRestoreOutput != nil }, set: { if !$0 { fleet.mmRestoreOutput = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(fleet.mmRestoreOutput ?? "")
+        }
     }
 
     private func letGo() {
@@ -133,6 +138,8 @@ struct Sidebar: View {
         group(.working, "Working")
         group(.done, "Finished")
         group(.read, "Seen")
+        tasksForYou
+        restoreRow
         let quiet = feed.rows(in: .quiet)
         if !quiet.isEmpty {
             Section("\(quiet.count) quiet", isExpanded: $showQuiet) {
@@ -155,9 +162,35 @@ struct Sidebar: View {
         }
     }
 
+    /// The Board's open tasks for the owner, as on the iPhone's Home.
+    @ViewBuilder private var tasksForYou: some View {
+        if feed.tasksForYou > 0 {
+            Section {
+                Button { openWindow(id: "board") } label: {
+                    HStack {
+                        Label("\(feed.tasksForYou) Board task\(feed.tasksForYou == 1 ? "" : "s") for you", systemImage: "checklist")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open the Board (⌘⇧B)")
+            }
+        }
+    }
+
+    /// The hub's checkpoint has sessions that do not run.
+    @ViewBuilder private var restoreRow: some View {
+        if let missing = fleet.closedSessions.missing {
+            ClosedSessions(desk: fleet, missing: missing)
+        }
+    }
+
     // MARK: - By machine
 
     @ViewBuilder private var machines: some View {
+        restoreRow
         ForEach(fleet.machines) { machine in
             // A machine with no sessions is just its header: still a place to
             // drop files.

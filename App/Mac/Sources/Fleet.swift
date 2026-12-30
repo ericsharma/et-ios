@@ -58,6 +58,13 @@ final class Fleet: AgentDesk {
     @ObservationIgnored private var ranked = false
     private(set) var network: NetInfo?
     private(set) var hubName: String?
+    /// Saved sessions not running (`mm checkpoint show` on the hub), for
+    /// the sidebar's Restore row.
+    private(set) var closedSessions = ClosedSessionsState()
+    @ObservationIgnored private var checkpointRead: Date?
+    private(set) var mmRestoring = false
+    /// What the last `mm checkpoint restore` printed, until dismissed.
+    var mmRestoreOutput: String?
     /// A short message at the bottom of the window (spawn failed, bell…).
     private(set) var notice: String?
     /// A session to show (a tapped notification, an agent that has moved on);
@@ -656,6 +663,48 @@ final class Fleet: AgentDesk {
         guard hubHost === host else { return }
         if listed != machines { machines = listed }
         updateBadge()
+        if checkpointRead.map({ Date().timeIntervalSince($0) > 60 }) ?? true { await checkCheckpoint(host) }
+    }
+
+    // MARK: - Closed sessions: the hub's checkpoint (plans/007)
+
+    /// Compares the hub's checkpoint with the running sessions, once a
+    /// minute at most (each `mm` call starts an `mm agent`).
+    private func checkCheckpoint(_ host: IrohHost) async {
+        checkpointRead = Date()
+        guard let hub = hubName, let output = try? await host.run("mm checkpoint show").output else { return }
+        guard hubHost === host else { return }
+        let running = ClosedSessionsState.running(machines.map { ($0.name, $0.sessions.map(\.name)) }, hub: hub)
+        // A machine not answering lists no sessions; its own may still run.
+        let unanswered = Set(machines.filter { $0.error != nil || $0.connecting }.map(\.name))
+        if closedSessions.read(show: output, hub: hub, running: running, unanswered: unanswered) {
+            log.add("Checkpoint: couldn't read `mm checkpoint show`")
+        }
+    }
+
+    /// The Restore row's Hide: these stay closed.
+    func hideMissing() {
+        closedSessions.hide()
+    }
+
+    /// Starts the saved sessions that are not running (running ones are
+    /// left alone), shows what it printed, and lists again.
+    func restoreCheckpoint() {
+        guard let host = hubHost, !mmRestoring else { return }
+        mmRestoring = true
+        Task {
+            defer { mmRestoring = false }
+            do {
+                let (output, code) = try await host.run("mm checkpoint restore")
+                log.add("Checkpoint restore (exit \(code)): \(output.suffix(300))")
+                mmRestoreOutput = ClosedSessionsState.restoreText(output, exitCode: code)
+            } catch {
+                log.add("Checkpoint restore failed: \(error)")
+                mmRestoreOutput = "Restore failed: \(Self.describe(error))"
+            }
+            checkpointRead = nil
+            await refreshMachines()
+        }
     }
 
     private func refreshMachine(_ name: String) async {
@@ -983,6 +1032,7 @@ final class Fleet: AgentDesk {
                 let (host, api) = try route(ref.machine)
                 try await host.mmKill(machine: api, name: ref.name)
                 log.add("Ended \(ref.id)")
+                closedSessions.ended(ref.name, on: ref.machine, hub: hubName ?? "")
             } catch {
                 flash("Couldn't end \(ref.name): \(Self.describe(error))")
             }

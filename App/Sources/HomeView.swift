@@ -108,8 +108,8 @@ struct AgentList: View {
                     .tint(.primary)
                 }
             }
-            if let missing = session.mmMissing {
-                ClosedSessions(session: session, checkpoint: missing.checkpoint, closed: missing.sessions)
+            if let missing = session.closedSessions.missing {
+                ClosedSessions(desk: session, missing: missing)
             }
             quiet
         }

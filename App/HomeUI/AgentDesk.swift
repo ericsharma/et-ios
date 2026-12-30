@@ -33,6 +33,15 @@ import Foundation
     /// Opens one transcript of a session in the Logbook: a fork's original,
     /// or the fork of an original (plans/012).
     func openTranscript(_ key: LogbookKey, of name: String)
+
+    // Home's Restore row: the hub's checkpoint (ClosedSessions)
+    /// The hub's network name: the checkpoint's bare names are its.
+    var hubName: String? { get }
+    var closedSessions: ClosedSessionsState { get }
+    var mmRestoring: Bool { get }
+    func hideMissing()
+    /// `mm checkpoint restore` on the hub, then the lists again.
+    func restoreCheckpoint()
 }
 
 extension AgentDesk {

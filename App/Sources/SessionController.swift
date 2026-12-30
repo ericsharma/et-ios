@@ -267,12 +267,8 @@ final class SessionController {
     /// A short message (session ended, rename refused).
     private(set) var mmNotice: String?
     /// Saved sessions not running (`mm checkpoint show` on the hub), for
-    /// Home's Restore row; nil when none are missing.
-    private(set) var mmMissing: (checkpoint: MmCheckpoint, sessions: [MmCheckpoint.Saved])?
-    /// Closed on purpose (ended here, or hidden from the Restore row): not
-    /// offered again while the checkpoint still lists them.
-    @ObservationIgnored private var mmClosed: Set<String> = []
-    @ObservationIgnored private var mmCheckpointUnread = false
+    /// Home's Restore row.
+    private(set) var closedSessions = ClosedSessionsState()
     private(set) var mmRestoring = false
     /// What the last `mm checkpoint restore` printed, until dismissed.
     var mmRestoreOutput: String?
@@ -1804,33 +1800,17 @@ extension SessionController {
     private func checkCheckpoint(_ host: IrohHost) async {
         guard let hub = hubName, let output = try? await host.run("mm checkpoint show").output else { return }
         guard connection === host else { return }
-        var running: Set<String> = []
-        for machine in machines {
-            for session in machine.sessions {
-                running.insert(machine.name == hub ? session.name : machine.name + "/" + session.name)
-            }
-        }
+        let running = ClosedSessionsState.running(machines.map { ($0.name, $0.sessions.map(\.name)) }, hub: hub)
         // A machine not answering lists no sessions; its own may still run.
         let unanswered = Set(machines.filter { $0.error != nil || $0.connecting }.map(\.name))
-        if let checkpoint = MmCheckpoint(show: output) {
-            mmCheckpointUnread = false
-            mmClosed.formIntersection(checkpoint.targets)
-            let missing = checkpoint.missing(running: running).filter { saved in
-                let machine = saved.target.split(separator: "/").count > 1 ? String(saved.target.prefix { $0 != "/" }) : hub
-                return !mmClosed.contains(saved.target) && !unanswered.contains(machine)
-            }
-            mmMissing = missing.isEmpty ? nil : (checkpoint, missing)
-        } else {
-            if !output.hasPrefix("nothing"), !mmCheckpointUnread { log.add("Checkpoint: couldn't read `mm checkpoint show`") }
-            mmCheckpointUnread = !output.hasPrefix("nothing")
-            mmMissing = nil
+        if closedSessions.read(show: output, hub: hub, running: running, unanswered: unanswered) {
+            log.add("Checkpoint: couldn't read `mm checkpoint show`")
         }
     }
 
     /// The Restore row's Hide: these stay closed.
     func hideMissing() {
-        mmClosed.formUnion(mmMissing?.sessions.map(\.target) ?? [])
-        mmMissing = nil
+        closedSessions.hide()
     }
 
     /// Starts the saved sessions that are not running (running ones are
@@ -1843,8 +1823,7 @@ extension SessionController {
             do {
                 let (output, code) = try await host.run("mm checkpoint restore")
                 log.add("Checkpoint restore (exit \(code)): \(output.suffix(300))")
-                let text = MmCheckpoint.stripANSI(output).trimmingCharacters(in: .whitespacesAndNewlines)
-                mmRestoreOutput = (text.isEmpty ? "No output" : text) + (code == 0 ? "" : "\n\n(exit \(code))")
+                mmRestoreOutput = ClosedSessionsState.restoreText(output, exitCode: code)
             } catch {
                 log.add("Checkpoint restore failed: \(error)")
                 mmRestoreOutput = "Restore failed: \(Self.describeMm(error))"
@@ -2404,7 +2383,7 @@ extension SessionController {
                 let (host, api) = try route(machine)
                 try await host.mmKill(machine: api, name: name)
                 log.add("Ended \(machine)/\(name)")
-                mmClosed.insert(machine == hubName ? name : machine + "/" + name)
+                closedSessions.ended(name, on: machine, hub: hubName ?? "")
             } catch {
                 flash("Couldn't end \(name): \(Self.describeMm(error))")
             }
