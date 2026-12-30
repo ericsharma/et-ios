@@ -32,6 +32,8 @@ import Testing
         #expect(task.shell == "laptop")
         #expect(task.saidBy == "a shell on laptop, not confirmed")
         #expect(task.reviewed == "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d")
+        #expect(task.after == [3])
+        #expect(task.budget == BoardBudget(calls: 12, limitCalls: 400, limitSecs: 10_800, started: 1_766_650_005, claudeSession: "s-1"))
     }
 
     private func check(_ messages: [BoardMessage]?) {
@@ -45,6 +47,9 @@ import Testing
         #expect(mine.id == 1)
         // The app added it: no shell.
         #expect(mine.saidBy == "you")
+        // Neither field: nil, not an error.
+        #expect(mine.after == nil)
+        #expect(mine.budget == nil)
         let review = try #require(reply.review?.first)
         #expect(review.id == 2)
         #expect(review.status.delivery == "Branch task/7, tests pass.")
@@ -68,7 +73,24 @@ import Testing
         #expect(reply.opened == ["hub/task-7": 1_766_650_003])
     }
 
+    /// etd's `NewTask`: project and needs only when given.
+    @Test func addOp() throws {
+        let plain = try JSONSerialization.jsonObject(with: Data(BoardOp.add(title: "T", body: "", forWho: "anyone").json.utf8)) as? NSDictionary
+        #expect(plain?["op"] as? NSDictionary == ["op": "add", "task": ["title": "T", "body": "", "for": "anyone"]])
+        let full = try JSONSerialization.jsonObject(with: Data(BoardOp.add(title: "T", body: "b", forWho: "you", project: "etd", needs: ["xcode"]).json.utf8)) as? NSDictionary
+        #expect(full?["op"] as? NSDictionary == ["op": "add", "task": ["title": "T", "body": "b", "for": "you", "project": "etd", "needs": ["xcode"]]])
+    }
+
+    /// etd's `Op::Allow`: `on` only when it names machines.
+    @Test func allowOp() throws {
+        let some = try JSONSerialization.jsonObject(with: Data(BoardOp.allow(project: "etd", forWho: "anyone", perDay: 2, until: nil, on: ["mac-mini"]).json.utf8)) as? NSDictionary
+        #expect(some?["op"] as? NSDictionary == ["op": "allow", "project": "etd", "for": "anyone", "per_day": 2, "on": ["mac-mini"]])
+        let any = try JSONSerialization.jsonObject(with: Data(BoardOp.allow(project: "etd", forWho: nil, perDay: 2, until: 9, on: []).json.utf8)) as? NSDictionary
+        #expect(any?["op"] as? NSDictionary == ["op": "allow", "project": "etd", "per_day": 2, "until": 9])
+    }
+
     /// As etd's test reads it (`the_newest_opened_time_of_any_device_counts`).
+
     @Test func openedOp() throws {
         let json = try JSONSerialization.jsonObject(with: Data(BoardOp.opened(["hub/a": 999_990]).json.utf8)) as? NSDictionary
         #expect(json == ["by": ["kind": "you"], "op": ["op": "opened", "sessions": ["hub/a": 999_990]]])
@@ -82,7 +104,7 @@ import Testing
             fiveHour: BoardUsage(used: 41.5, resets: 1_766_653_600), weekly: BoardUsage(used: 80, resets: 1_766_653_600),
             pausedUntil: 1_766_653_600, why: "weekly limit", abilitiesText: "macOS, arm64")])
         #expect(reply.approvals == [AutopilotApproval(id: 3, project: "etd", forWho: "anyone", perDay: 4,
-                                                      until: 1_766_736_400, usedToday: 1)])
+                                                      until: 1_766_736_400, usedToday: 1, on: ["hub"])])
         #expect(reply.next == 8)
         #expect(reply.nextWhy == "#8 needs xcode")
     }

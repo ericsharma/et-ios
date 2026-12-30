@@ -12,8 +12,8 @@ numbers are local to each repository. Board numbers are shared.
 | 002 | [A composed message is sent, or it stays on the screen](002-keep-composed-text.md) | P1 | S | 001 | DONE |
 | 003 | [Unified deep-link graph across Home, Board, Logbook, Terminal, Push, and Mac](003-unified-deep-link-graph.md) | P1 | M | #304 (Board #308) | DONE |
 | 004 | [Universal agent plumbing (finish PLAN-multi-agent M2)](004-universal-agent-plumbing.md) | P1 | L | #337 for Phase B | DONE 2026-12-28 (Board #370) |
-| 005 | [Autopilot Control Plane 2.0 & peer hub failover](005-autopilot-control-plane-2.md) | P2 | L | #304, 003/#308 | BLOCKED (release hold on #312) |
-| 006 | [Bidirectional context & file flow (Files Phase 2 + URL/text share)](006-bidirectional-context-and-files-phase-2.md) | P2 | M–L | #304, etd #288 | Phase A DONE 2026-12-29 (Board #310); Phase B (Inbox) waits for an etd release with G1 (#318) |
+| 005 | [Autopilot Control Plane 2.0 & peer hub failover](005-autopilot-control-plane-2.md) | P2 | L | #304, 003/#308 | DONE 2026-12-29 (Board #312) but peer hub failover: it waits for etd #427 (which members are managed) |
+| 006 | [Bidirectional context & file flow (Files Phase 2 + URL/text share)](006-bidirectional-context-and-files-phase-2.md) | P2 | M–L | #304, etd #288 | Phase A DONE 2026-12-29 (Board #310); Phase B (Inbox) is #428, after an etd release with G1 (#318) |
 | 007 | [Mac command-center parity (MenuBarExtra, Sparkle, revoke/relay UI & missing tools)](007-mac-command-center-parity.md) | P2 | L | #304, 004 Phase A/#309 | BLOCKED (release hold on #313) |
 | 008 | [Reading, search & terminal essentials (Find, font size, iPad split, App Store-safe Select Mode)](008-reading-search-and-terminal-essentials.md) | P2 | L | #304 | DONE 2026-12-29 (Board #311), not released yet |
 | 009 | [Logbook full-text search, bug fixes & friction-to-action flywheel](009-logbook-search-and-flywheel.md) | P2 | M–L | #304, 003/#308, etd #286 | BLOCKED (release hold on #314) |
@@ -64,7 +64,9 @@ standing approval or provider spending change is included.
   only, so two machines with a session of the same name share it. (Fixed in
   `PresetChoices.swift`, Board #197.)
 - The phone connects only through its hub. The other machines cannot stand in
-  when the hub is off. (Planned in 005.)
+  when the hub is off. (Planned in 005; waits for etd #427: et-link does not
+  say which members are managed, and a managed machine must never stand in.)
+
 - Antigravity CLI 1.4.10 keeps its macOS login in the Keychain (zalando
   go-keyring). Its service name is not in the binary's strings, and the Mac
   mini has no agy login to look at, so the Agents page says "No usage report"

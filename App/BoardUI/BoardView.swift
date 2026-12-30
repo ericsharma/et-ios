@@ -34,92 +34,110 @@ struct BoardView: View {
     @State private var selecting = false
     @State private var picked: [UInt32] = []
     @State private var starting = false
+    /// The search field (plans/005).
+    @State private var query = ""
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
                 List {
-                    if let error = board.error {
-                        Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
-                    }
-                    if let autopilot = board.autopilot {
-                        Section {
-                            NavigationLink(value: BoardPage.autopilot) { AutopilotCard(autopilot: autopilot) }
-                                .copyMenu((autopilot.machines ?? []).map(machineLine).joined(separator: "\n"))
-                            if let next = autopilot.next {
-                                let why = autopilot.nextWhy.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
-                                NavigationLink(value: next) { Text("Next: #\(next)\(why)").font(.caption) }
+                    if !query.isEmpty {
+                        searchResults
+                    } else {
+                        if let error = board.error {
+                            Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
+                        }
+                        ForEach(board.sideErrors, id: \.self) { note in
+                            Text(note).font(.footnote).foregroundStyle(.orange).textSelection(.enabled)
+                        }
+                        if let autopilot = board.autopilot {
+                            Section {
+                                NavigationLink(value: BoardPage.autopilot) { AutopilotCard(autopilot: autopilot) }
+                                    .copyMenu((autopilot.machines ?? []).map(machineLine).joined(separator: "\n"))
+                                if let next = autopilot.next {
+                                    let why = autopilot.nextWhy.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
+                                    NavigationLink(value: next) { Text("Next: #\(next)\(why)").font(.caption) }
+                                }
                             }
                         }
-                    }
-                    if !board.confirms.isEmpty {
-                        Section {
-                            ForEach(board.confirms) { confirm in
-                                ConfirmRow(confirm: confirm) { yes in await board.confirm(confirm, yes: yes) }
-                                    .id(Self.confirmRow(confirm.id))
-                                    .listRowBackground(markedConfirm == confirm.id ? Color.orange.opacity(0.15) : nil)
-                                    .copyMenu(confirm.what)
-                                    .swipeActions(edge: .leading) {
-                                        Button("Confirm", systemImage: "checkmark") { Task { await board.confirm(confirm, yes: true) } }.tint(.green)
-                                    }
-                                    .swipeActions(edge: .trailing) {
-                                        Button("Deny", systemImage: "xmark") { Task { await board.confirm(confirm, yes: false) } }.tint(.red)
-                                    }
-                            }
-                        } header: {
-                            Text("To confirm")
-                        } footer: {
-                            Text("A shell asked for these owner-only changes. Unanswered, nothing happens after 10 minutes.")
-                        }
-                    }
-                    if !board.review.isEmpty {
-                        Section("To review") {
-                            ForEach(board.review) { task in
-                                NavigationLink(value: task.id) { TaskRow(task: task) }
-                                    .copyMenu("#\(task.id) \(task.title)")
-                                    .swipeActions(edge: .leading) {
-                                        Button("Accept", systemImage: "checkmark") { Task { await board.change(task.id, .accept(tip: task.status.tip)) } }.tint(.green)
-                                    }
+                        if !board.confirms.isEmpty {
+                            Section {
+                                ForEach(board.confirms) { confirm in
+                                    // One answer at a time: a swipe while a tap's answer is on its way does nothing.
+                                    let busy = board.confirming.contains(confirm.id)
+                                    ConfirmRow(confirm: confirm, busy: busy) { yes in await board.confirm(confirm, yes: yes) }
+                                        .id(Self.confirmRow(confirm.id))
+                                        .listRowBackground(markedConfirm == confirm.id ? Color.orange.opacity(0.15) : nil)
+                                        .copyMenu(confirm.what)
+                                        .swipeActions(edge: .leading) {
+                                            Button("Confirm", systemImage: "checkmark") { Task { await board.confirm(confirm, yes: true) } }.tint(.green)
+                                                .disabled(busy)
+                                        }
+                                        .swipeActions(edge: .trailing) {
+                                            Button("Deny", systemImage: "xmark") { Task { await board.confirm(confirm, yes: false) } }.tint(.red)
+                                                .disabled(busy)
+                                        }
+                                }
+                            } header: {
+                                Text("To confirm")
+                            } footer: {
+                                Text("A shell asked for these owner-only changes. Unanswered, nothing happens after 10 minutes.")
                             }
                         }
-                    }
-                    Section("For you") {
-                        if board.forYou.isEmpty {
-                            Text(board.loaded ? "Nothing waits on you" : "Loading…").foregroundStyle(.secondary)
-                        }
-                        ForEach(board.forYou) { task in taskLink(task) }
-                    }
-                    if !board.inbox.isEmpty {
-                        Section {
-                            ForEach(board.inbox) { message in MessageRow(message: message) { path.append($0) } }
-                        } header: {
-                            HStack {
-                                Text("Messages")
-                                Spacer()
-                                Button("Mark read") { Task { await board.markRead() } }.font(.caption)
+                        if !board.review.isEmpty {
+                            Section("To review") {
+                                ForEach(board.review) { task in
+                                    NavigationLink(value: task.id) { TaskRow(task: task) }
+                                        .copyMenu("#\(task.id) \(task.title)")
+                                        .swipeActions(edge: .leading) {
+                                            // A child's answer is its parent's to take.
+                                            if BoardRules.canReview(state: task.status.state, parentWaits: task.parentWaits) {
+                                                Button("Accept", systemImage: "checkmark") { Task { await board.change(task.id, .accept(tip: task.status.tip)) } }.tint(.green)
+                                            }
+                                        }
+                                }
                             }
                         }
-                    }
-                    if !board.repos.isEmpty {
-                        ReposSection(board: board) { machine, name in openSession(machine, name, true) }
-                    }
-                    if let agents {
-                        Section("Usage") {
-                            // A login E.T. cannot read is a note on the Usage page.
-                            ForEach(agents.accounts.filter { $0.account.email != nil }) { usage in
-                                LoginRow(usage: usage).copyMenu(usage.account.email ?? "")
+                        Section("For you") {
+                            if board.forYou.isEmpty {
+                                Text(board.loaded ? "Nothing waits on you" : "Loading…").foregroundStyle(.secondary)
                             }
-                            NavigationLink(value: BoardPage.usage) {
-                                Text(agents.accounts.isEmpty ? "Logins and machines" : "Resets, machines, what works")
+                            ForEach(board.forYou) { task in taskLink(task) }
+                        }
+                        if !board.inbox.isEmpty {
+                            Section {
+                                ForEach(board.inbox) { message in MessageRow(message: message) { path.append($0) } }
+                            } header: {
+                                HStack {
+                                    Text("Messages")
+                                    Spacer()
+                                    Button("Mark read") { Task { await board.markRead() } }.font(.caption)
+                                }
                             }
                         }
-                    }
-                    ForEach(board.projects, id: \.self) { project in
-                        Section(project.isEmpty ? "Tasks" : project) {
-                            ForEach(board.tasks(in: project), id: \.item.id) { row in taskLink(row.item, depth: row.depth) }
+                        if !board.repos.isEmpty {
+                            ReposSection(board: board) { machine, name in openSession(machine, name, true) }
                         }
+                        if let agents {
+                            Section("Usage") {
+                                // A login E.T. cannot read is a note on the Usage page.
+                                ForEach(agents.accounts.filter { $0.account.email != nil }) { usage in
+                                    LoginRow(usage: usage).copyMenu(usage.account.email ?? "")
+                                }
+                                NavigationLink(value: BoardPage.usage) {
+                                    Text(agents.accounts.isEmpty ? "Logins and machines" : "Resets, machines, what works")
+                                }
+                            }
+                        }
+                        ForEach(board.projects, id: \.self) { project in
+                            Section(project.isEmpty ? "Tasks" : project) {
+                                ForEach(board.tasks(in: project), id: \.item.id) { row in taskLink(row.item, depth: row.depth) }
+                            }
+                        }
+                        closedSection
                     }
                 }
+                .searchable(text: $query, prompt: "#12, words, project, who")
                 .refreshable { await board.refresh() }
                 .onChange(of: confirmWatch, initial: true) { _, _ in showConfirm(proxy) }
             }
@@ -159,8 +177,8 @@ struct BoardView: View {
                 }
             }
             .sheet(isPresented: $adding) {
-                NewTaskSheet(agents: board.agents) { title, body, forWho in
-                    await board.add(title: title, body: body, forWho: forWho)
+                NewTaskSheet(agents: board.agents, projects: board.knownProjects, autopilot: board.autopilot != nil) { task in
+                    await board.add(task)
                 }
             }
         }
@@ -229,13 +247,41 @@ struct BoardView: View {
         if selecting {
             pickRow(task, depth: depth)
         } else {
-            NavigationLink(value: task.id) { TaskRow(task: task, depth: depth) }
+            NavigationLink(value: task.id) { TaskRow(task: task, depth: depth, waitsOn: board.waitsOn(task)) }
                 .copyMenu("#\(task.id) \(task.title)")
                 .swipeActions {
-                    if !task.status.closed {
+                    // Not a delivery (Accept), not a task an agent has, not a child's answer.
+                    if BoardRules.canSwipeDone(state: task.status.state, parentWaits: task.parentWaits) {
                         Button("Done", systemImage: "checkmark") { Task { await board.change(task.id, .done(note: "")) } }.tint(.green)
                     }
                 }
+        }
+    }
+
+    /// The search's answer: every task the Board gave, closed ones once
+    /// Show closed is on.
+    @ViewBuilder private var searchResults: some View {
+        let found = board.search(query)
+        Section {
+            if found.isEmpty { Text("No task has that").foregroundStyle(.secondary) }
+            ForEach(found) { task in taskLink(task) }
+        } header: {
+            Text(found.count == 1 ? "1 task" : "\(found.count) tasks")
+        } footer: {
+            if !board.showClosed {
+                Button("Search closed tasks too") { Task { await board.setShowClosed(true) } }.font(.caption)
+            }
+        }
+    }
+
+    /// Done and dropped tasks, read only while it is on.
+    @ViewBuilder private var closedSection: some View {
+        Section {
+            Toggle("Show closed tasks", isOn: Binding(get: { board.showClosed }, set: { on in Task { await board.setShowClosed(on) } }))
+            if board.showClosed {
+                if board.closed.isEmpty { Text(board.loaded ? "No closed tasks" : "Loading…").foregroundStyle(.secondary) }
+                ForEach(board.closed) { task in taskLink(task) }
+            }
         }
     }
 
@@ -337,6 +383,14 @@ final class BoardModel {
     private(set) var autopilot: BoardReply?
     /// The repositories on two or more machines; empty before etd 0.0.40.
     private(set) var repos: [BoardRepo] = []
+    /// Done and dropped tasks, newest first; read only while `showClosed`.
+    private(set) var closed: [BoardTask] = []
+    private(set) var showClosed = false
+    /// Why Autopilot or the repositories didn't answer the last refresh:
+    /// their part keeps what it had, the rest of the Board still shows.
+    private(set) var sideErrors: [String] = []
+    /// Confirms whose answer is on its way.
+    private(set) var confirming: Set<UInt32> = []
     private(set) var loaded = false
     var error: String?
     /// A short line over the screen ("Woke trigkey/claude").
@@ -384,6 +438,44 @@ final class BoardModel {
         return open.filter { !mine.contains($0.id) }
     }
 
+    /// Every task it has, each once: open ones, then closed ones (if read).
+    private var known: [BoardTask] {
+        var seen = Set<UInt32>()
+        return (forYou + review + open + closed).filter { seen.insert($0.id).inserted }
+    }
+
+    /// The search field's tasks, newest first (plans/005).
+    func search(_ query: String) -> [BoardTask] {
+        known.filter {
+            BoardSearch.matches(query, id: $0.id, texts: [$0.title, $0.body, $0.project, $0.forWho, $0.status.state,
+                                                         $0.status.by, $0.branch] + ($0.needs ?? []))
+        }
+        .sorted { $0.id > $1.id }
+    }
+
+    /// A task's state, if the Board gave it; nil for a closed task while
+    /// closed tasks aren't read.
+    func state(of id: UInt32) -> String? {
+        known.first { $0.id == id }?.status.state
+    }
+
+    func title(of id: UInt32) -> String? {
+        known.first { $0.id == id }?.title
+    }
+
+    /// The tasks `task` comes after that are not closed yet.
+    func waitsOn(_ task: BoardTask) -> [UInt32] {
+        let open = Set((forYou + review + open).map(\.id))
+        return (task.after ?? []).filter(open.contains)
+    }
+
+    func setShowClosed(_ on: Bool) async {
+        guard on != showClosed else { return }
+        showClosed = on
+        if !on { closed = [] }
+        await refresh()
+    }
+
     #if DEBUG
     /// Answers from a file instead of the Board (`DebugReview`).
     var canned: [BoardReply]?
@@ -404,26 +496,55 @@ final class BoardModel {
         }
     }
 
+    /// The five questions at once (plans/005). Autopilot and the
+    /// repositories are apart: their failure leaves the rest.
     func refresh() async {
+        let all = showClosed
+        async let overviewReply = ask(.overview)
+        async let listReply = ask(.list(all: all))
+        async let inboxReply = ask(.inbox(peek: true))
+        async let autopilotReply = result(.autopilot)
+        async let reposReply = result(.repos)
         do {
-            let overview = try await ask(.overview)
-            let list = try await ask(.list(all: false))
-            let inbox = try await ask(.inbox(peek: true))
+            let overview = try await overviewReply
+            let tasks = try await listReply.tasks ?? []
+            let inbox = try await inboxReply
             forYou = overview.forYou ?? []
             agents = overview.agents ?? []
-            open = list.tasks ?? []
+            open = tasks.filter { !$0.status.closed }
+            closed = all ? tasks.filter(\.status.closed).sorted { $0.updated > $1.updated } : []
             self.inbox = inbox.messages ?? []
             review = overview.review ?? []
             confirms = overview.confirms ?? []
-            // An etd without Autopilot refuses the op: no card.
-            autopilot = try? await ask(.autopilot)
-            repos = (try? await ask(.repos))?.repos ?? []
             error = nil
             onOverview(overview)
         } catch {
             show(error, "refresh")
         }
+        var notes: [String] = []
+        // An etd without Autopilot (or repos, before 0.0.40) refuses the op:
+        // no card, no note. Once it answered, a failure keeps the card.
+        switch await autopilotReply {
+        case .success(let reply): autopilot = reply
+        case .failure(let error):
+            if autopilot != nil { notes.append("Autopilot didn't answer: \(Self.text(error))") }
+        }
+        switch await reposReply {
+        case .success(let reply): repos = reply.repos ?? []
+        case .failure(let error):
+            if !repos.isEmpty { notes.append("The repositories didn't answer: \(Self.text(error))") }
+        }
+        sideErrors = notes
         loaded = true
+    }
+
+    private func result(_ op: BoardOp) async -> Result<BoardReply, any Error> {
+        do {
+            return .success(try await ask(op))
+        } catch {
+            log("Board: \(op.json.prefix(40)) failed: \(Self.text(error))")
+            return .failure(error)
+        }
     }
 
     /// Runs one change; false (and `error` set) if it failed.
@@ -487,9 +608,16 @@ final class BoardModel {
         return (machine, session)
     }
 
+    /// A new task; then its Autopilot switch and Priority, which `add`
+    /// does not carry.
     @discardableResult
-    func add(title: String, body: String, forWho: BoardWho) async -> Bool {
-        await run(.add(title: title, body: body, forWho: forWho), "new task") != nil
+    func add(_ task: NewBoardTask) async -> Bool {
+        let op = BoardOp.add(title: task.title, body: task.body, forWho: task.forWho, project: task.project, needs: task.needs)
+        guard let reply = await run(op, "new task") else { return false }
+        guard let id = reply.task?.id else { return true }
+        if task.auto { await change(id, .auto(true)) }
+        if task.priority { await change(id, .priority(true)) }
+        return true
     }
 
     /// Confirm or Deny a change a shell asked for. An unknown, answered or
@@ -497,6 +625,8 @@ final class BoardModel {
     /// either way.
     func confirm(_ confirm: BoardConfirm, yes: Bool) async {
         let id = confirm.id
+        guard confirming.insert(id).inserted else { return }
+        defer { confirming.remove(id) }
         do {
             let reply = try await ask(confirm.answer(yes: yes))
             log("Board: \(yes ? "confirmed" : "denied") #\(id): \(reply.reply)")
@@ -513,9 +643,9 @@ final class BoardModel {
     }
 
     @discardableResult
-    func allow(project: String, forWho: BoardWho?, perDay: Int, until: Date?) async -> Bool {
+    func allow(project: String, forWho: BoardWho?, perDay: Int, until: Date?, on: [String]) async -> Bool {
         let until = until.map { UInt64($0.timeIntervalSince1970) }
-        return await run(.allow(project: project, forWho: forWho, perDay: perDay, until: until), "approval for \(project)") != nil
+        return await run(.allow(project: project, forWho: forWho, perDay: perDay, until: until, on: on), "approval for \(project)") != nil
     }
 
     func revoke(_ id: UInt32) async {
@@ -527,10 +657,25 @@ final class BoardModel {
     }
 
     private func show(_ error: Error, _ what: String) {
-        let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        let text = Self.text(error)
         log("Board: \(what) failed: \(text)")
         self.error = text
     }
+
+    private static func text(_ error: any Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+    }
+}
+
+/// What the New task sheet gives.
+struct NewBoardTask {
+    var title: String
+    var body: String
+    var forWho: BoardWho
+    var project: String?
+    var needs: [String]
+    var auto: Bool
+    var priority: Bool
 }
 
 // MARK: - Task page
@@ -622,6 +767,16 @@ private struct TaskPage: View {
                         }
                     }
                 }
+                if let after = task.after, !after.isEmpty {
+                    Section("Depends on") {
+                        ForEach(after, id: \.self) { dep in
+                            NavigationLink(value: dep) { dependency(dep) }
+                        }
+                    }
+                }
+                if let budget = task.budget {
+                    BudgetSection(budget: budget)
+                }
                 if !children.isEmpty {
                     Section("Child agents") {
                         ForEach(children) { child in
@@ -680,6 +835,11 @@ private struct TaskPage: View {
                     Section {
                         Toggle("Autopilot may run it", isOn: Binding(get: { task.auto ?? false }, set: { act(.auto($0)) }))
                         Toggle("Priority", isOn: Binding(get: { task.priority ?? false }, set: { act(.priority($0)) }))
+                    } footer: {
+                        // etd #257: Autopilot takes only tasks for anyone.
+                        if !BoardRules.autopilotMayStart(forWho: task.forWho) {
+                            Text("Autopilot starts only tasks for anyone. This one is for \(task.forWho): Give to → Anyone, and Autopilot can take it.")
+                        }
                     }
                 }
                 Section("Thread") {
@@ -713,10 +873,13 @@ private struct TaskPage: View {
                     if task.status.closed {
                         Button("Reopen", systemImage: "arrow.uturn.backward") { act(.reopen) }
                     } else if task.status.state == "review" {
-                        Button("Accept", systemImage: "checkmark.seal") { act(.accept(tip: task.status.tip)) }
-                        Spacer()
-                        Button("Revise", systemImage: "arrow.uturn.left.circle") { sendReply { await board.change(id, .revise($0, tip: nil)) } }
-                            .disabled(ReplyDraft.outgoing(reply).isEmpty || sending)
+                        // A child's answer is its parent's to take, not yours.
+                        if BoardRules.canReview(state: task.status.state, parentWaits: task.parentWaits) {
+                            Button("Accept", systemImage: "checkmark.seal") { act(.accept(tip: task.status.tip)) }
+                            Spacer()
+                            Button("Revise", systemImage: "arrow.uturn.left.circle") { sendReply { await board.change(id, .revise($0, tip: nil)) } }
+                                .disabled(ReplyDraft.outgoing(reply).isEmpty || sending)
+                        }
                     } else {
                         if !task.status.held {
                             Menu("Start", systemImage: "play.circle") {
@@ -782,6 +945,21 @@ private struct TaskPage: View {
             // etd makes the manymux session after it answers.
             try? await Task.sleep(for: .seconds(2))
             openSession(started.machine, started.session, true)
+        }
+    }
+
+    /// "#3 Log in" with whether it is done; a closed task the Board didn't
+    /// list (Show closed is off) is just closed.
+    private func dependency(_ id: UInt32) -> some View {
+        let state = board.state(of: id)
+        let icon = switch state {
+        case nil, "done": "checkmark.circle.fill"
+        case "dropped": "xmark.circle"
+        default: "circle"
+        }
+        return VStack(alignment: .leading, spacing: 2) {
+            Label("#\(id)" + (board.title(of: id).map { " \($0)" } ?? ""), systemImage: icon).lineLimit(2)
+            Text(state ?? "closed").font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -859,6 +1037,36 @@ private struct TaskPage: View {
     }
 }
 
+/// An Autopilot task's budget: tool calls and time, each of its limit.
+private struct BudgetSection: View {
+    let budget: BoardBudget
+
+    var body: some View {
+        Section("Budget") {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                let meter = BudgetMeter(calls: budget.calls, limitCalls: budget.limitCalls, limitSecs: budget.limitSecs,
+                                        started: budget.started, now: context.date)
+                VStack(alignment: .leading, spacing: 8) {
+                    if meter.unlimited {
+                        Text("Unlimited: a child agent's").font(.caption).foregroundStyle(.secondary)
+                    }
+                    gauge(meter.callsText, meter.callsFraction)
+                    gauge(meter.timeText, meter.timeFraction)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func gauge(_ text: String, _ fraction: Double?) -> some View {
+        if let fraction {
+            ProgressView(value: min(fraction, 1)) { Text(text).font(.caption).monospacedDigit() }
+                .tint(fraction >= 1 ? .red : fraction >= 0.8 ? .orange : .accentColor)
+        } else {
+            Text(text).font(.caption).monospacedDigit()
+        }
+    }
+}
+
 // MARK: - Autopilot (PLAN-autopilot)
 
 private struct AutopilotCard: View {
@@ -933,7 +1141,9 @@ private struct AutopilotPage: View {
             Section {
                 ForEach(autopilot?.approvals ?? []) { approval in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(approval.project.isEmpty ? "Every project" : approval.project).font(.headline).textSelection(.enabled)
+                        // "*" (etd #319): the projects without an approval of their own.
+                        Text(approval.project == "*" ? "Every other project" : approval.project.isEmpty ? "Every project" : approval.project)
+                            .font(.headline).textSelection(.enabled)
                         Text(approvalLine(approval)).font(.caption).foregroundStyle(.secondary)
                     }
                     .swipeActions {
@@ -944,14 +1154,14 @@ private struct AutopilotPage: View {
             } header: {
                 Text("Standing approvals")
             } footer: {
-                Text("Tasks in an approved project run without asking, up to the count per day. Other tasks run only with their Autopilot switch on.")
+                Text("Tasks in an approved project run without asking, up to the count per day. Other tasks run only with their Autopilot switch on. Either way, only tasks for anyone run.")
             }
         }
         .navigationTitle("Autopilot")
         .boardInlineTitle()
         .sheet(isPresented: $adding) {
-            AllowSheet(projects: board.knownProjects) { project, perDay, until in
-                await board.allow(project: project, forWho: nil, perDay: perDay, until: until)
+            AllowSheet(projects: board.knownProjects, machines: (board.autopilot?.machines ?? []).map(\.machine)) { project, perDay, until, on in
+                await board.allow(project: project, forWho: nil, perDay: perDay, until: until, on: on)
             }
         }
     }
@@ -959,6 +1169,7 @@ private struct AutopilotPage: View {
     private func approvalLine(_ a: AutopilotApproval) -> String {
         var parts = ["\(a.usedToday ?? 0) of \(a.perDay) today"]
         if let who = a.forWho { parts.append("for \(who)") }
+        if let on = a.on, !on.isEmpty { parts.append("on " + on.joined(separator: ", ")) }
         if let until = a.until {
             parts.append("until \(Date(timeIntervalSince1970: TimeInterval(until)).formatted(date: .abbreviated, time: .omitted))")
         }
@@ -966,26 +1177,66 @@ private struct AutopilotPage: View {
     }
 }
 
+/// A standing approval: a project (one the Board knows, or typed), how many
+/// a day, until when, on which machines. Always for anyone (etd #257).
 private struct AllowSheet: View {
     let projects: [String]
-    let allow: (String, Int, Date?) async -> Bool
+    /// Autopilot's machines, for `on`.
+    let machines: [String]
+    let allow: (String, Int, Date?, [String]) async -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var project = ""
+    /// A project the Board has no task of yet.
+    @State private var other = ""
     @State private var perDay = 6
     @State private var hasEnd = true
     @State private var until = Date.now.addingTimeInterval(7 * 86400)
+    @State private var on: Set<String> = []
     @State private var saving = false
+
+    /// The Picker's tag for a typed project.
+    private static let otherTag = "\u{0}other"
+
+    private var chosen: String {
+        (project == Self.otherTag ? other : project).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Picker("Project", selection: $project) {
-                    ForEach(projects, id: \.self) { Text($0).tag($0) }
+                Section {
+                    Picker("Project", selection: $project) {
+                        ForEach(projects, id: \.self) { Text($0).tag($0) }
+                        Text("Another project…").tag(Self.otherTag)
+                    }
+                    if project == Self.otherTag {
+                        TextField("Its name, as the repository's folder", text: $other)
+                            .autocorrectionDisabled()
+                        #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                        #endif
+                    }
+                } footer: {
+                    Text("Only tasks for anyone run. A task for you or for an agent stays where it is, also with its Autopilot switch on.")
                 }
-                Stepper("\(perDay) tasks a day", value: $perDay, in: 1...50)
-                Toggle("Ends", isOn: $hasEnd)
-                if hasEnd {
-                    DatePicker("Until", selection: $until, in: Date.now..., displayedComponents: .date)
+                Section {
+                    Stepper("\(perDay) tasks a day", value: $perDay, in: 1...50)
+                    Toggle("Ends", isOn: $hasEnd)
+                    if hasEnd {
+                        DatePicker("Until", selection: $until, in: Date.now..., displayedComponents: .date)
+                    }
+                }
+                if !machines.isEmpty {
+                    Section {
+                        ForEach(machines, id: \.self) { machine in
+                            Toggle(machine, isOn: Binding(get: { on.contains(machine) },
+                                                          set: { if $0 { on.insert(machine) } else { on.remove(machine) } }))
+                        }
+                    } header: {
+                        Text("Machines")
+                    } footer: {
+                        Text(on.isEmpty ? "Any machine. Pick some to keep its tasks on them (a project that needs Xcode: the Mac)." : "Only on the machines picked.")
+                    }
                 }
             }
             .navigationTitle("Allow a project")
@@ -996,14 +1247,14 @@ private struct AllowSheet: View {
                     Button("Allow") {
                         saving = true
                         Task {
-                            if await allow(project, perDay, hasEnd ? until : nil) { dismiss() }
+                            if await allow(chosen, perDay, hasEnd ? until : nil, on.sorted()) { dismiss() }
                             saving = false
                         }
                     }
-                    .disabled(project.isEmpty || saving)
+                    .disabled(chosen.isEmpty || saving)
                 }
             }
-            .onAppear { if project.isEmpty { project = projects.first ?? "" } }
+            .onAppear { if project.isEmpty { project = projects.first ?? Self.otherTag } }
         }
     }
 }
@@ -1164,6 +1415,8 @@ private struct CheckoutRow: View {
 /// Confirm.
 private struct ConfirmRow: View {
     let confirm: BoardConfirm
+    /// An answer to it is on its way (a tap or a swipe).
+    let busy: Bool
     let answer: (Bool) async -> Void
     @State private var sending = false
 
@@ -1180,7 +1433,7 @@ private struct ConfirmRow: View {
             // Bordered: each button takes its own taps, not the whole row's.
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .disabled(sending)
+            .disabled(sending || busy)
         }
     }
 
@@ -1197,6 +1450,8 @@ private struct TaskRow: View {
     let task: BoardTask
     /// Below its parent's task: 1, below another child's: 2 and so on.
     var depth = 0
+    /// The tasks it comes after that are not closed yet.
+    var waitsOn: [UInt32] = []
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -1212,9 +1467,10 @@ private struct TaskRow: View {
     }
 
     private var detail: String {
+        let after = waitsOn.isEmpty ? "" : "after " + waitsOn.map { "#\($0)" }.joined(separator: ", ") + " · "
         // Not below its parent: the row says whose child it is.
-        guard let parent = task.parent, depth == 0 else { return state }
-        return "\(state) · child of \(parent.task.map { "#\($0) " } ?? "")\(parent.by)"
+        guard let parent = task.parent, depth == 0 else { return after + state }
+        return "\(after)\(state) · child of \(parent.task.map { "#\($0) " } ?? "")\(parent.by)"
     }
 
     private var state: String {
@@ -1256,11 +1512,21 @@ private struct MessageRow: View {
 
 private struct NewTaskSheet: View {
     let agents: [BoardAgent]
-    let add: (String, String, BoardWho) async -> Bool
+    /// The projects the Board knows, for the picker.
+    let projects: [String]
+    /// The Board's etd has Autopilot: offer its switch and Priority.
+    let autopilot: Bool
+    let add: (NewBoardTask) async -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var details = ""
     @State private var forWho: BoardWho = "anyone"
+    /// "": none (etd: the caller's project).
+    @State private var project = ""
+    /// "xcode, gpu".
+    @State private var needs = ""
+    @State private var auto = false
+    @State private var priority = false
     @State private var saving = false
 
     var body: some View {
@@ -1273,6 +1539,25 @@ private struct NewTaskSheet: View {
                     Text("You").tag("you")
                     ForEach(agents) { Text($0.name).tag($0.name) }
                 }
+                Picker("Project", selection: $project) {
+                    Text("None").tag("")
+                    ForEach(projects, id: \.self) { Text($0).tag($0) }
+                }
+                TextField("Needs (xcode, gpu)", text: $needs)
+                    .autocorrectionDisabled()
+                #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                #endif
+                if autopilot {
+                    Section {
+                        Toggle("Autopilot may run it", isOn: $auto)
+                        Toggle("Priority", isOn: $priority)
+                    } footer: {
+                        if auto, !BoardRules.autopilotMayStart(forWho: forWho) {
+                            Text("Autopilot starts only tasks for anyone.")
+                        }
+                    }
+                }
             }
             .navigationTitle("New task")
             .boardInlineTitle()
@@ -1281,11 +1566,17 @@ private struct NewTaskSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
                         saving = true
+                        let task = NewBoardTask(
+                            title: title.trimmingCharacters(in: .whitespacesAndNewlines), body: details, forWho: forWho,
+                            project: project.isEmpty ? nil : project,
+                            needs: needs.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty },
+                            auto: auto, priority: priority)
                         Task {
-                            if await add(title.trimmingCharacters(in: .whitespacesAndNewlines), details, forWho) { dismiss() }
+                            if await add(task) { dismiss() }
                             saving = false
                         }
                     }
+
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)
                 }
             }

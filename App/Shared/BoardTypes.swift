@@ -92,10 +92,14 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     var delivery: BoardDelivery? = nil
     /// The owner's Accept. A `done` is none, whoever sent it.
     var accepted: BoardAccepted? = nil
+    /// Tasks that must be done first (plans/005); nil: none.
+    var after: [UInt32]? = nil
+    /// Set when Autopilot started it, or on a child agent's task.
+    var budget: BoardBudget? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs, parent, shell, reviewed
-        case delivery, accepted
+        case delivery, accepted, after, budget
         case forWho = "for"
     }
 
@@ -113,6 +117,24 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     /// the agent that made it. Nil: only you and "anyone".
     var agent: BoardWho? {
         [status.by, forWho, by].compactMap { $0 }.first { $0.contains("/") }
+    }
+}
+
+/// An Autopilot task's budget (etd's `Budget`). A limit of 0 is none: a
+/// child agent's (Board #119).
+struct BoardBudget: Decodable, Hashable, Sendable {
+    var calls: Int
+    var limitCalls: Int
+    var limitSecs: Int
+    /// When the agent started (again, after a revision).
+    var started: UInt64
+    var claudeSession: String?
+
+    enum CodingKeys: String, CodingKey {
+        case calls, started
+        case limitCalls = "limit_calls"
+        case limitSecs = "limit_secs"
+        case claudeSession = "claude_session"
     }
 }
 
@@ -210,9 +232,11 @@ struct AutopilotApproval: Decodable, Hashable, Sendable, Identifiable {
     var perDay: Int
     var until: UInt64?
     var usedToday: Int?
+    /// The machines its tasks may run on; nil: any.
+    var on: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, project, until
+        case id, project, until, on
         case forWho = "for"
         case perDay = "per_day"
         case usedToday = "used_today"
@@ -813,7 +837,8 @@ enum BoardOp: Sendable {
     case overview
     case list(all: Bool)
     case show(UInt32)
-    case add(title: String, body: String, forWho: BoardWho)
+    /// `project` nil: etd's default (the caller's); `needs`: machine abilities.
+    case add(title: String, body: String, forWho: BoardWho, project: String? = nil, needs: [String] = [])
     case change(UInt32, BoardChange)
     /// `wake`: if the agent is done or idle, etd types a line into its
     /// session so it reads the message now (T4).
@@ -825,7 +850,8 @@ enum BoardOp: Sendable {
     // PLAN-autopilot §4.1 (owner only)
     case autopilot
     case autopilotSet(on: Bool)
-    case allow(project: String, forWho: BoardWho?, perDay: Int, until: UInt64?)
+    /// `on`: the machines its tasks may run on; empty: any.
+    case allow(project: String, forWho: BoardWho?, perDay: Int, until: UInt64?, on: [String])
     case revoke(UInt32)
     /// Confirm (`yes`) or Deny a change a shell asked for (`BoardConfirm`).
     /// Confirm answers with the change's own reply; Deny answers `ok`.
@@ -851,8 +877,11 @@ enum BoardOp: Sendable {
         case .overview: op = ["op": "overview"]
         case .list(let all): op = ["op": "list", "all": all]
         case .show(let id): op = ["op": "show", "id": id]
-        case .add(let title, let body, let forWho):
-            op = ["op": "add", "task": ["title": title, "body": body, "for": forWho]]
+        case .add(let title, let body, let forWho, let project, let needs):
+            var task: [String: Any] = ["title": title, "body": body, "for": forWho]
+            if let project { task["project"] = project }
+            if !needs.isEmpty { task["needs"] = needs }
+            op = ["op": "add", "task": task]
         case .change(let id, let change): op = ["op": "change", "id": id, "change": change.json]
         case .tell(let to, let task, let text, let wake):
             var tell: [String: Any] = ["op": "tell", "to": to, "text": text, "wake": wake]
@@ -865,10 +894,11 @@ enum BoardOp: Sendable {
         case .inbox(let peek): op = ["op": "inbox", "peek": peek]
         case .autopilot: op = ["op": "autopilot"]
         case .autopilotSet(let on): op = ["op": "autopilot_set", "on": on]
-        case .allow(let project, let forWho, let perDay, let until):
+        case .allow(let project, let forWho, let perDay, let until, let on):
             var allow: [String: Any] = ["op": "allow", "project": project, "per_day": perDay]
             if let forWho { allow["for"] = forWho }
             if let until { allow["until"] = until }
+            if !on.isEmpty { allow["on"] = on }
             op = allow
         case .revoke(let id): op = ["op": "revoke", "id": id]
         case .confirm(let id, let yes, let what, let text):
