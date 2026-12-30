@@ -49,6 +49,7 @@
 		398C1472C9C50EAF8E44D5AA /* Updates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0231A651CD64DCF1BD9A36AF /* Updates.swift */; };
 		39EA59E5D48AE69A7807B9A0 /* SelectMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FE7D921D5CAA4506B3FD10C /* SelectMode.swift */; };
 		3A3285F4C8B435AFADFA4F39 /* Push.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3251CE9C9BA08235AF09F96 /* Push.swift */; };
+		3C9F612D1B76A3B9BEEE4CE7 /* LaterViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FF6D9DFEE3558EF9C8AEACE /* LaterViews.swift */; };
 		3CD4F4B374AC427F2F7CC671 /* Nicknames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BAEF5D9D9F6E2D1930C94BD /* Nicknames.swift */; };
 		3F31E30D5F77A386ECCF43C1 /* BoardText.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA50701047FC2EE0E785D922 /* BoardText.swift */; };
 		41906B9B868087AC217A958A /* LogbookFindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8E51E9392C1F3B7DA1189B4 /* LogbookFindings.swift */; };
@@ -155,6 +156,7 @@
 		D4554EE45EB5D5B3C0D28BB5 /* EtLinkTurns.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2749A7B418F689C85ADBECAA /* EtLinkTurns.swift */; };
 		DCC53456F454E5F2E4EB4A14 /* Manymux.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE76CB262FB7EA0605C99EB /* Manymux.swift */; };
 		DD266A0ED5126B581EA61465 /* LogbookReportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDB766205ACA88AFE4503F86 /* LogbookReportViews.swift */; };
+		DD9A4D41645B778946C28198 /* LaterViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FF6D9DFEE3558EF9C8AEACE /* LaterViews.swift */; };
 		DED313742753B90F198A6E46 /* AgentProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EBFAF160549603DEED7B609 /* AgentProfiles.swift */; };
 		DF003CA90DCD68711426AD5A /* FindBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BA6A9E835C2EBB21ECA65A1 /* FindBar.swift */; };
 		DF9A73EF91362295DA409858 /* BoardTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57F6FFFF0C0B5C9E37662DBE /* BoardTypes.swift */; };
@@ -267,6 +269,7 @@
 		771FCC76AFA34FE92EEC514D /* LiveActivities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivities.swift; sourceTree = "<group>"; };
 		775D2BD71278DE9B66655A0C /* EtLink */ = {isa = PBXFileReference; lastKnownFileType = folder; name = EtLink; path = ../Vendor/etd/apple/EtLink; sourceTree = SOURCE_ROOT; };
 		7822CB1BC190CADBE6753CDF /* AgentsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentsViews.swift; sourceTree = "<group>"; };
+		7FF6D9DFEE3558EF9C8AEACE /* LaterViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaterViews.swift; sourceTree = "<group>"; };
 		84694A6364E84BA9ACFD2E2B /* FilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesView.swift; sourceTree = "<group>"; };
 		897E5EE0F90FB3B7D643E059 /* SharedFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedFiles.swift; sourceTree = "<group>"; };
 		89DB0886F532D6DAE2B499B3 /* MainWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindow.swift; sourceTree = "<group>"; };
@@ -473,6 +476,7 @@
 				FA50701047FC2EE0E785D922 /* BoardText.swift */,
 				CEB7D9E460B6457078623E7E /* BoardView.swift */,
 				D57F89A68D3A98279439CC0D /* ChangesPage.swift */,
+				7FF6D9DFEE3558EF9C8AEACE /* LaterViews.swift */,
 				F60C077902C6306A8CAEB938 /* ReviewShots.swift */,
 			);
 			path = BoardUI;
@@ -828,6 +832,7 @@
 				DF003CA90DCD68711426AD5A /* FindBar.swift in Sources */,
 				791E79EFC8C8971FEE5123D4 /* Fleet.swift in Sources */,
 				0AEEC656192348D8F9AC0E89 /* Iroh.swift in Sources */,
+				3C9F612D1B76A3B9BEEE4CE7 /* LaterViews.swift in Sources */,
 				61DC57F694C23694FCC7F260 /* LiveDesk.swift in Sources */,
 				43BCC2173C7183DFD8818553 /* LiveViews.swift in Sources */,
 				193D09374FBDD4C0B00B413C /* Logbook.swift in Sources */,
@@ -912,6 +917,7 @@
 				58F3229B35D71250C678BC3D /* Iroh.swift in Sources */,
 				176CEB6F04458465BE3439DA /* KeyRow.swift in Sources */,
 				8AA1FCBF13F3C0B6CBC659F5 /* LanProxy.swift in Sources */,
+				DD9A4D41645B778946C28198 /* LaterViews.swift in Sources */,
 				F4D40789EB9C5C3DB8C8601C /* LiveActivities.swift in Sources */,
 				6D3C7C77093C5452D9BA0E74 /* LiveDesk.swift in Sources */,
 				B5EC043F7BEC298E7C6EDA67 /* LiveViews.swift in Sources */,

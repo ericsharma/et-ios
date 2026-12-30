@@ -36,6 +36,9 @@ struct BoardView: View {
     @State private var starting = false
     /// The search field (plans/005).
     @State private var query = ""
+    /// Later's choices for this task, and its date sheet (Board #450).
+    @State private var laterTask: BoardTask?
+    @State private var laterDate: BoardTask?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -104,7 +107,15 @@ struct BoardView: View {
                             }
                             ForEach(board.forYou) { task in
                                 taskLink(task)
+                                    .swipeActions(edge: .leading) {
+                                        if !selecting, !task.status.closed, !task.status.held {
+                                            Button("Later", systemImage: "clock") { laterTask = task }.tint(.indigo)
+                                        }
+                                    }
                                 if !selecting, task.asks { BoardChoices(task: task, board: board) }
+                            }
+                            if !selecting, !board.later.isEmpty {
+                                LaterRows(tasks: board.later) { id in Task { await board.change(id, .reopen) } }
                             }
                         }
                         if !board.inbox.isEmpty {
@@ -184,7 +195,18 @@ struct BoardView: View {
                     await board.add(task)
                 }
             }
+            .confirmationDialog(laterTask.map { "Later: #\($0.id) \($0.title)" } ?? "Later",
+                                isPresented: Binding(get: { laterTask != nil }, set: { if !$0 { laterTask = nil } }),
+                                titleVisibility: .visible, presenting: laterTask) { task in
+                LaterButtons { until in Task { await board.later(task.id, until: until) } } pickDate: { laterDate = task }
+            } message: { _ in
+                Text("It leaves the lists until then, and comes back on top with one push.")
+            }
+            .sheet(item: $laterDate) { task in
+                LaterDateSheet(task: task) { until in Task { await board.later(task.id, until: until) } }
+            }
         }
+
         .overlay(alignment: .bottom) {
             if let working = board.working {
                 BoardWorking(what: working.what, since: working.since)
@@ -206,6 +228,13 @@ struct BoardView: View {
         .task {
             // `--board-autopilot` (DebugBoard): Autopilot's page.
             if CommandLine.arguments.contains("--board-autopilot") { path.append(BoardPage.autopilot) }
+            // `--board-later [date]` (DebugBoard): Later's choices for the first task for you, or its date sheet.
+            let args = CommandLine.arguments
+            if let at = args.firstIndex(of: "--board-later") {
+                try? await Task.sleep(for: .seconds(2))
+                let task = board.forYou.first
+                if args.indices.contains(at + 1), args[at + 1] == "date" { laterDate = task } else { laterTask = task }
+            }
         }
         #endif
         .onChange(of: opening.wrappedValue, initial: true) { _, route in
@@ -386,6 +415,8 @@ struct BoardView: View {
 @MainActor @Observable
 final class BoardModel {
     private(set) var forYou: [BoardTask] = []
+    /// The tasks that wait for a date (Board #450): out of the lists.
+    private(set) var later: [BoardTask] = []
     private(set) var agents: [BoardAgent] = []
     private(set) var open: [BoardTask] = []
     private(set) var inbox: [BoardMessage] = []
@@ -528,8 +559,10 @@ final class BoardModel {
             let tasks = try await listReply.tasks ?? []
             let inbox = try await inboxReply
             forYou = overview.forYou ?? []
+            later = overview.later ?? []
             agents = overview.agents ?? []
-            open = tasks.filter { !$0.status.closed }
+            // With closed ones (`all`), etd lists those that wait for a date too.
+            open = tasks.filter { !$0.status.closed && $0.waitsUntil == nil }
             closed = all ? tasks.filter(\.status.closed).sorted { $0.updated > $1.updated } : []
             self.inbox = inbox.messages ?? []
             review = overview.review ?? []
@@ -594,6 +627,14 @@ final class BoardModel {
     @discardableResult
     func change(_ id: UInt32, _ change: BoardChange) async -> Bool {
         await run(.change(id, change), "change #\(id)", busy: change.busy(id)) != nil
+    }
+
+    /// Later (Board #450): blocked until `until`, then open again.
+    @discardableResult
+    func later(_ id: UInt32, until: UInt64) async -> Bool {
+        let done = await change(id, .later(why: "", until: until))
+        if !done, let error { self.error = Later.error(error) }
+        return done
     }
 
     /// The owner's tap is the go-ahead to wake an idle agent (D3), so every
@@ -759,6 +800,8 @@ private extension BoardChange {
         case .accept: "Accepting #\(id)"
         case .revise: "Sending the revision of #\(id)"
         case .auto, .priority: "Saving #\(id)"
+        case .later: "Moving #\(id) to later"
+
         }
     }
 }
@@ -860,6 +903,8 @@ private struct TaskPage: View {
     @State private var changes: BoardChanges?
     @State private var reply = ""
     @State private var sending = false
+    /// Later → A date… (Board #450).
+    @State private var pickingDate = false
 
     var body: some View {
         List {
@@ -870,6 +915,15 @@ private struct TaskPage: View {
                 Section {
                     Text(task.title).font(.headline).textSelection(.enabled)
                     Text(statusLine(task)).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                    if let until = task.waitsUntil {
+                        HStack {
+                            Label("Back \(Later.text(Date(timeIntervalSince1970: TimeInterval(until)), now: Date(), calendar: .current))",
+                                  systemImage: "clock")
+                            Spacer()
+                            Button("Open now") { act(.reopen) }.buttonStyle(.borderless)
+                        }
+                        .font(.subheadline)
+                    }
                     if let by = task.status.by, let agent = AppRoute.agent(by) {
                         agentMenu(by, machine: agent.machine, session: agent.session, live: !task.status.closed)
                     }
@@ -1029,6 +1083,13 @@ private struct TaskPage: View {
                         Button("Done", systemImage: "checkmark.circle") { sendReply { await board.change(id, .done(note: $0)) } }
                             .disabled(sending || busy)
                         Spacer()
+                        if task.forWho == "you", !task.status.held {
+                            Menu("Later", systemImage: "clock") {
+                                LaterButtons { until in later(until) } pickDate: { pickingDate = true }
+                            }
+                            .disabled(busy)
+                            Spacer()
+                        }
                         Menu("Give to", systemImage: "arrowshape.turn.up.right") {
                             Button("Anyone") { act(.give(to: "anyone")) }
                             Button("You") { act(.give(to: "you")) }
@@ -1044,12 +1105,23 @@ private struct TaskPage: View {
                 }
             }
         }
+        .sheet(isPresented: $pickingDate) {
+            if let task { LaterDateSheet(task: task) { until in later(until) } }
+        }
         .task {
             if reply.isEmpty, let kept = KeptReply.text(task: id) { reply = kept }
             await load()
         }
         .refreshable { await load() }
     }
+
+    private func later(_ until: UInt64) {
+        Task {
+            await board.later(id, until: until)
+            await load()
+        }
+    }
+
 
     private func load() async {
         if let reply = try? await board.ask(.show(id)) {
