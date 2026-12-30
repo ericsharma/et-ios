@@ -386,6 +386,13 @@ final class IrohHost: @unchecked Sendable {
 
     /// A TCP connection to `lanHost:port` on this machine's LAN, if its
     /// `ETD_FORWARD` allows it.
+    /// Opens `port` of this machine's loopback for this device while
+    /// manymux session `session` runs (`open`), or closes it (Board #452):
+    /// until when (Unix seconds; 0: closed). An etd up to 0.0.52 refuses it.
+    func localPort(session: String, port: UInt16, open: Bool) async throws -> UInt64 {
+        try await mapped { try await host.localPort(session: session, port: port, open: open) }
+    }
+
     func connectLan(_ lanHost: String, port: UInt16) async throws -> LanPipe {
         LanPipe(try await mapped { try await host.connectLan(host: lanHost, port: port) })
     }

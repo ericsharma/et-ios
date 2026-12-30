@@ -338,29 +338,3 @@ struct ProxyRequest: Equatable {
         return Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
     }
 }
-
-extension NWConnection {
-    /// The next bytes; nil at the end.
-    func receiveChunk() async throws -> Data? {
-        try await withCheckedThrowingContinuation { continuation in
-            // No data and no error: the other side finished.
-            receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, _, error in
-                if let data, !data.isEmpty {
-                    continuation.resume(returning: data)
-                } else if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: nil)
-                }
-            }
-        }
-    }
-
-    func sendData(_ data: Data) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            send(content: data, completion: .contentProcessed { error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-            })
-        }
-    }
-}

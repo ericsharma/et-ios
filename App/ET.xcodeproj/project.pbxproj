@@ -43,6 +43,7 @@
 		2A1F550459F9CB87B53E2A44 /* Sidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37BBE6200C798B149C81A349 /* Sidebar.swift */; };
 		2A2EBF9E28BA7866D10E4FAB /* FilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84694A6364E84BA9ACFD2E2B /* FilesView.swift */; };
 		2BA4BFB56BFFDCDE69626339 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4B240045A63A4ACF76F2A19 /* SettingsScreen.swift */; };
+		2C79D2BDD9E7DB1E0D15C707 /* LocalPorts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BC684BFA77F24980F272EC4 /* LocalPorts.swift */; };
 		2DD2565AA79A7249D6DAD7BA /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = E016E05FBF8DE467C1BC1F30 /* SwiftTerm */; };
 		31F3F13EE8608AD5117FAEC7 /* QRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68B7189D418370DCE2A29810 /* QRScanner.swift */; };
 		33BC653428CD06B6BBB8D78D /* AgentActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0935A354818CF2C38D4C331 /* AgentActivity.swift */; };
@@ -169,8 +170,10 @@
 		E8DCE9C2F73F714AE6BBCAA6 /* LogbookTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCA81B266760544B175CB11 /* LogbookTypes.swift */; };
 		E9E11AA1FFD106C37C885F01 /* LogbookReportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDB766205ACA88AFE4503F86 /* LogbookReportViews.swift */; };
 		EBD84653806CD1F4B3F10156 /* ShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FBF0491C3AEC4AE125F75D8 /* ShareStore.swift */; };
+		ED4FC0456579FF10F53DD3E8 /* LocalPorts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BC684BFA77F24980F272EC4 /* LocalPorts.swift */; };
 		EDD79B118FB55ED74F1AFA18 /* Summary.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7FB068BC167585EEC58D65 /* Summary.swift */; };
 		EEBCAA1A936538064AF9140F /* ETCore in Frameworks */ = {isa = PBXBuildFile; productRef = E77D439CE39322DFC4891B39 /* ETCore */; };
+		F0BF7E31549BD04FB3D2012F /* LocalPorts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BC684BFA77F24980F272EC4 /* LocalPorts.swift */; };
 		F3CAB8E059A60882B3AF151F /* AgentFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A9C9D9AD2867FD69C16FC64 /* AgentFeed.swift */; };
 		F47146C7DDE2BF17032EF65D /* ShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FBF0491C3AEC4AE125F75D8 /* ShareStore.swift */; };
 		F4D40789EB9C5C3DB8C8601C /* LiveActivities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 771FCC76AFA34FE92EEC514D /* LiveActivities.swift */; };
@@ -279,6 +282,7 @@
 		91D17721FF7A25A6C2D92C6D /* UnsentMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnsentMessage.swift; sourceTree = "<group>"; };
 		929A6DF5668934E4FF4835DA /* ETCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ETCore; path = ../ETCore; sourceTree = SOURCE_ROOT; };
 		99F9421E046C31708CC7EBF5 /* HomeWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWidget.swift; sourceTree = "<group>"; };
+		9BC684BFA77F24980F272EC4 /* LocalPorts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalPorts.swift; sourceTree = "<group>"; };
 		9BD3B63BE81D334271055BEF /* Logbook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Logbook.swift; sourceTree = "<group>"; };
 		9C2F45FF4381091649F20834 /* Fleet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fleet.swift; sourceTree = "<group>"; };
 		9FE7D921D5CAA4506B3FD10C /* SelectMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectMode.swift; sourceTree = "<group>"; };
@@ -564,6 +568,7 @@
 				57F6FFFF0C0B5C9E37662DBE /* BoardTypes.swift */,
 				2749A7B418F689C85ADBECAA /* EtLinkTurns.swift */,
 				4880DD1374C363AFA5C69F37 /* Iroh.swift */,
+				9BC684BFA77F24980F272EC4 /* LocalPorts.swift */,
 				2DCA81B266760544B175CB11 /* LogbookTypes.swift */,
 				4BE76CB262FB7EA0605C99EB /* Manymux.swift */,
 				1BAEF5D9D9F6E2D1930C94BD /* Nicknames.swift */,
@@ -839,6 +844,7 @@
 				3C9F612D1B76A3B9BEEE4CE7 /* LaterViews.swift in Sources */,
 				61DC57F694C23694FCC7F260 /* LiveDesk.swift in Sources */,
 				43BCC2173C7183DFD8818553 /* LiveViews.swift in Sources */,
+				F0BF7E31549BD04FB3D2012F /* LocalPorts.swift in Sources */,
 				193D09374FBDD4C0B00B413C /* Logbook.swift in Sources */,
 				41906B9B868087AC217A958A /* LogbookFindings.swift in Sources */,
 				CC6DD9AADF5AD28D448B6473 /* LogbookFriction.swift in Sources */,
@@ -926,6 +932,7 @@
 				F4D40789EB9C5C3DB8C8601C /* LiveActivities.swift in Sources */,
 				6D3C7C77093C5452D9BA0E74 /* LiveDesk.swift in Sources */,
 				B5EC043F7BEC298E7C6EDA67 /* LiveViews.swift in Sources */,
+				ED4FC0456579FF10F53DD3E8 /* LocalPorts.swift in Sources */,
 				68664758EC86B0B913F56E2E /* Logbook.swift in Sources */,
 				AFBD6ED3CA178EF307E0ACC3 /* LogbookFindings.swift in Sources */,
 				5879F3DF4645B5CC2C3D2FD8 /* LogbookFriction.swift in Sources */,
@@ -983,6 +990,7 @@
 				5FFC18A617691A32579CB24C /* BoardTypes.swift in Sources */,
 				8B605EDC3C745EE8E9B38DB8 /* EtLinkTurns.swift in Sources */,
 				09B34837EC8C57C54AA12295 /* Iroh.swift in Sources */,
+				2C79D2BDD9E7DB1E0D15C707 /* LocalPorts.swift in Sources */,
 				B91524F762D7CF4EA5380B9D /* LogbookTypes.swift in Sources */,
 				273834FD679594F0EFD222D3 /* Manymux.swift in Sources */,
 				907A38E66E596E6ACFB94585 /* Nicknames.swift in Sources */,
