@@ -77,7 +77,7 @@ On main, with an `etd slot take` checkout: `git fetch origin && git rebase origi
 
 ## Checks
 
-Run the [named checks](docs/CHECKS.md) on the final state, then commit exactly that. A result belongs to a tree: after one more edit, or a rebase that changes files, run them again.
+Run the [named checks](docs/CHECKS.md) on the final state, then commit exactly that. A result belongs to a tree: after one more edit of yours, run them again. A rebase that brings only others' commits, none of which changes a file that you changed, keeps your results: push, and say in the delivery which tree they ran on and onto which commit you rebased (the review shows them as of an earlier commit; et-ios has no CI, so the next check on main is the first to see the two together). One that changes a file of yours too, or moves Vendor/etd: run them again. Several commits pushed together: the whole checks on the last one; each earlier one builds. To see that a fix works, a focused run of the failing test is enough; the whole check runs once more on the tree you commit.
 
 ```sh
 scripts/check all
