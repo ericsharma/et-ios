@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		010B450E8B06F554C36BBE3A /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAF38856E7DA96D98C428743 /* ShareViewController.swift */; };
+		01BD35404B6CE538AC779C17 /* ReviewShots.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60C077902C6306A8CAEB938 /* ReviewShots.swift */; };
 		029D2BB06704929749D4D256 /* LogbookTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD46831C345EE0D8085F376C /* LogbookTranscript.swift */; };
 		02C471DF674A9FDDD8D315B1 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FBEC799A622722D593EB86B /* SettingsView.swift */; };
 		03A110700A19E5C1834859A8 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5BE012A2DAADB3D0316FE80 /* MenuBarView.swift */; };
@@ -22,6 +23,7 @@
 		0E35CA78C4F24929CFD66A15 /* Dictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB995CB290339296C5D7F643 /* Dictation.swift */; };
 		10085AE1DC75B7B456ADB423 /* WidgetRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2AF96276C4B6725BA55F7EC /* WidgetRefresh.swift */; };
 		117B4457888342904D45BA28 /* LogbookSendViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54E5B96C3B3539B1C7B53F03 /* LogbookSendViews.swift */; };
+		11F1B3EFA600D419F8FDAD36 /* ReviewShots.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60C077902C6306A8CAEB938 /* ReviewShots.swift */; };
 		13D385DF09D2AE2FD4144B08 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CB2856B21C534EA0CAE1C159 /* Assets.xcassets */; };
 		176CEB6F04458465BE3439DA /* KeyRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFCBF94AC41590A9B15E7FAA /* KeyRow.swift */; };
 		183CB5CE95619A1C21188D15 /* SharedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 897E5EE0F90FB3B7D643E059 /* SharedFiles.swift */; };
@@ -309,6 +311,7 @@
 		EE328D04440F47561CB04404 /* ETApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ETApp.swift; sourceTree = "<group>"; };
 		F15B46F86F0E4D3FA6675BF3 /* Vocabulary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vocabulary.swift; sourceTree = "<group>"; };
 		F3194A2E6C2F5BF12A3F7E61 /* BrowserScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserScreen.swift; sourceTree = "<group>"; };
+		F60C077902C6306A8CAEB938 /* ReviewShots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewShots.swift; sourceTree = "<group>"; };
 		F6E2C66076A7CB58FCAB304B /* Reader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader.swift; sourceTree = "<group>"; };
 		F6F7CAF25144AE01A1FD0AB2 /* SetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupView.swift; sourceTree = "<group>"; };
 		FA50701047FC2EE0E785D922 /* BoardText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardText.swift; sourceTree = "<group>"; };
@@ -470,6 +473,7 @@
 				FA50701047FC2EE0E785D922 /* BoardText.swift */,
 				CEB7D9E460B6457078623E7E /* BoardView.swift */,
 				D57F89A68D3A98279439CC0D /* ChangesPage.swift */,
+				F60C077902C6306A8CAEB938 /* ReviewShots.swift */,
 			);
 			path = BoardUI;
 			sourceTree = "<group>";
@@ -846,6 +850,7 @@
 				197ED4C93BA2A94A91785CAD /* ReadPage.swift in Sources */,
 				713439F197243E21684432B4 /* ReadView.swift in Sources */,
 				8029B4B0A86505AAE080CA42 /* Reader.swift in Sources */,
+				01BD35404B6CE538AC779C17 /* ReviewShots.swift in Sources */,
 				08FEA610EF89A64FF7266595 /* SessionChangesPage.swift in Sources */,
 				A6CF789B277F4329F0C57693 /* SessionTerminal.swift in Sources */,
 				F79F68FC39EEDDC5B3D78BBD /* SessionVisit.swift in Sources */,
@@ -934,6 +939,7 @@
 				1C066F80010CDDCF12D37D13 /* ReadVisit.swift in Sources */,
 				7FCB241B251A60B56C86EA10 /* Reader.swift in Sources */,
 				684C232409B239AD859F5C3A /* ReceivedFiles.swift in Sources */,
+				11F1B3EFA600D419F8FDAD36 /* ReviewShots.swift in Sources */,
 				39EA59E5D48AE69A7807B9A0 /* SelectMode.swift in Sources */,
 				E3F5BE6C2A9DBD6487B1E935 /* SessionAgentStrip.swift in Sources */,
 				0B46E2FA8F9139BA0A532B8B /* SessionChangesPage.swift in Sources */,

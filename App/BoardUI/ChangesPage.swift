@@ -68,12 +68,14 @@ struct ChangesPage: View {
                 head(changes)
                 if let evidence = changes.evidence {
                     said(changes.delivery ?? task?.delivery).id("said")
+                    shots(changes.delivery ?? task?.delivery).id("shots")
                     needed(changes, evidence.needed).id("needed")
                     stages(changes).id("stages")
                     extra(evidence.extra).id("extra")
                 } else {
                     checks(changes).id("needed")
                     said(changes.delivery ?? task?.delivery).id("said")
+                    shots(changes.delivery ?? task?.delivery).id("shots")
                 }
                 commits(changes).id("commits")
                 files(changes)
@@ -188,6 +190,13 @@ struct ChangesPage: View {
             } footer: {
                 Text("Its own words: etd did not check them.")
             }
+        }
+    }
+
+    /// The delivery's pictures (Board #449): a tap shows them full screen.
+    @ViewBuilder private func shots(_ delivery: BoardDelivery?) -> some View {
+        if let delivery, !delivery.shots.isEmpty {
+            ReviewShotsSection(board: board, id: id, shots: delivery.shots, delivered: delivery.source)
         }
     }
 
@@ -734,8 +743,12 @@ struct DebugReview: View {
         case .inbox: replies.first { $0.reply == "inbox" }
         case .change: replies.first { $0.reply == "changed" }
         case .autopilot: replies.first { $0.reply == "autopilot" }
+        case .shot(_, let hash):
+            replies.first { $0.reply == "shot" && ReviewShots.verified(Data(base64Encoded: $0.data ?? "") ?? Data(), hash: hash) != nil }
+                ?? replies.first { $0.reply == "shot" }
         default: nil
         }
+
         guard let reply else { throw BoardError(message: "Not in the --review file") }
         return reply
     }
