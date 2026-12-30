@@ -1,4 +1,5 @@
 import CoreImage.CIFilterBuiltins
+import ETCore
 import ETOnboarding
 import SwiftUI
 
@@ -22,6 +23,10 @@ struct NetworkSettings: View {
     @State private var invite: String?
     @State private var inviteError: String?
     @State private var confirmingUnpair = false
+    /// The member a Revoke… asks about (plans/007).
+    @State private var revoking: NetMember?
+    @State private var revokeError: String?
+    @State private var revokingNow = false
 
     var body: some View {
         Form {
@@ -34,15 +39,34 @@ struct NetworkSettings: View {
                     Button("Restart etd Now") { setup.restartEtdNow() }
                 }
                 LabeledContent("Login item", value: Setup.describe(Setup.agent.status))
+                LabeledContent("Relays", value: NetworkPath.line(path: nil, relays: IrohLink.shared.relays, machine: false))
                 if fleet.hub != nil {
                     Button("Unpair E.T.…", role: .destructive) { confirmingUnpair = true }
                 }
             }
             if let network = fleet.network {
-                Section("Network \(network.name)") {
+                Section {
                     ForEach(network.members) { member in
-                        Label(member.name, systemImage: member.isMachine ? "desktopcomputer" : "iphone")
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label(member.name + tag(member), systemImage: member.isMachine ? "desktopcomputer" : "iphone")
+                                Text(NetworkPath.line(path: member.isMachine ? fleet.path(of: member.name) : nil,
+                                                      relays: member.relayUrls, machine: member.isMachine))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if canRevoke(member) {
+                                Button("Revoke…", role: .destructive) { revoking = member }
+                                    .controlSize(.small)
+                                    .disabled(revokingNow)
+                            }
+                        }
                     }
+                    if let revokeError { Text(revokeError).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                } header: {
+                    Text("Network \(network.name)")
+                } footer: {
+                    Text("Revoke runs `etd revoke` on this Mac, which holds the network key.")
                 }
             }
             Section("Invite") {
@@ -79,6 +103,45 @@ struct NetworkSettings: View {
             }
         } message: {
             Text("E.T. forgets its pairing and pairs again at the next start. etd and manymux keep running.")
+        }
+        .confirmationDialog("Revoke \(revoking?.name ?? "")?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
+                            presenting: revoking) { member in
+            Button("Revoke \(member.name)", role: .destructive) { revoke(member) }
+        } message: { member in
+            Text(member.isMachine
+                ? "\(member.name) leaves the network on every machine, and its connections close within seconds. The network moves to a new key, since \(member.name) has the old one. It comes back only with a new invite."
+                : "\(member.name) leaves the network on every machine, and its connections close within seconds. It comes back only with a new invite.")
+        }
+    }
+
+    /// Not this Mac's etd (another machine revokes it), not this app.
+    private func canRevoke(_ member: NetMember) -> Bool {
+        setup.cli != nil && member.endpointId != fleet.hub?.irohEndpointId && member.endpointId != IrohLink.shared.endpointId
+    }
+
+    private func tag(_ member: NetMember) -> String {
+        if member.endpointId == fleet.hub?.irohEndpointId { return " (this Mac)" }
+        if member.endpointId == IrohLink.shared.endpointId { return " (this app)" }
+        return ""
+    }
+
+    /// By id: two members may have one name, and `etd revoke <name>` takes both.
+    private func revoke(_ member: NetMember) {
+        guard let cli = setup.cli else { return }
+        revokeError = nil
+        revokingNow = true
+        fleet.log.add("Revoking \(member.name) (\(member.endpointId.prefix(8)))")
+        Task {
+            defer { revokingNow = false }
+            do {
+                let output = try await Task.detached { try cli.run(["revoke", member.endpointId]) }.value
+                fleet.log.add("etd revoke: \(output.trimmingCharacters(in: .whitespacesAndNewlines))")
+                fleet.flash("\(member.name) is revoked")
+            } catch {
+                revokeError = "Couldn't revoke \(member.name): \(error)"
+                fleet.log.add("etd revoke \(member.name) failed: \(error)")
+            }
+            await fleet.reloadNetwork()
         }
     }
 

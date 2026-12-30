@@ -42,7 +42,7 @@ struct ETMacApp: App {
 
     var body: some Scene {
         // ⌘N: a new window; "Open in New Window" passes the session.
-        WindowGroup("E.T.", for: SessionRef.self) { $ref in
+        WindowGroup("E.T.", id: MenuBarView.mainScene, for: SessionRef.self) { $ref in
             MainWindow(initial: ref)
                 .environment(fleet)
                 .environment(setup)
@@ -105,6 +105,18 @@ struct ETMacApp: App {
         }
         .defaultSize(width: 800, height: 500)
         .handlesExternalEvents(matching: [])
+
+        // What waits for the owner, answered from the menu bar (plans/007).
+        // Always there: `isInserted:` bound to @AppStorage here made SwiftUI
+        // rebuild the scenes without end (no window drew).
+        MenuBarExtra {
+            MenuBarView()
+                .environment(fleet)
+        } label: {
+            MenuBarLabel()
+                .environment(fleet)
+        }
+        .menuBarExtraStyle(.window)
     }
 
     private func started() {

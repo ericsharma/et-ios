@@ -335,8 +335,8 @@ private struct PointerArea: NSViewRepresentable {
     }
 }
 
-private extension View {
-    /// The Mac's sidebar gives its rows no background.
+extension View {
+    /// The Mac's sidebar (and the menu bar) gives its rows no background.
     func card() -> some View {
         padding(10)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))

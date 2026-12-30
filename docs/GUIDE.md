@@ -161,6 +161,11 @@ An agent opens as a page. The button beside **+** changes to its terminal and ba
 
 A session has one terminal. If a second window shows it, the first one says so: **Show Here** moves it back. A managed Pi has none: its page is the same as on the iPhone, with **Close Managed Pi…** in the Session menu in place of **End Session…**.
 
+The bell in the menu bar counts what waits for you. Click it for the same cards as the sidebar: **Yes** to an agent, a Pi dialog's choices, **Confirm** or **Deny**, **Accept** or **Read more**; **Open** (or **Reply**) brings the session forward. **New Agent…** and **Open E.T.** are at the bottom.
+
+
+**Settings → Network** lists every member with how this Mac reaches it (direct, through a relay, or not connected) and its relays. **Revoke…** removes a member everywhere: its connections close within seconds, and it comes back only with a new invite. It runs `etd revoke` here, since this Mac holds the network key; this Mac and this app have no Revoke. The iPhone's **⋯ → Settings → Network** shows the same paths and relays, without Revoke.
+
 | Keys | Action |
 | --- | --- |
 | ⇧⌘[ / ⇧⌘] | Previous / next session; two fingers sideways do the same |

@@ -59,6 +59,12 @@ final class IrohLink: @unchecked Sendable {
         relayDefaults.stringArray(forKey: relaysKey) ?? []
     }
 
+    /// The relays this device uses (as saved; empty: n0's).
+    var relays: [String] { Self.savedRelays }
+
+    /// This device's endpoint id, once started.
+    var endpointId: String? { lock.withLock { link?.endpointId() } }
+
     /// Saves the relays the link uses now. They follow the paired network.
     func saveRelays() async {
         guard let link = try? await started() else { return }
@@ -878,6 +884,30 @@ struct SharedItem: Sendable, Hashable, Identifiable {
 struct SentFiles: Sendable {
     var paths: [String]
     var typed: Bool
+}
+
+// MARK: - "E.T. is open": et-notify skips pushes meanwhile (iOS and Mac)
+
+extension IrohHost {
+    /// "E.T. is open" for 60 s; an etd without `Foreground` gets the
+    /// heartbeat file instead.
+    func markOpen() async {
+        do {
+            try await foreground(seconds: 60)
+        } catch {
+            guard !Task.isCancelled else { return }
+            _ = try? await run(Self.heartbeatTouchScript)
+        }
+    }
+
+    /// No longer open: pushes resume at once.
+    func markClosed() async {
+        try? await foreground(seconds: 0)
+        _ = try? await run(Self.heartbeatClearScript)
+    }
+
+    private static let heartbeatTouchScript = "mkdir -p ~/.local/state/et-notify && touch ~/.local/state/et-notify/foreground"
+    private static let heartbeatClearScript = "rm -f ~/.local/state/et-notify/foreground"
 }
 
 /// `SendProgress` as a closure.

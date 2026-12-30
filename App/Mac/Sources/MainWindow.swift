@@ -101,7 +101,11 @@ struct MainWindow: View {
         }
         .onDisappear { Task { await voice.finish() } }
         .onChange(of: fleet.requestedRef, initial: true) { takeRequest() }
-        .onChange(of: inFront) { takeRequest() }
+        .onChange(of: fleet.newAgentRequested, initial: true) { takeNewAgent() }
+        .onChange(of: inFront) {
+            takeRequest()
+            takeNewAgent()
+        }
         .onChange(of: selection) { find.close() }
         .focusedSceneValue(\.windowActions, WindowActions(
             selection: selection,
@@ -178,6 +182,13 @@ struct MainWindow: View {
         case .end: if Live.isManaged(ref.name) { closing = ref } else { ending = ref }
         case .close: closing = ref
         }
+    }
+
+    /// The menu bar's New Agent…, in the front window.
+    private func takeNewAgent() {
+        guard inFront, fleet.newAgentRequested else { return }
+        fleet.newAgentRequested = false
+        start(other: false)
     }
 
     /// Only the front window, also when it comes to the front a moment later.

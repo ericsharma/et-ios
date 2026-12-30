@@ -66,6 +66,8 @@ final class Fleet: AgentDesk {
     /// A task or a Confirm for the Board window to show (an `et://` link, a
     /// card's Read more); the Board takes it.
     var boardRequest: AppRoute?
+    /// The menu bar's New Agent…: the front main window opens its sheet.
+    var newAgentRequested = false
     /// File sends in progress, and finished machine sends still showing
     /// their paths (PLAN-files F5).
     private(set) var sends: [FileSend] = []
@@ -92,6 +94,9 @@ final class Fleet: AgentDesk {
     private var pairedAt: Date?
     private var feeds: [String: MmEventFeed] = [:]
     private var tasks: [Task<Void, Never>] = []
+    /// Tells the machines that E.T. is open (`startOpenSignal`).
+    private var openTask: Task<Void, Never>?
+
     private var networkLoaded: Date?
     private var refreshTask: Task<Void, Never>?
     private var refreshAll = false
@@ -117,13 +122,17 @@ final class Fleet: AgentDesk {
             MainActor.assumeIsolated {
                 self?.holdOnlyWhileUsed()
                 Task { await self?.newsInSession() }
+                // In front again: open now, not at the next tick.
+                if let self, let hub = self.hubHost { self.startOpenSignal(hub) }
             }
         }
         for name in [NSApplication.didResignActiveNotification, NSApplication.willTerminateNotification] {
+            let quitting = name == NSApplication.willTerminateNotification
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     for terminal in self.terminals.values { if let visit = terminal.visit { self.left(visit.page) } }
+                    self.notOpen(quitting: quitting)
                 }
             }
         }
@@ -188,9 +197,72 @@ final class Fleet: AgentDesk {
         tasks.append(task)
     }
 
+    /// This Mac's path to a machine: "direct", "relay", or nil without a
+    /// connection (plans/007).
+    func path(of machine: String) -> String? {
+        machine == hubName ? hubHost?.pathLabel : mmHosts[machine]?.pathLabel
+    }
+
+    // MARK: - "E.T. is open" (R1 #5, #7 of the iPhone)
+
+    /// While E.T. is the front app and in use, the machines send no pushes
+    /// to the phone: each machine is told every 20 s, together, as children
+    /// of one task, so `notOpen` can wait for the last one before it says
+    /// the opposite.
+    private func startOpenSignal(_ host: IrohHost) {
+        let last = openTask
+        last?.cancel()
+        openTask = Task { [weak self] in
+            await last?.value
+            while !Task.isCancelled {
+                guard let self, self.hubHost === host else { return }
+                if NSApp.isActive, Self.idleSeconds < 60 {
+                    let hosts = [host] + self.mmHosts.values.filter { $0 !== host }
+                    await withTaskGroup(of: Void.self) { group in
+                        for member in hosts { group.addTask { await member.markOpen() } }
+                    }
+                }
+                try? await Task.sleep(for: .seconds(20))
+            }
+        }
+    }
+
+    /// E.T. is no longer in front (or quits): every machine may push again
+    /// at once. Quitting waits for that up to 2 s.
+    private func notOpen(quitting: Bool) {
+        guard let hub = hubHost else { return }
+        let loop = openTask
+        loop?.cancel()
+        openTask = nil
+        let hosts = [hub] + mmHosts.values.filter { $0 !== hub }
+        let told = Task.detached {
+            await loop?.value
+            await withTaskGroup(of: Void.self) { group in
+                for host in hosts { group.addTask { await host.markClosed() } }
+            }
+        }
+        if quitting {
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                await told.value
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + 2)
+        } else {
+            // Back in front: open again from the next tick.
+            Task { [weak self] in
+                await told.value
+                guard let self, self.hubHost === hub else { return }
+                self.startOpenSignal(hub)
+            }
+        }
+    }
+
     func disconnect() {
         reconnectTask?.cancel()
         reconnectTask = nil
+        openTask?.cancel()
+        openTask = nil
         for task in tasks { task.cancel() }
         tasks = []
         refreshTask?.cancel()
@@ -262,18 +334,7 @@ final class Fleet: AgentDesk {
                 if self.isOnScreen { await self.newsInSession() }
             }
         })
-        // While E.T. is the front app and in use, the machines send no
-        // pushes to the phone.
-        tasks.append(Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self, self.hubHost === host else { return }
-                if NSApp.isActive, Self.idleSeconds < 60 {
-                    try? await host.foreground(seconds: 60)
-                    for member in self.mmHosts.values { Task { try? await member.foreground(seconds: 60) } }
-                }
-                try? await Task.sleep(for: .seconds(20))
-            }
-        })
+        startOpenSignal(host)
         tasks.append(Task { [weak self] in
             while !Task.isCancelled {
                 self?.holdOnlyWhileUsed()

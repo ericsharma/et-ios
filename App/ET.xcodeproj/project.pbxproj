@@ -89,6 +89,7 @@
 		791E79EFC8C8971FEE5123D4 /* Fleet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C2F45FF4381091649F20834 /* Fleet.swift */; };
 		79CF1DB0F8B652138E3EB3D2 /* AgentDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = D095842FDE5A3A7805139633 /* AgentDesk.swift */; };
 		7A66CC527EA1D8C14DB89D3C /* FileSendViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75096092B60CEDCA629164FC /* FileSendViews.swift */; };
+		F6642B2A3ED0620FC124E857 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6768D469464F14B077CFE5B3 /* MenuBarView.swift */; };
 		7A7F101709903D184289DD2D /* LogbookScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5138868F50A2A58985ECCF8A /* LogbookScreen.swift */; };
 		7ABFAB899E15B83CE5845EA0 /* Manymux.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE76CB262FB7EA0605C99EB /* Manymux.swift */; };
 		7B7A1AB52E7AAEB0D5283959 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB367F7DC192EBCCA06508BC /* AppModel.swift */; };
@@ -249,6 +250,7 @@
 		7A3F0D2B9C4E41B8A1D5E600 /* FindBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindBar.swift; sourceTree = "<group>"; };
 		747ECEA05C1D9344EE1626D8 /* LogbookViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookViews.swift; sourceTree = "<group>"; };
 		75096092B60CEDCA629164FC /* FileSendViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSendViews.swift; sourceTree = "<group>"; };
+		6768D469464F14B077CFE5B3 /* MenuBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarView.swift; sourceTree = "<group>"; };
 		760116F01416D4C746323B71 /* SessionAgentStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionAgentStrip.swift; sourceTree = "<group>"; };
 		771FCC76AFA34FE92EEC514D /* LiveActivities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivities.swift; sourceTree = "<group>"; };
 		775D2BD71278DE9B66655A0C /* EtLink */ = {isa = PBXFileReference; lastKnownFileType = folder; name = EtLink; path = ../Vendor/etd/apple/EtLink; sourceTree = SOURCE_ROOT; };
@@ -352,6 +354,7 @@
 				6567BD006FC3985DF01BE526 /* DebugHooks.swift */,
 				C423DF1A7824BFB0B4AB4556 /* ETMacApp.swift */,
 				75096092B60CEDCA629164FC /* FileSendViews.swift */,
+				6768D469464F14B077CFE5B3 /* MenuBarView.swift */,
 				9C2F45FF4381091649F20834 /* Fleet.swift */,
 				035D3E3B25F955FFF0740357 /* LogbookSidebar.swift */,
 				89DB0886F532D6DAE2B499B3 /* MainWindow.swift */,
@@ -797,6 +800,7 @@
 				8EAA58E1D8A3A674820C9F67 /* ETMacApp.swift in Sources */,
 				D4554EE45EB5D5B3C0D28BB5 /* EtLinkTurns.swift in Sources */,
 				7A66CC527EA1D8C14DB89D3C /* FileSendViews.swift in Sources */,
+				F6642B2A3ED0620FC124E857 /* MenuBarView.swift in Sources */,
 				791E79EFC8C8971FEE5123D4 /* Fleet.swift in Sources */,
 				0AEEC656192348D8F9AC0E89 /* Iroh.swift in Sources */,
 				61DC57F694C23694FCC7F260 /* LiveDesk.swift in Sources */,

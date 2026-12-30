@@ -351,7 +351,9 @@ final class AppModel {
     }
 }
 
-/// A ring buffer of log lines the user can share from the app.
+/// A ring buffer of log lines the user can share from the app. Also
+/// written to Caches/et-debug.log (at most 2 MB), so the lines of a run
+/// that iOS ended are there to share at the next launch (plans/007).
 @MainActor @Observable
 final class DebugLog {
     private(set) var lines: [String] = []
@@ -360,11 +362,49 @@ final class DebugLog {
         f.dateFormat = "HH:mm:ss.SSS"
         return f
     }()
+    @ObservationIgnored private var file: FileHandle?
+    @ObservationIgnored private var written = 0
+
+    static let maxBytes = 2 * 1024 * 1024
+    private static let fileURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("et-debug.log")
+
+    init() {
+        let earlier = (try? Data(contentsOf: Self.fileURL)) ?? Data()
+        let kept = LogTail.keep(earlier, max: Self.maxBytes / 2)
+        if kept.count != earlier.count { try? kept.write(to: Self.fileURL, options: .atomic) }
+        let previous = LogTail.lines(kept, count: 500)
+        if !previous.isEmpty { lines = previous + ["—— E.T. started again ——"] }
+        open(size: kept.count)
+    }
+
+    private func open(size: Int) {
+        if !FileManager.default.fileExists(atPath: Self.fileURL.path) {
+            FileManager.default.createFile(atPath: Self.fileURL.path, contents: nil)
+        }
+        file = try? FileHandle(forWritingTo: Self.fileURL)
+        _ = try? file?.seekToEnd()
+        written = size
+    }
 
     func add(_ line: String) {
-        lines.append("\(formatter.string(from: Date())) \(line)")
+        let stamped = "\(formatter.string(from: Date())) \(line)"
+        lines.append(stamped)
         if lines.count > 3000 { lines.removeFirst(lines.count - 3000) }
+        let data = Data((stamped + "\n").utf8)
+        try? file?.write(contentsOf: data)
+        written += data.count
+        if written > Self.maxBytes { trim() }
     }
+
+    /// Over 2 MB: the newer half stays.
+    private func trim() {
+        try? file?.close()
+        let kept = LogTail.keep((try? Data(contentsOf: Self.fileURL)) ?? Data(), max: Self.maxBytes / 2)
+        try? kept.write(to: Self.fileURL, options: .atomic)
+        open(size: kept.count)
+    }
+
 
     var text: String { lines.joined(separator: "\n") }
 }

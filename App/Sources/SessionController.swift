@@ -439,10 +439,7 @@ final class SessionController {
                 let hosts = members + [connection].filter { hub in !members.contains { $0 === hub } }
                 await withTaskGroup(of: Void.self) { group in
                     for host in hosts {
-                        group.addTask {
-                            try? await host.foreground(seconds: 0)
-                            _ = try? await host.run(Self.heartbeatClearScript)
-                        }
+                        group.addTask { await host.markClosed() }
                     }
                 }
             }
@@ -643,9 +640,10 @@ final class SessionController {
         guard let connection, let token = Push.shared.token else { return }
         let id = UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
         let activityToken = LiveActivities.shared.token
-        let activity = activityToken.map { #","activity_token":"\#($0)""# } ?? ""
-        let json = #"{"token":"\#(token)","environment":"\#(Push.environment)","bundle":"xyz.ericsharma.et","server":"\#(server.id.uuidString)","name":"\#(UIDevice.current.name)"\#(activity)}"#
-        let command = "mkdir -p ~/.config/et/devices && printf '%s\\n' '\(json.replacingOccurrences(of: "'", with: ""))' > ~/.config/et/devices/\(id).json"
+        // JSON, then one shell word: a quote or backslash in the name stays text (plans/007).
+        let json = DeviceRecord.json(token: token, environment: Push.environment, bundle: "xyz.ericsharma.et",
+                                     server: server.id.uuidString, name: UIDevice.current.name, activityToken: activityToken)
+        let command = DeviceRecord.command(id: id, json: json)
         do {
             let result = try await connection.run(command)
             if result.exitCode == 0 { registeredActivityToken = activityToken }
@@ -932,18 +930,10 @@ final class SessionController {
 
     private static var onScreen: Bool { UIApplication.shared.applicationState != .background }
 
-    private static let heartbeatTouchScript = "mkdir -p ~/.local/state/et-notify && touch ~/.local/state/et-notify/foreground"
-    private static let heartbeatClearScript = "rm -f ~/.local/state/et-notify/foreground"
-
-    /// "E.T. is open" for 60 s; an etd without `Foreground` gets the heartbeat file.
+    /// "E.T. is open" for 60 s, while the app is on the screen.
     nonisolated private static func markOpen(_ host: IrohHost) async {
         guard !Task.isCancelled, await onScreen else { return }
-        do {
-            try await host.foreground(seconds: 60)
-        } catch {
-            guard !Task.isCancelled else { return }
-            _ = try? await host.run(heartbeatTouchScript)
-        }
+        await host.markOpen()
     }
 
     // MARK: - Presets
@@ -1389,7 +1379,14 @@ extension SessionController {
         return (host, nil)
     }
 
+    /// This device's path to a machine: "direct", "relay", or nil without
+    /// a connection (plans/007).
+    func path(of machine: String) -> String? {
+        machine == hubName ? pathLabel : mmHosts[machine]?.pathLabel
+    }
+
     func direct(_ machine: String) throws -> IrohHost {
+
         let (host, hop) = try route(mmMachineName(for: machine))
         guard hop == nil else { throw HostError.other("\(machine) is not in the etd network") }
         return host

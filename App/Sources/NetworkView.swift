@@ -1,7 +1,9 @@
 import CoreImage.CIFilterBuiltins
+import ETCore
 import SwiftUI
 
-/// The etd network (PLAN-network §4.7): every machine and device, and
+/// The etd network (PLAN-network §4.7): every machine and device, how
+/// this device reaches each machine and their relays (plans/007), and
 /// invites. Only machines may revoke (D1), so there is no Revoke here.
 struct NetworkView: View {
     @Bindable var session: SessionController
@@ -20,17 +22,22 @@ struct NetworkView: View {
             if let network = session.network {
                 Section("Machines") {
                     ForEach(network.members.filter(\.isMachine)) { member in
-                        MemberRow(member: member, isHub: member.endpointId == session.server.irohEndpointId)
+                        MemberRow(member: member, isHub: member.endpointId == session.server.irohEndpointId,
+                                  path: NetworkPath.line(path: session.path(of: member.name), relays: member.relayUrls, machine: true))
                     }
                 }
                 Section {
                     ForEach(network.members.filter { !$0.isMachine }) { member in
-                        MemberRow(member: member, isHub: false)
+                        MemberRow(member: member, isHub: false,
+                                  path: NetworkPath.line(path: nil, relays: member.relayUrls, machine: false))
                     }
                 } header: {
                     Text("Phones and tablets")
                 } footer: {
-                    Text("To remove a device, run `etd revoke <name>` on a machine.")
+                    Text("To remove a member, run `etd revoke <name>` on a machine, or use Revoke in E.T. for Mac → Settings → Network.")
+                }
+                Section("This device") {
+                    LabeledContent("Relays", value: NetworkPath.line(path: nil, relays: IrohLink.shared.relays, machine: false))
                 }
             } else if let networkError = session.networkError {
                 Section { Text(networkError).font(.footnote).foregroundStyle(.red) }
@@ -73,10 +80,13 @@ struct NetworkView: View {
 private struct MemberRow: View {
     let member: NetMember
     let isHub: Bool
+    /// How this device reaches it, and its relays.
+    let path: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(member.name + (isHub ? " (connected)" : ""))
+            Text(path).font(.caption).foregroundStyle(.secondary)
             Text(member.endpointId.prefix(16) + "…")
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
