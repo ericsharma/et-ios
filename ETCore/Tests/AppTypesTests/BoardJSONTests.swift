@@ -1,3 +1,4 @@
+import ETCore
 import Foundation
 import Testing
 
@@ -50,6 +51,15 @@ import Testing
         // Neither field: nil, not an error.
         #expect(mine.after == nil)
         #expect(mine.budget == nil)
+        #expect(mine.choices == nil)
+        // An agent's question with choices (Board #447): the buttons, and
+        // the text without the lines that etd adds for an older app.
+        let question = try #require(reply.forYou?.first { $0.id == 2 })
+        #expect(question.choices == ["ISO (Recommended)", "Locale"])
+        #expect(question.agent == "hub/task-7")
+        #expect(BoardQuestion.asks(forWho: question.forWho, state: question.status.state, choices: question.choices))
+        #expect(BoardQuestion.text(question.body ?? "", choices: question.choices ?? []) == "For the logs.")
+        #expect(BoardQuestion.ordered(question.choices ?? []).map(BoardQuestion.label) == ["ISO", "Locale"])
         let review = try #require(reply.review?.first)
         #expect(review.id == 2)
         #expect(review.status.delivery == "Branch task/7, tests pass.")

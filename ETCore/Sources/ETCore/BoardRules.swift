@@ -25,6 +25,49 @@ public enum BoardRules {
     }
 }
 
+/// An agent's question to the owner on the Board, with choices to tap
+/// (Board #447): `etd task add "Which date format?" --for you --choice …`.
+/// A tap is the owner's done with the choice as its note: etd sends it to the
+/// agent as a Reply would, and of two devices the first one wins.
+public enum BoardQuestion {
+    /// What etd adds to the task's text for an app without choices: a blank
+    /// line, this, then `- <choice>` for each.
+    static let heading = "Choices:"
+
+    /// Choices to tap: a task for you that is open, with choices. A dropped
+    /// or done one takes no answer.
+    public static func asks(forWho: String, state: String, choices: [String]?) -> Bool {
+        forWho == "you" && !BoardRules.closed.contains(state) && state != "review" && !(choices ?? []).isEmpty
+    }
+
+    /// The agent marks the one it recommends with "(Recommended)".
+    public static func recommended(_ choice: String) -> Bool {
+        choice.range(of: "(recommended)", options: .caseInsensitive) != nil
+    }
+
+    /// The recommended ones first, the rest as the agent gave them.
+    public static func ordered(_ choices: [String]) -> [String] {
+        choices.filter(recommended) + choices.filter { !recommended($0) }
+    }
+
+    /// A button's words: without the mark, which the button's style shows.
+    public static func label(_ choice: String) -> String {
+        guard let mark = choice.range(of: "(recommended)", options: .caseInsensitive) else { return choice }
+        let words = choice.replacingCharacters(in: mark, with: "").trimmingCharacters(in: .whitespaces)
+        return words.isEmpty ? choice : words
+    }
+
+    /// The task's text without the lines that etd added for an older app;
+    /// any other text stays as it is.
+    public static func text(_ body: String, choices: [String]) -> String {
+        let lines = ([heading] + choices.map { "- \($0)" }).joined(separator: "\n")
+        guard !choices.isEmpty, body.hasSuffix(lines) else { return body }
+        let rest = body.dropLast(lines.count)
+        guard rest.isEmpty || rest.hasSuffix("\n\n") else { return body }
+        return String(rest).trimmingCharacters(in: .newlines)
+    }
+}
+
 /// The Board's search field (plans/005): every word must be in one of the
 /// task's texts, case and accents aside; "#12" is task 12 only.
 public enum BoardSearch {

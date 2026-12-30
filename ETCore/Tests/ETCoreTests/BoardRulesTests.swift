@@ -27,6 +27,46 @@ import Testing
     }
 }
 
+@Suite struct BoardQuestionTests {
+    private let choices = ["Locale", "ISO (Recommended)", "Both"]
+
+    @Test func onlyAnOpenTaskForYouWithChoicesAsks() {
+        for state in ["open", "blocked", "doing", "waiting"] {
+            #expect(BoardQuestion.asks(forWho: "you", state: state, choices: choices), "\(state)")
+        }
+        // Answered, or dropped by the agent: nobody waits for a tap.
+        for state in ["done", "dropped", "review"] {
+            #expect(!BoardQuestion.asks(forWho: "you", state: state, choices: choices), "\(state)")
+        }
+        #expect(!BoardQuestion.asks(forWho: "anyone", state: "open", choices: choices))
+        #expect(!BoardQuestion.asks(forWho: "you", state: "open", choices: []))
+        #expect(!BoardQuestion.asks(forWho: "you", state: "open", choices: nil), "an etd without choices")
+    }
+
+    @Test func theRecommendedOneComesFirstWithoutItsMark() {
+        #expect(BoardQuestion.ordered(choices) == ["ISO (Recommended)", "Locale", "Both"])
+        #expect(BoardQuestion.ordered(["A", "B"]) == ["A", "B"])
+        #expect(BoardQuestion.recommended("ISO (recommended)"))
+        #expect(!BoardQuestion.recommended("Recommended by Apple"))
+        #expect(BoardQuestion.label("ISO (Recommended)") == "ISO")
+        #expect(BoardQuestion.label("(Recommended)") == "(Recommended)", "nothing else to show")
+        #expect(BoardQuestion.label("Locale") == "Locale")
+    }
+
+    /// etd adds the choices to the text for an older app; this one shows
+    /// them as buttons, and the text without them.
+    @Test func theTextLosesOnlyTheLinesForAnOlderApp() {
+        let lines = "Choices:\n- Locale\n- ISO (Recommended)\n- Both"
+        #expect(BoardQuestion.text("For the logs.\n\n" + lines, choices: choices) == "For the logs.")
+        #expect(BoardQuestion.text(lines, choices: choices) == "")
+        // Another list, or text after it: as it is.
+        #expect(BoardQuestion.text("x\n\n" + lines + "\nmore", choices: choices) == "x\n\n" + lines + "\nmore")
+        #expect(BoardQuestion.text("x\n\n" + lines, choices: ["Locale"]) == "x\n\n" + lines)
+        #expect(BoardQuestion.text("x" + lines, choices: choices) == "x" + lines)
+        #expect(BoardQuestion.text("Plain.", choices: []) == "Plain.")
+    }
+}
+
 @Suite struct BoardSearchTests {
     private let texts: [String?] = ["Fix the büild", "It fails on **main**.", "etd", "anyone", "doing", "hub/task-7", nil]
 

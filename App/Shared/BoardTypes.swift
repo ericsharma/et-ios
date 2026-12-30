@@ -96,10 +96,13 @@ struct BoardTask: Decodable, Identifiable, Hashable, Sendable {
     var after: [UInt32]? = nil
     /// Set when Autopilot started it, or on a child agent's task.
     var budget: BoardBudget? = nil
+    /// An agent's question to you: the answers to tap (Board #447). Nil: none,
+    /// or an older etd, which has them as lines of `body` only.
+    var choices: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, title, body, project, status, by, created, updated, refs, notes, auto, priority, branch, needs, parent, shell, reviewed
-        case delivery, accepted, after, budget
+        case delivery, accepted, after, budget, choices
         case forWho = "for"
     }
 
