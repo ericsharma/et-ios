@@ -91,6 +91,14 @@ final class Logbook {
     @ObservationIgnored private var overviewFailed = false
     @ObservationIgnored private var lastSignals: UInt64 = 0
     @ObservationIgnored private var signalsFailed = false
+    /// Reloads of the list since the launch: every `LogbookSync.fullEvery`-th
+    /// asks from 0, so what retention deleted goes (plans/009).
+    @ObservationIgnored private var reloads = 0
+    /// Failures in a row of the list, the overview or the signals.
+    @ObservationIgnored private var failuresInARow = 0
+    /// Three failures in a row: why, in a line. The lists keep their last
+    /// good answer meanwhile.
+    private(set) var syncProblem: String?
     /// The archive the cursors came from: another one starts from 0.
     @ObservationIgnored private var cursorHost: ObjectIdentifier?
     @ObservationIgnored private var watchers = 0
@@ -171,13 +179,15 @@ final class Logbook {
             let entries = try await host.logbookOverview(since: since)
             lastOverview = next
             if since == 0 { log("Logbook: overview: \(entries.count) entries") }
-            var merged = overview
-            for entry in entries { merged[entry.key] = entry }
+            // From 0 it is complete: a transcript that is gone goes from the cards.
+            let merged = LogbookSync.merged(overview, Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last }), since: since)
             if merged != overview { overview = merged }
+            answered()
             return true
         } catch {
             if !overviewFailed { log("Logbook: overview: \(Self.describe(error))") }
             overviewFailed = true
+            failed(error)
             return false
         }
     }
@@ -187,8 +197,12 @@ final class Logbook {
             error = "No archive machine connected"
             return
         }
+        reloads += 1
         if !sameArchive(host) {
             cursorHost = ObjectIdentifier(host)
+            (lastList, lastOverview, lastSignals) = (0, 0, 0)
+        } else if LogbookSync.isFull(reload: reloads) {
+            // etd's retention deletes transcripts; a later cursor names no deletion.
             (lastList, lastOverview, lastSignals) = (0, 0, 0)
         }
         let since = lastList
@@ -203,8 +217,10 @@ final class Logbook {
             if sorted != sessions { sessions = sorted }
             listed = .now
             error = nil
+            answered()
         } catch {
             self.error = Self.describe(error)
+            failed(error)
         }
         loaded = true
         if let pending = pendingOpen, error == nil { open(machine: pending.machine, mmSession: pending.mmSession) }
@@ -212,6 +228,16 @@ final class Logbook {
 
     private func sameArchive(_ host: IrohHost) -> Bool {
         cursorHost == ObjectIdentifier(host)
+    }
+
+    private func answered() {
+        failuresInARow = 0
+        syncProblem = nil
+    }
+
+    private func failed(_ error: any Error) {
+        failuresInARow += 1
+        if failuresInARow >= 3 { syncProblem = "The archive didn't answer: \(Self.describe(error))" }
     }
 
     func session(_ key: LogbookKey) -> LogbookSession? {
@@ -394,12 +420,14 @@ final class Logbook {
             let found = try await host.logbookSignals(since: since)
             lastSignals = next
             if since == 0 { log("Logbook: signals: " + Dictionary(grouping: found, by: \.key).map { "\($0.key) \($0.value.count)" }.sorted().joined(separator: ", ")) }
-            var merged = signals
-            for (key, list) in Dictionary(grouping: found, by: \.key) { merged[key] = list.sorted { $0.time < $1.time } }
+            let fresh = Dictionary(grouping: found, by: \.key).mapValues { $0.sorted { $0.time < $1.time } }
+            let merged = LogbookSync.merged(signals, fresh, since: since)
             if merged != signals { signals = merged }
+            answered()
         } catch {
             if !signalsFailed { log("Logbook: signals: \(Self.describe(error))") }
             signalsFailed = true
+            failed(error)
         }
     }
 

@@ -1,6 +1,7 @@
 import ETCore
 import EtLink
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Logbook views for the Mac and iOS (PLAN-logbook §4.6).
 
@@ -44,6 +45,8 @@ struct LogbookTranscriptView: View {
     @State private var jump: String?
     /// The turn just jumped to, outlined for a moment.
     @State private var flashed: String?
+    /// Export…: the file to save (plans/009).
+    @State private var exporting: TextExport?
 
     private var session: LogbookSession? { logbook.session(key) }
     /// This transcript's signals, with /compact summary turns mapped to the
@@ -94,7 +97,20 @@ struct LogbookTranscriptView: View {
                 }
                 .help("Send to session…: the turns as a Markdown file, its path typed into a session")
                 .disabled(!(transcript?.turns.contains { $0.id != Transcript.leadingTurnID } ?? false))
+                Menu {
+                    Button("Markdown") { export(jsonl: false) }
+                    Button("JSON Lines") { export(jsonl: true) }
+                } label: {
+                    Label("Export", systemImage: "square.and.arrow.up")
+                }
+                .help("Export the turns shown (this branch, as far as loaded) as a file")
+                .disabled(!(transcript?.turns.contains { $0.id != Transcript.leadingTurnID } ?? false))
             }
+        }
+        .fileExporter(isPresented: Binding(get: { exporting != nil }, set: { if !$0 { exporting = nil } }),
+                      document: exporting, contentType: exporting?.type ?? .plainText,
+                      defaultFilename: exporting?.name) { result in
+            if case .failure(let error) = result { logbook.notice = "Export failed: \(error.localizedDescription)" }
         }
         .sheet(item: $sending) { target in
             LogbookSendSheet(target: target, machines: machines, logbook: logbook)
@@ -121,6 +137,24 @@ struct LogbookTranscriptView: View {
         .onChange(of: transcript?.turns.count) { _, _ in followPending() }
         .onChange(of: transcript?.loadingEarlier) { _, _ in followPending() }
         .onChange(of: logbook.pendingTurn) { _, _ in followPending() }
+    }
+
+    /// The turns on the screen as Markdown or JSON Lines (ETCore LogbookExport).
+    private func export(jsonl: Bool) {
+        guard let transcript else { return }
+        let turns = transcript.turns
+        let title = session.map(logbook.headline) ?? key.sessionId
+        if jsonl {
+            exporting = TextExport(text: LogbookExport.jsonl(turns), name: LogbookExport.fileName(title, ext: "jsonl"),
+                                   type: UTType(filenameExtension: "jsonl") ?? .plainText)
+        } else {
+            let agent = session.map { logbook.agent($0) }.flatMap { AgentProfile.profile(id: $0)?.name } ?? "Agent"
+            let header = LogbookExport.Header(title: title, agent: agent, machine: key.machine,
+                                              folder: session.map { LogbookSession.tilde($0.cwd) }, sessionId: key.sessionId,
+                                              partial: transcript.isPartial)
+            exporting = TextExport(text: LogbookExport.markdown(header, turns: turns), name: LogbookExport.fileName(title, ext: "md"),
+                                   type: UTType(filenameExtension: "md") ?? .plainText)
+        }
     }
 
     /// An evidence link's turn: jump once it is loaded; load earlier parts
@@ -168,7 +202,8 @@ struct LogbookTranscriptView: View {
             ForEach(Array(signals.reversed().enumerated()), id: \.offset) { _, signal in
                 let kind = LogbookSignalKind(signal.kind)
                 Button {
-                    if loaded.contains(signal.turn) { jump = signal.turn } else { transcript?.loadEarlier() }
+                    // Not loaded yet: earlier parts load until it is (followPending).
+                    if loaded.contains(signal.turn) { jump = signal.turn } else { logbook.pendingTurn = LogbookTurnRef(key: key, turn: signal.turn) }
                 } label: {
                     Label("\(kind.name): \(signal.excerpt)\(loaded.contains(signal.turn) ? "" : " (earlier: Load earlier)")",
                           systemImage: kind.symbol)
@@ -391,6 +426,30 @@ struct ToolCallsView: View {
         var seen: [String] = []
         for tool in tools where !seen.contains(tool.name) { seen.append(tool.name) }
         return seen.joined(separator: ", ")
+    }
+}
+
+/// A text file for `.fileExporter` (Export…).
+struct TextExport: FileDocument {
+    static let readableContentTypes: [UTType] = [.plainText] + ["md", "jsonl"].compactMap { UTType(filenameExtension: $0) }
+    var text: String
+    var name: String
+    var type: UTType
+
+    init(text: String, name: String, type: UTType) {
+        self.text = text
+        self.name = name
+        self.type = type
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        text = String(decoding: configuration.file.regularFileContents ?? Data(), as: UTF8.self)
+        name = configuration.file.filename ?? "transcript.md"
+        type = configuration.contentType
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
     }
 }
 

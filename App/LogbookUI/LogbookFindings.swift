@@ -1,3 +1,4 @@
+import ETCore
 import SwiftUI
 
 // The Findings place: the meta agent's findings, each with evidence (links
@@ -41,11 +42,12 @@ final class LogbookFindings {
     /// Targets ("run|finding/proposal|machine|path|base") last tried at.
     @ObservationIgnored private var tried: [String: Date] = [:]
     /// Targets written and recorded from this device: a restart does not
-    /// write them again.
-    @ObservationIgnored private var done: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: "logbook.metaApplied") ?? []) }
-        set { UserDefaults.standard.set(Array(newValue.suffix(500)), forKey: "logbook.metaApplied") }
+    /// write them again. The newest 500, in order (plans/009): a Set cut
+    /// with suffix(500) dropped any of them.
+    @ObservationIgnored private var done = OrderedCap(UserDefaults.standard.stringArray(forKey: LogbookFindings.doneKey) ?? [], limit: 500) {
+        didSet { UserDefaults.standard.set(done.items, forKey: Self.doneKey) }
     }
+    private static let doneKey = "logbook.metaApplied"
 
     init(archive: @escaping @MainActor () -> IrohHost?, hosts: @escaping @MainActor () -> [String: IrohHost],
          log: @escaping @MainActor (String) -> Void, notify: @escaping @MainActor (String) -> Void) {
@@ -184,8 +186,10 @@ final class LogbookFindings {
         guard let run else { return }
         Task {
             await write(target, of: proposal)
-            if case .applied = writes[Self.targetKey(proposal, target)] {
-                await decide(["decision": "applied", "finding": finding.id, "proposal": proposal.id, "machines": [target.machine]], run: run.id)
+            if case .applied = writes[Self.targetKey(proposal, target)],
+               await decide(["decision": "applied", "finding": finding.id, "proposal": proposal.id, "machines": [target.machine]], run: run.id) {
+                // As apply does: a restart does not write it again.
+                done.insert(Self.attempt(run, proposal, target))
             }
         }
     }
@@ -314,6 +318,8 @@ final class LogbookFindings {
                     }
                 }
                 syncs[drift.id] = errors.isEmpty ? .applied(backup: "") : .failed(errors.joined(separator: "; "))
+                // The run again: its drift is of before (plans/009).
+                if errors.isEmpty { await load() }
             } catch {
                 syncs[drift.id] = .failed((error as? SyncError)?.text ?? Logbook.describe(error))
             }

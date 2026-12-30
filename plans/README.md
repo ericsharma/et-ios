@@ -17,7 +17,7 @@ numbers are local to each repository. Board numbers are shared.
 | 007 | [Mac command-center parity (MenuBarExtra, Sparkle, revoke/relay UI & missing tools)](007-mac-command-center-parity.md) | P2 | L | #304, 004 Phase A/#309 | PARTLY DONE 2026-12-29 (Board #313): push token, push-suppression on the Mac, iOS log on disk, menu bar, Revoke, relay status. The rest is #430 |
 
 | 008 | [Reading, search & terminal essentials (Find, font size, iPad split, App Store-safe Select Mode)](008-reading-search-and-terminal-essentials.md) | P2 | L | #304 | DONE 2026-12-29 (Board #311), not released yet |
-| 009 | [Logbook full-text search, bug fixes & friction-to-action flywheel](009-logbook-search-and-flywheel.md) | P2 | M–L | #304, 003/#308, etd #286 | BLOCKED (release hold on #314) |
+| 009 | [Logbook full-text search, bug fixes & friction-to-action flywheel](009-logbook-search-and-flywheel.md) | P2 | M–L | #304, 003/#308, etd #286 | PARTLY DONE 2026-12-29 (Board #314): done FIFO, retry, makeSame, retention reconciliation, friction jump, inspector state, poll errors, Export, Archive search Phase A. The rest is #432; Phase B waits for etd #431 |
 | 010 | [Use shared turns and open Pi in Read on iPhone, iPad and Mac](010-pi-read.md) | P1 | L | #359 | DONE 2026-12-27 (Board #360) |
 | 011 | [Add steering, follow-ups and native questions to Home and Read](011-live-agent-controls.md) | P1 | L | #361 | DONE 2026-12-27 (Board #362) |
 | 012 | [Choose managed Pi, switch models and fork a conversation](012-managed-pi.md) | P2 | L | #363 | DONE 2026-12-28 (Board #364) |
@@ -57,7 +57,8 @@ standing approval or provider spending change is included.
 - 007 shares 004's Logbook-backed `Copilot`.
 - #289 and #288 shipped. Phase B of 004 shipped in #370 (etd #337). Phase B
   of 006 needs #318. #286 delivered retention and pagination. Phase B of 009
-  still needs an actual full-text search API. Check release holds separately.
+  still needs an actual full-text search API (etd #431). Check release holds separately.
+
 
 ## Found, not planned yet
 

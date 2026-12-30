@@ -87,14 +87,18 @@ extension Logbook {
             let placed = Set(report?.projects.flatMap { $0.sessions.map(\.key) } ?? [])
             return sessions.filter { !placed.contains($0.id) && isShown($0) }.sorted(by: Self.liveThenNewest)
         case .archive:
-            let words = search.lowercased().split(separator: " ")
+            let words = search.split(whereSeparator: \.isWhitespace)
             guard !words.isEmpty else { return sessions }
+            // Phase A of plans/009: what etd lists about each transcript.
+            // Its text needs a search on the archive (etd #431).
             return sessions.filter { session in
                 let entry = entry(session)
-                let text = [headline(session), entry?.asked, entry?.said, session.title, session.key.machine]
-                    .compactMap { $0 }.joined(separator: " ").lowercased()
-                return words.allSatisfy { text.contains($0) }
+                let text = [headline(session), entry?.asked, entry?.said, session.title, session.key.machine, session.cwd,
+                            session.repo, session.branch, session.mmSession, agent(session), session.key.sessionId]
+                    .compactMap { $0 }.joined(separator: " ")
+                return words.allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
             }
+
         case .findings:
             return []
         }

@@ -141,6 +141,10 @@ struct LogbookWindow: View {
                     .listRowSeparator(.hidden)
             }
             agentChips
+            if let problem = logbook.syncProblem {
+                // The cards stay as the archive last gave them.
+                Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+            }
             ForEach(shown) { session in
                 LogbookCard(session: session, logbook: logbook)
                     .tag(session.key)
@@ -245,7 +249,7 @@ struct LogbookWindow: View {
                 #endif
                 .inspector(isPresented: $logbook.inspector) {
                     if let session = logbook.session(key) {
-                        LogbookInspector(session: session, entry: logbook.entry(session))
+                        LogbookInspector(session: session, entry: logbook.entry(session), state: logbook.state(session))
                             .inspectorColumnWidth(min: 220, ideal: 260, max: 360)
                     }
                 }
@@ -416,6 +420,8 @@ struct LogbookProjectHeader: View {
 struct LogbookInspector: View {
     let session: LogbookSession
     let entry: LogbookOverviewEntry?
+    /// As the cards say it: needs-you from the overview (plans/009).
+    let state: String
 
     var body: some View {
         Form {
@@ -429,7 +435,7 @@ struct LogbookInspector: View {
                 }
                 LabeledContent("Machine", value: session.key.machine)
                 if !session.mmSession.isEmpty { LabeledContent("manymux", value: session.mmSession) }
-                LabeledContent("State", value: session.status)
+                LabeledContent("State", value: state)
                 if let entry {
                     LabeledContent("Prompts", value: "\(entry.prompts)")
                     if let from = entry.headlineFrom { LabeledContent("Headline from", value: from) }
