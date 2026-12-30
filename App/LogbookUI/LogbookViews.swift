@@ -367,7 +367,9 @@ struct LogbookTurnView: View {
                 ToolCallsView(tools: turn.tools).padding(.leading, 26)
             }
             if !turn.reply.isEmpty {
-                Text(Self.markdown(turn.reply)).textSelection(.enabled).padding(.leading, 26)
+                // As the page renders it (plans/009 step 2): headings, lists,
+                // tables, code with Copy.
+                MarkdownView(blocks: Markdown.blocks(turn.reply)).textSelection(.enabled).padding(.leading, 26)
             } else if turn.tools.isEmpty {
                 Text("No reply yet").font(.caption).foregroundStyle(.secondary).padding(.leading, 26)
             }
@@ -396,12 +398,6 @@ struct LogbookTurnView: View {
                 Text(turn.prompt).foregroundStyle(.blue).textSelection(.enabled)
             }
         }
-    }
-
-    /// Inline Markdown (bold, code, links); the text as is if it doesn't parse.
-    static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
     }
 }
 
