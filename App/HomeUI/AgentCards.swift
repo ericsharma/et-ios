@@ -466,38 +466,58 @@ struct ClosedSessions<Desk: AgentDesk>: View {
     @State private var expanded = false
 
     var body: some View {
-        let closed = missing.sessions
+        #if os(iOS)
         Section {
-            DisclosureGroup(isExpanded: $expanded) {
-                ForEach(closed, id: \.target) { saved in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(saved.target).font(.callout.monospaced())
-                        Text(saved.command).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Button("Hide", systemImage: "eye.slash") { desk.hideMissing() }
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(closed.count) closed session\(closed.count == 1 ? "" : "s")")
-                        Text("Saved \(missing.checkpoint.savedAgo) ago · \(closed.map(\.target).joined(separator: ", "))")
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer()
-                    if desk.mmRestoring {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("Restore") { desk.restoreCheckpoint() }
-                            .buttonStyle(.bordered).controlSize(.small)
-                    }
-                }
-                .swipeActions { Button("Hide", systemImage: "eye.slash") { desk.hideMissing() } }
-                .contextMenu { Button("Hide", systemImage: "eye.slash") { desk.hideMissing() } }
+            DisclosureGroup(isExpanded: $expanded) { list } label: {
+                label.swipeActions { Button("Hide", systemImage: "eye.slash") { desk.hideMissing() } }
             }
         } footer: {
-            if expanded {
-                Text("From the checkpoint \(desk.hubName ?? "the hub") saves every 15 minutes. Restore starts these again; running sessions are left alone.")
+            if expanded { Text(Self.about(desk)) }
+        }
+        #else
+        // The sidebar's own collapsible section: a DisclosureGroup in its
+        // outline list makes AppKit crash on a later update (a header cast,
+        // Board #430).
+        Section(isExpanded: $expanded) {
+            list
+            Text(Self.about(desk)).font(.caption).foregroundStyle(.secondary)
+        } header: {
+            label
+        }
+        #endif
+    }
+
+    /// The saved sessions, and Hide.
+    @ViewBuilder private var list: some View {
+        ForEach(missing.sessions, id: \.target) { saved in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(saved.target).font(.callout.monospaced())
+                Text(saved.command).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
             }
         }
+        Button("Hide", systemImage: "eye.slash") { desk.hideMissing() }
+    }
+
+    private var label: some View {
+        let closed = missing.sessions
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(closed.count) closed session\(closed.count == 1 ? "" : "s")")
+                Text("Saved \(missing.checkpoint.savedAgo) ago · \(closed.map(\.target).joined(separator: ", "))")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            if desk.mmRestoring {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Restore") { desk.restoreCheckpoint() }
+                    .buttonStyle(.bordered).controlSize(.small)
+            }
+        }
+        .contextMenu { Button("Hide", systemImage: "eye.slash") { desk.hideMissing() } }
+    }
+
+    private static func about(_ desk: Desk) -> String {
+        "From the checkpoint \(desk.hubName ?? "the hub") saves every 15 minutes. Restore starts these again; running sessions are left alone."
     }
 }
