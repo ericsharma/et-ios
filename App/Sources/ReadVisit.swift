@@ -5,6 +5,11 @@ extension WindowPage: PageSession {
     var pageID: String { mm.map { $0.machine + "/" + $0.name } ?? name }
 }
 
+extension SessionController: CopilotDesk {
+    var copilotPages: [WindowPage] { windows }
+    func copilotTitle(for page: WindowPage) -> String { page.displayName }
+}
+
 extension SessionController: AgentDesk {
     func show(machine: String, name: String) { openMm(machine: machine, name: name) }
 

@@ -161,6 +161,8 @@ As on the iPhone, the sidebar has **N Board tasks for you** (it opens the Board)
 
 Right-click a session → **Open View Only** for a window that only watches: the terminal attaches read-only, the page answers nothing, and the bar at the bottom says *View only*. Nothing you type, paste, drop or click there reaches the session. **Open to Type** opens it in a normal window.
 
+**Copilot** (✨ in the toolbar, on an agent's session) is the iPhone's: the session's exchanges from the Logbook as steps to tick, then **Summarize**, **Ask** or **Draft prompt** on the Mac mini's model or Grok. Steps ticked in other sessions go along. A draft is sent into the session from there. Its instruction and an unsent draft stay with the session, on the iPhone too, after a dropped connection or a relaunch.
+
 An agent opens as a page. The button beside **+** changes to its terminal and back, and E.T. remembers that for this session. On a page, **Return** sends, **⇧Return** makes a new line, and **Esc** stops the agent.
 
 **+** (⌘T) starts an agent: type what it must do, or say it (⇧⌘D), click the project, press **Return**. If you close the sheet, that window keeps the words until an agent starts with them. ⇧⌘T is for the rest: a shell, a command, or another folder.

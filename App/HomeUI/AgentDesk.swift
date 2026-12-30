@@ -6,6 +6,8 @@ import Foundation
 @MainActor protocol AgentDesk: AnyObject, Sendable {
     var feed: AgentFeed { get }
     var reader: Reader { get }
+    /// The archive's sessions and transcripts.
+    var logbook: Logbook { get }
     /// Where + can start an agent.
     var projects: ProjectStore { get }
     var machines: [MmMachine] { get }

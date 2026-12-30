@@ -701,7 +701,8 @@ struct SessionView: View {
         return VStack(spacing: 6) {
             Group {
                 if session.copilotMode, let page = session.currentWindow, session.state == .connected {
-                    CopilotView(session: session, page: page)
+                    CopilotView(desk: session, page: page, close: { session.copilotMode = false },
+                                swipe: { session.switchWindow(next: $0) }, readAloud: { await session.say($0) })
                         .environment(\.findCommand, session.selectMode == nil ? find : nil)
                         .transition(.opacity)
                 } else {

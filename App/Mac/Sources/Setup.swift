@@ -125,6 +125,8 @@ final class Setup {
             case "join": joinLink = "et://pair?t=EXAMPLE"; stage = .chooseNetwork
             case "phone": phoneInvite = "et://pair?t=EXAMPLE-QR"; stage = .addPhone
             case "takeover": canTakeOver = true; stage = .working("Connecting…")
+            // The windows as when set up, for snapshots with a copied hub.
+            case "done": stage = .done
             default: stage = .chooseNetwork
             }
             return

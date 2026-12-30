@@ -671,7 +671,7 @@ struct MicButton: View {
         if text != heard { session.log.add("Dictation names fixed: \(heard) → \(text)") }
         if session.copilotMode {
             // Copilot is open: the words are its instruction, not a prompt.
-            session.copilotDictation = text
+            session.copilot.dictation = text
         } else {
             session.sendDictated(text, to: page)
         }

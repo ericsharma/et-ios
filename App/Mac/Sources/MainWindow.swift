@@ -306,6 +306,12 @@ struct TerminalScreen<NewAgent: View>: View {
     @ViewBuilder let newAgent: NewAgent
     @State private var visit: SessionVisit?
     @Environment(\.findCommand) private var find
+    /// Copilot over this session (plans/007): its steps from the Logbook.
+    #if DEBUG
+    @State private var copilot = DebugHooks.copilot
+    #else
+    @State private var copilot = false
+    #endif
 
     var body: some View {
         let reading = visit?.isReading ?? false
@@ -351,10 +357,16 @@ struct TerminalScreen<NewAgent: View>: View {
                     }
                     TerminalSends(ref: visit.page)
                     ListeningBubble(visit: visit, voice: voice)
+                    // Over the terminal, which stays attached and at its size.
+                    if copilot {
+                        CopilotView(desk: fleet, page: visit.page, close: { withAnimation(.snappy) { copilot = false } })
+                            .environment(\.findCommand, find)
+                            .transition(.opacity)
+                    }
                 }
             }
             .environment(\.colorScheme, .dark)
-            if let visit {
+            if let visit, !copilot {
                 if visit.viewOnly {
                     ViewOnlyBar { openWindow(value: visit.page) }
                 } else {
@@ -363,6 +375,16 @@ struct TerminalScreen<NewAgent: View>: View {
             }
         }
         .toolbar {
+            // It drafts into the session: not in a view-only window, not for
+            // a managed Pi (no terminal to type into).
+            if let visit, visit.transcript != nil, !visit.isManaged, !visit.viewOnly {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { withAnimation(.snappy) { copilot.toggle() } } label: {
+                        Label(copilot ? "Close Copilot" : "Copilot", systemImage: "sparkles")
+                    }
+                    .help(copilot ? "Close Copilot" : "Copilot: summarize the steps, ask about them, or draft the next prompt")
+                }
+            }
             if let visit, visit.transcript != nil, !visit.isManaged {
                 ToolbarItem(placement: .primaryAction) {
                     Button { withAnimation(.snappy) { visit.toggle() } } label: {

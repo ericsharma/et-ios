@@ -1,4 +1,5 @@
 import AppKit
+import struct EtLink.AgentProfile
 import ETCore
 import Foundation
 import Observation
@@ -26,7 +27,7 @@ extension NicknameTarget {
 /// for themselves (`machine: nil` on their own connection); machines the hub
 /// reaches by ssh go through the hub by name.
 @MainActor @Observable
-final class Fleet: AgentDesk {
+final class Fleet: CopilotDesk {
     enum Phase: Equatable {
         case unpaired
         case connecting(String)
@@ -58,6 +59,8 @@ final class Fleet: AgentDesk {
     @ObservationIgnored private var ranked = false
     private(set) var network: NetInfo?
     private(set) var hubName: String?
+    /// Copilot's steps per session, and its words per session (CopilotStore).
+    @ObservationIgnored let copilot = CopilotStore()
     /// Saved sessions not running (`mm checkpoint show` on the hub), for
     /// the sidebar's Restore row.
     private(set) var closedSessions = ClosedSessionsState()
@@ -1040,6 +1043,58 @@ final class Fleet: AgentDesk {
             }
             await refreshMachine(ref.machine)
         }
+    }
+
+    // MARK: - Copilot (plans/007)
+
+    var copilotPages: [SessionRef] { feed.rows.map(SessionRef.init) }
+
+    func copilotTitle(for ref: SessionRef) -> String {
+        Nicknames.shared.session(machine: ref.machine, name: ref.name)
+    }
+
+    func copilotSource(for ref: SessionRef) -> String {
+        guard let key = feed.row(machine: ref.machine, name: ref.name)?.transcript else { return ref.id }
+        return key.id + "#" + (logbook.branch(key) ?? "")
+    }
+
+    func transcript(for ref: SessionRef) async throws -> (host: String, turns: [Transcript.Turn]) {
+        // Opened before the Logbook answered: ask it once.
+        if feed.row(machine: ref.machine, name: ref.name)?.transcript == nil { await newsInSession() }
+        guard let key = feed.row(machine: ref.machine, name: ref.name)?.transcript else {
+            throw SummaryError.failed("The Logbook has no transcript for this session (or it is set to Do not record)")
+        }
+        return (ref.machine, try await logbookTurns(key))
+    }
+
+    func copilotAgent(for ref: SessionRef) -> AgentProfile? {
+        feed.row(machine: ref.machine, name: ref.name)?.profile
+    }
+
+    func agentName(for ref: SessionRef) -> String {
+        copilotAgent(for: ref)?.shortName ?? "Agent"
+    }
+
+    /// As on the iPhone: the box keeps its text until the session has it; a
+    /// write that broke off goes again without Return.
+    func send(_ box: ComposeBox, to ref: SessionRef, again: Bool, sent: @escaping (_ message: String, _ entered: Bool) -> Void) {
+        let unsure = again && box.field.unsent?.unsure == true
+        guard let message = again ? box.field.beginAgain()?.text : box.field.begin() else { return }
+        let enter = box.pressEnter && !unsure
+        let terminal = terminal(for: ref)
+        Task {
+            let result = await terminal.type(message, pressEnter: enter)
+            box.field.end(result)
+            if result == .sent { return sent(message, enter) }
+            // Closed meanwhile: the session's own field has it from now on.
+            if !box.isOpen, let unsent = box.field.unsent {
+                reader.lose(unsent, of: ref, title: copilotTitle(for: ref))
+            }
+        }
+    }
+
+    func canSendAgain(_ message: MessageField.Unsent, to ref: SessionRef) -> Bool {
+        !message.unsure || !message.text.contains("\n") || terminal(for: ref).view.getTerminal().bracketedPasteMode
     }
 
     nonisolated static func describe(_ error: any Error) -> String {

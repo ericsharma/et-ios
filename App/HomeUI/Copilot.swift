@@ -1,6 +1,9 @@
-import EtLink
+import struct EtLink.AgentProfile
 import ETCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// What the Copilot asks the summary model (SummarySettings: Mac mini or
 /// Grok) about the exchanges the user picked, with the agent's name
@@ -32,19 +35,103 @@ enum CopilotPrompts {
     static func short(_ agent: AgentProfile?) -> String { agent?.shortName ?? "the agent" }
 }
 
-/// Copilot mode (✨ on the key row): in place of the terminal, the
-/// window's exchanges with its agent from the transcript, as steps to tick.
-/// Swipe to another window and tick more there: the ticked steps from every
-/// window go to the summary model (Mac mini or Grok) together, for a summary,
-/// an answer, or a drafted next prompt to review and send into the current
-/// window.
-struct CopilotView: View {
-    let session: SessionController
-    let page: WindowPage
+/// A field over a session that sends one message: the compose sheet's, the
+/// Copilot's draft. A send goes on when it closes (Board #343).
+@MainActor @Observable
+final class ComposeBox: Equatable {
+    var field: MessageField
+    @ObservationIgnored var pressEnter = true
+    @ObservationIgnored var isOpen = true
+
+    init(_ text: String) { field = MessageField(text) }
+
+    nonisolated static func == (a: ComposeBox, b: ComposeBox) -> Bool { a === b }
+}
+
+/// A session's Copilot steps: the transcript as loaded and the steps ticked.
+/// Kept while the owner goes to other sessions, so steps from several
+/// (machines) can go to the model together.
+struct CopilotWindow {
+    var host: String
+    var turns: [Transcript.Turn]
+    var selected: Set<String>
+    /// The conversation and branch the turns are of (`copilotSource`).
+    var source: String
+    var picked: [Transcript.Turn] { turns.filter { selected.contains($0.id) } }
+}
+
+/// The Copilot's state of every session: the steps, and the words kept on
+/// the device (instruction, unsent draft) per session.
+@MainActor @Observable
+final class CopilotStore {
+    /// By session (`pageID`).
+    var windows: [String: CopilotWindow] = [:]
+    /// Dictated with the iPhone's mic while Copilot is open; the view adds it
+    /// to its instruction box and clears it.
+    var dictation: String?
+    private(set) var keep: CopilotKeep {
+        didSet { if let data = try? JSONEncoder().encode(keep) { UserDefaults.standard.set(data, forKey: Self.keepKey) } }
+    }
+    private static let keepKey = "copilot.keep"
+
+    init() {
+        keep = UserDefaults.standard.data(forKey: Self.keepKey).flatMap { try? JSONDecoder().decode(CopilotKeep.self, from: $0) }
+            ?? CopilotKeep()
+    }
+
+    func words(of session: String) -> CopilotKeep.Words { keep.words(of: session) }
+    func setInstruction(_ text: String, of session: String) { keep.setInstruction(text, of: session) }
+    func setDraft(_ text: String?, of session: String) { keep.setDraft(text, of: session) }
+    func sent(_ text: String, ok: Bool, of session: String) { keep.sent(text, ok: ok, of: session) }
+}
+
+/// What the Copilot needs of where it runs: the iPhone's windows
+/// (SessionController), the Mac's sessions (Fleet).
+@MainActor protocol CopilotDesk: AgentDesk {
+    associatedtype Page: PageSession
+    /// The sessions in order: the steps ticked in each go along.
+    var copilotPages: [Page] { get }
+    var copilot: CopilotStore { get }
+    /// The session as the owner calls it.
+    func copilotTitle(for page: Page) -> String
+    /// What its turns must be of: its transcript, and the branch Pi is at.
+    func copilotSource(for page: Page) -> String
+    /// The session's transcript, the one the Logbook names for it.
+    func transcript(for page: Page) async throws -> (host: String, turns: [Transcript.Turn])
+    func copilotAgent(for page: Page) -> AgentProfile?
+    /// "Claude", "Grok"…, or "Agent" when no profile matches.
+    func agentName(for page: Page) -> String
+    /// Sends the box's text (or, `again`, what did not get there); `sent`
+    /// when the session has it.
+    func send(_ box: ComposeBox, to page: Page, again: Bool, sent: @escaping (_ message: String, _ entered: Bool) -> Void)
+    func canSendAgain(_ message: MessageField.Unsent, to page: Page) -> Bool
+}
+
+extension CopilotDesk {
+    /// The session's steps, if they are of what it shows now.
+    func copilotWindow(for page: Page) -> CopilotWindow? {
+        copilot.windows[page.pageID].flatMap { $0.source == copilotSource(for: page) ? $0 : nil }
+    }
+}
+
+/// Copilot (✨ on the iPhone's key row, the toolbar on the Mac): in place of
+/// the terminal, the session's exchanges with its agent from the Logbook, as
+/// steps to tick. Tick more in other sessions: the ticked steps of all go to
+/// the summary model (Mac mini or Grok) together, for a summary, an answer,
+/// or a drafted next prompt to review and send into this session. Its
+/// instruction and an unsent draft stay with the session (CopilotKeep).
+struct CopilotView<Desk: CopilotDesk>: View {
+    let desk: Desk
+    let page: Desk.Page
+    let close: () -> Void
+    /// The iPhone: a swipe goes to the next (true) or previous window.
+    var swipe: ((Bool) -> Void)?
+    /// Reads an answer aloud, where the device can.
+    var readAloud: ((String) async -> Void)?
 
     @AppStorage(SummarySettings.providerKey) private var provider = SummarySettings.provider.rawValue
-    @State private var loading: WindowID?
-    @State private var loadErrors: [WindowID: String] = [:]
+    @State private var loading: String?
+    @State private var loadErrors: [String: String] = [:]
     @State private var expanded: Set<String> = []
     @State private var instruction = ""
     @State private var output: Output?
@@ -67,6 +154,12 @@ struct CopilotView: View {
         case failure(String)
     }
 
+    #if os(iOS)
+    private static var card: Color { Color(.secondarySystemBackground) }
+    #else
+    private static var card: Color { Color(nsColor: .controlBackgroundColor) }
+    #endif
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
@@ -83,11 +176,16 @@ struct CopilotView: View {
             bottomPanel
         }
         .background(Color(Theme.background))
-        // Each visit: cached steps at once, then refreshed (ticks kept).
-        .task(id: page.id) { await load() }
+        // Each visit: cached steps at once, then refreshed (ticks kept); the
+        // session's own instruction and draft.
+        .task(id: page.pageID) {
+            restoreWords()
+            await load()
+        }
         .onDisappear { asking.cancel() }
+        .onChange(of: instruction) { _, text in desk.copilot.setInstruction(text, of: page.pageID) }
         // The words, new steps, or the bar closed: the matches again.
-        .task(id: [findQuery, "\(turns.count)", "\(findCommand?.isOpen == true)", "\(page.id)"]) {
+        .task(id: [findQuery, "\(turns.count)", "\(findCommand?.isOpen == true)", page.pageID]) {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
             if findCommand?.isOpen != true { findQuery = "" }
@@ -95,27 +193,28 @@ struct CopilotView: View {
             found = findCommand?.isOpen == true ? TextFind(findQuery, in: turns.map { $0.prompt + "\n\n" + $0.reply }, start: .last) : .none
             if let again { found.select(from: again) } else { jump() }
         }
-        .onChange(of: session.copilotDictation) { _, heard in
+        .onChange(of: desk.copilot.dictation) { _, heard in
             guard let heard, !heard.isEmpty else { return }
-            session.copilotDictation = nil
+            desk.copilot.dictation = nil
             instruction += (instruction.isEmpty ? "" : " ") + heard
         }
     }
 
-    // This window's part of the store.
-    private var turns: [Transcript.Turn] { session.copilotWindow(for: page)?.turns ?? [] }
-    private var host: String { session.copilotWindow(for: page)?.host ?? "" }
-    private var isLoading: Bool { loading == page.id }
-    private var loadError: String? { loadErrors[page.id] }
+    // This session's part of the store.
+    private var turns: [Transcript.Turn] { desk.copilotWindow(for: page)?.turns ?? [] }
+    private var host: String { desk.copilotWindow(for: page)?.host ?? "" }
+    private var isLoading: Bool { loading == page.pageID }
+    private var loadError: String? { loadErrors[page.pageID] }
     private var selected: Set<String> {
-        get { session.copilotWindow(for: page)?.selected ?? [] }
-        nonmutating set { session.copilotWindows[page.id]?.selected = newValue }
+        get { desk.copilotWindow(for: page)?.selected ?? [] }
+        nonmutating set { desk.copilot.windows[page.pageID]?.selected = newValue }
     }
+    private var title: String { desk.copilotTitle(for: page) }
 
-    /// Ticked steps in every window, in window order.
-    private var pool: [(page: WindowPage, window: SessionController.CopilotWindow)] {
-        session.windows.compactMap { p in
-            guard let w = session.copilotWindow(for: p), !w.selected.isEmpty else { return nil }
+    /// Ticked steps in every session, in order.
+    private var pool: [(page: Desk.Page, window: CopilotWindow)] {
+        desk.copilotPages.compactMap { p in
+            guard let w = desk.copilotWindow(for: p), !w.selected.isEmpty else { return nil }
             return (p, w)
         }
     }
@@ -138,8 +237,8 @@ struct CopilotView: View {
         expanded.insert(id)
         jumps += 1
     }
-    private var elsewhere: [(page: WindowPage, window: SessionController.CopilotWindow)] {
-        pool.filter { $0.page.id != page.id }
+    private var elsewhere: [(page: Desk.Page, window: CopilotWindow)] {
+        pool.filter { $0.page.pageID != page.pageID }
     }
 
     private var modelLabel: String {
@@ -154,8 +253,8 @@ struct CopilotView: View {
         HStack(spacing: 10) {
             Image(systemName: "sparkles").foregroundStyle(Theme.accent)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Copilot · \(page.displayName)").font(.subheadline.weight(.semibold))
-                Text(isLoading ? "Reading transcript…" : "\(turns.count) exchanges on \(host) · swipe for other windows")
+                Text("Copilot · \(title)").font(.subheadline.weight(.semibold))
+                Text(isLoading ? "Reading transcript…" : "\(turns.count) exchanges on \(host)" + (swipe == nil ? "" : " · swipe for other windows"))
                     .font(.caption2).foregroundStyle(.secondary)
             }
             Spacer()
@@ -173,13 +272,15 @@ struct CopilotView: View {
                 Label("Select", systemImage: "checklist").font(.subheadline)
             }
             .disabled(turns.isEmpty)
+            .fixedSize()
             Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
                 .disabled(isLoading)
                 .accessibilityLabel("Reload")
-            Button { session.copilotMode = false } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+            Button(action: close) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                 .accessibilityLabel("Close Copilot")
         }
         .font(.title3)
+        .buttonStyle(.borderless)
         .padding(.horizontal, 14).padding(.vertical, 8)
         .background(Theme.surface)
     }
@@ -193,14 +294,14 @@ struct CopilotView: View {
             // Swipe sideways to the next or previous window, as on the terminal.
             .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { drag in
                 let dx = drag.translation.width, dy = drag.translation.height
-                guard abs(dx) > 80, abs(dx) > abs(dy) * 2 else { return }
-                session.switchWindow(next: dx < 0)
+                guard let swipe, abs(dx) > 80, abs(dx) > abs(dy) * 2 else { return }
+                swipe(dx < 0)
             })
     }
 
     @ViewBuilder private var turnListContent: some View {
         if isLoading && turns.isEmpty {
-            ProgressView("Reading \(session.agentName(for: page))'s transcript…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView("Reading \(desk.agentName(for: page))'s transcript…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let loadError {
             ContentUnavailableView {
                 Label("No transcript", systemImage: "text.page.slash")
@@ -211,7 +312,7 @@ struct CopilotView: View {
             }
         } else if turns.isEmpty {
             ContentUnavailableView("No exchanges yet", systemImage: "bubble.left.and.bubble.right",
-                                   description: Text("Nothing typed to \(session.agentName(for: page)) in this session on \(host)."))
+                                   description: Text("Nothing typed to \(desk.agentName(for: page)) in this session on \(host)."))
         } else if listed.isEmpty {
             ContentUnavailableView.search(text: found.query)
         } else {
@@ -225,7 +326,7 @@ struct CopilotView: View {
                     .padding(12)
                 }
                 .onAppear { proxy.scrollTo(turns.last?.id, anchor: .bottom) }
-                .onChange(of: page.id) { proxy.scrollTo(turns.last?.id, anchor: .bottom) }
+                .onChange(of: page.pageID) { proxy.scrollTo(turns.last?.id, anchor: .bottom) }
                 .onChange(of: jumps) {
                     guard let id = foundTurn else { return }
                     withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
@@ -277,7 +378,7 @@ struct CopilotView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(Self.card, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(words?.here == true ? Color.orange : isSelected ? Theme.accent : .clear, lineWidth: 1.5)
@@ -285,7 +386,9 @@ struct CopilotView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             if isSelected { selected.remove(turn.id) } else { selected.insert(turn.id) }
+            #if os(iOS)
             UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+            #endif
         }
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
@@ -303,7 +406,7 @@ struct CopilotView: View {
             if let started = asking.started {
                 TimelineView(.periodic(from: started, by: 1)) { context in
                     HStack {
-                        ProgressView()
+                        ProgressView().controlSize(.small)
                         Text("Asking \(modelLabel)… \(Int(context.date.timeIntervalSince(started))) s").monospacedDigit()
                         Spacer()
                         Button("Cancel") { cancel() }
@@ -319,7 +422,8 @@ struct CopilotView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                TextField(askHint ? "Your question about the ticked steps…" : "Instruction or question · or use the mic",
+                .labelsHidden()
+                TextField(askHint ? "Your question about the ticked steps…" : "Instruction or question" + (swipe == nil ? "" : " · or use the mic"),
                           text: $instruction, axis: .vertical)
                     .lineLimit(1...4)
                     .textFieldStyle(.roundedBorder)
@@ -330,7 +434,7 @@ struct CopilotView: View {
                     actionButton("Draft prompt", "square.and.pencil", .draft)
                 }
                 Text(poolCount == 0 ? "Tap the steps to include"
-                     : pool.count > 1 ? "\(poolCount) steps from \(pool.count) windows included"
+                     : pool.count > 1 ? "\(poolCount) steps from \(pool.count) sessions included"
                      : "\(poolCount) of \(turns.count) steps included")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -348,16 +452,16 @@ struct CopilotView: View {
         .disabled(poolCount == 0)
     }
 
-    /// Steps ticked in other windows, which go along too.
+    /// Steps ticked in other sessions, which go along too.
     private var poolBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "square.stack.3d.up").foregroundStyle(Theme.accent)
-            Text("Also: " + elsewhere.map { "\($0.window.selected.count) from \($0.page.name)" }.joined(separator: ", "))
+            Text("Also: " + elsewhere.map { "\($0.window.selected.count) from \(desk.copilotTitle(for: $0.page))" }.joined(separator: ", "))
                 .font(.caption)
                 .lineLimit(2)
             Spacer()
             Button("Clear all") {
-                for id in session.copilotWindows.keys { session.copilotWindows[id]?.selected = [] }
+                for id in desk.copilot.windows.keys { desk.copilot.windows[id]?.selected = [] }
             }
             .font(.caption)
         }
@@ -372,36 +476,42 @@ struct CopilotView: View {
                 HStack {
                     Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Read aloud", systemImage: "speaker.wave.2") { Task { await session.say(text) } }
-                        .labelStyle(.iconOnly)
-                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+                    if let readAloud {
+                        Button("Read aloud", systemImage: "speaker.wave.2") { Task { await readAloud(text) } }
+                            .labelStyle(.iconOnly)
+                    }
+                    Button("Copy", systemImage: "doc.on.doc") { Clipboard.copy(text) }
                         .labelStyle(.iconOnly)
                     Button("Close", systemImage: "xmark.circle.fill") { self.output = nil }
                         .labelStyle(.iconOnly).foregroundStyle(.secondary)
                 }
+                .buttonStyle(.borderless)
                 ScrollView { Text(text).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 220)
             }
         case .draft(let box):
             VStack(alignment: .leading, spacing: 8) {
-                Text("Draft for \(page.displayName) · edit before sending").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                TextEditor(text: Binding(get: { box.field.text }, set: { box.field.text = $0 }))
+                Text("Draft for \(title) · edit before sending").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                TextEditor(text: Binding(get: { box.field.text }, set: {
+                    box.field.text = $0
+                    desk.copilot.setDraft($0, of: page.pageID)
+                }))
                     .font(.callout)
                     .frame(minHeight: 120, maxHeight: 260)
                     .scrollContentBackground(.hidden)
                     .padding(6)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Self.card, in: RoundedRectangle(cornerRadius: 8))
                 if let unsent = box.field.unsent {
-                    UnsentNotice(field: box.field, unsent: unsent, again: session.canSendAgain(unsent, to: page) ? { send(box, again: true) } : nil) {
+                    UnsentNotice(field: box.field, unsent: unsent, again: desk.canSendAgain(unsent, to: page) ? { send(box, again: true) } : nil) {
                         box.field.forget()
                     }
                 }
                 HStack {
-                    Button("Discard", role: .destructive) { self.output = nil }
+                    Button("Discard", role: .destructive) { discardDraft() }
                     Spacer()
                     Button("Redo") { run(.draft) }.disabled(box.field.sending != nil)
                     Button { send(box) } label: {
-                        Label("Send to \(page.displayName)", systemImage: "paperplane.fill")
+                        Label("Send to \(title)", systemImage: "paperplane.fill")
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(ReplyDraft.outgoing(box.field.text).isEmpty || box.field.sending != nil)
@@ -415,35 +525,60 @@ struct CopilotView: View {
                 Spacer()
                 Button("Close", systemImage: "xmark.circle.fill") { self.output = nil }
                     .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                    .buttonStyle(.borderless)
             }
         }
     }
 
     // MARK: Actions
 
-    /// The draft stays until the terminal has it.
+    /// The session's instruction, and its unsent draft in place of another
+    /// session's (a summary or an answer stays).
+    private func restoreWords() {
+        let words = desk.copilot.words(of: page.pageID)
+        instruction = words.instruction
+        if let draft = words.draft {
+            output = .draft(ComposeBox(draft))
+        } else if case .draft = output {
+            output = nil
+        }
+    }
+
+    private func discardDraft() {
+        output = nil
+        desk.copilot.setDraft(nil, of: page.pageID)
+    }
+
+    /// The draft stays until the session has it, on the device too.
     private func send(_ box: ComposeBox, again: Bool = false) {
-        if !again { box.field.text = ReplyDraft.outgoing(box.field.text) }
-        session.send(box, to: page, again: again) { _, _ in
+        let session = page.pageID, store = desk.copilot
+        if !again {
+            box.field.text = ReplyDraft.outgoing(box.field.text)
+            store.setDraft(box.field.text, of: session)
+        }
+        desk.send(box, to: page, again: again) { message, _ in
+            store.sent(message, ok: true, of: session)
+            #if os(iOS)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            if box.isOpen, box.field.text.isEmpty { session.copilotMode = false }
+            #endif
+            if box.isOpen, box.field.text.isEmpty { close() }
         }
     }
 
     private func load() async {
-        let id = page.id
+        let id = page.pageID
         loading = id
         loadErrors[id] = nil
         do {
-            let source = session.copilotSource(for: page)
-            let result = try await session.transcript(for: page)
+            let source = desk.copilotSource(for: page)
+            let result = try await desk.transcript(for: page)
             // Keep picks across reloads of the same conversation and branch.
             // The first time, start with the latest exchange, unless steps
             // are already ticked elsewhere.
-            let before = session.copilotWindow(for: page)
+            let before = desk.copilotWindow(for: page)
             var picks = (before?.selected ?? []).intersection(result.turns.map(\.id))
             if before == nil, elsewhere.isEmpty, let last = result.turns.last { picks = [last.id] }
-            session.copilotWindows[id] = .init(host: result.host, turns: result.turns, selected: picks, source: source)
+            desk.copilot.windows[id] = CopilotWindow(host: result.host, turns: result.turns, selected: picks, source: source)
         } catch {
             loadErrors[id] = error.localizedDescription
         }
@@ -464,19 +599,19 @@ struct CopilotView: View {
         editing = false
         // The Mac mini has a 32k context; Grok far more.
         let budget = SummarySettings.provider == .grok ? 120_000 : 60_000
-        // Several windows: one section each, so the model knows which
+        // Several sessions: one section each, so the model knows which
         // machine and session each step came from.
-        var user = groups.count == 1 && groups[0].page.id == page.id
-            ? Transcript.render(groups[0].window.picked, budget: budget, agent: session.agentName(for: page))
+        var user = groups.count == 1 && groups[0].page.pageID == page.pageID
+            ? Transcript.render(groups[0].window.picked, budget: budget, agent: desk.agentName(for: page))
             : groups.map { group in
-                let name = session.agentName(for: group.page)
-                return "## Window \(group.page.name) (\(name) on \(group.window.host))"
-                    + (group.page.id == page.id ? ", where the developer is now" : "") + "\n\n"
+                let name = desk.agentName(for: group.page)
+                return "## Window \(desk.copilotTitle(for: group.page)) (\(name) on \(group.window.host))"
+                    + (group.page.pageID == page.pageID ? ", where the developer is now" : "") + "\n\n"
                     + Transcript.render(group.window.picked, budget: budget / groups.count, agent: name)
             }.joined(separator: "\n\n")
         let system: String
         let maxTokens: Int
-        let agent = session.copilotAgent(for: page)
+        let agent = desk.copilotAgent(for: page)
         switch action {
         case .summarize:
             system = CopilotPrompts.summarize(agent)
@@ -489,18 +624,23 @@ struct CopilotView: View {
         case .draft:
             system = CopilotPrompts.draft(agent)
             maxTokens = 1000
-            if groups.count > 1 { user += "\n\nThe message goes to the \(session.agentName(for: page)) in window \(page.name)." }
+            if groups.count > 1 { user += "\n\nThe message goes to the \(desk.agentName(for: page)) in window \(title)." }
             user += "\n\n### Instruction\n\(ask.isEmpty ? "Write the most useful next prompt." : ask)"
         }
+        let session = page.pageID
         asking.start {
             do {
-                let answer = try await session.complete(system: system, user: user, maxTokens: maxTokens)
+                let answer = try await desk.complete(system: system, user: user, maxTokens: maxTokens)
                 guard !Task.isCancelled else { return }
+                #if os(iOS)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+                #endif
                 switch action {
                 case .summarize: output = .text(title: "Summary", answer)
                 case .ask: output = .text(title: "Answer", answer)
-                case .draft: output = .draft(ComposeBox(answer))
+                case .draft:
+                    desk.copilot.setDraft(answer, of: session)
+                    if session == page.pageID { output = .draft(ComposeBox(answer)) }
                 }
             } catch is CancellationError {
             } catch {

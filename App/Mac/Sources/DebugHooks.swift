@@ -34,6 +34,7 @@ import SwiftUI
 ///   --offscreen               build the main window off screen (no display)
 ///   --dictation               with --offscreen, Settings → Dictation instead
 ///   --about                   with --offscreen, Settings → About instead
+///   --copilot                 the shown session opens with Copilot over it
 ///   --view-only <m/session>   with --offscreen, a view-only window of that
 ///                             session instead (plans/007); --type then types
 ///                             into it, as keys and as the Send button
@@ -246,6 +247,9 @@ enum DebugHooks {
     }
 
     static var offscreenWindow: NSWindow?
+
+    /// `--copilot`.
+    static var copilot: Bool { CommandLine.arguments.contains("--copilot") }
 
     /// `--view-only machine/session`.
     static var viewOnly: SessionRef? {

@@ -23,18 +23,6 @@ struct ComposeRequest: Identifiable {
     }
 }
 
-/// A field over a session that sends one message: the compose sheet's, the
-/// Copilot's draft. A send goes on when it closes (Board #343).
-@MainActor @Observable
-final class ComposeBox: Equatable {
-    var field: MessageField
-    @ObservationIgnored var pressEnter = true
-    @ObservationIgnored var isOpen = true
-
-    init(_ text: String) { field = MessageField(text) }
-
-    nonisolated static func == (a: ComposeBox, b: ComposeBox) -> Bool { a === b }
-}
 
 /// One manymux session shown as a page.
 @MainActor @Observable
@@ -755,18 +743,8 @@ final class SessionController {
     /// Copilot mode (✨): the current window's transcript replaces its
     /// terminal (CopilotView).
     var copilotMode = false
-    /// Copilot's per-window state: the transcript as loaded and the steps
-    /// ticked. Kept across window switches, so steps from several windows
-    /// (machines) can go to the model together.
-    struct CopilotWindow {
-        var host: String
-        var turns: [Transcript.Turn]
-        var selected: Set<String>
-        /// The conversation and branch the turns are of (`copilotSource`).
-        var source: String
-        var picked: [Transcript.Turn] { turns.filter { selected.contains($0.id) } }
-    }
-    var copilotWindows: [WindowID: CopilotWindow] = [:]
+    /// Copilot's steps per window, and its words per session (CopilotStore).
+    @ObservationIgnored let copilot = CopilotStore()
 
     /// What a window's Copilot turns must be of: its transcript, and the
     /// branch Pi is at. Turns of another one are not shown or sent.
@@ -774,15 +752,6 @@ final class SessionController {
         guard let key = page.transcript else { return page.id.description }
         return key.id + "#" + (logbook.branch(key) ?? "")
     }
-
-    /// The window's Copilot turns, if they are of what it shows now.
-    func copilotWindow(for page: WindowPage) -> CopilotWindow? {
-        copilotWindows[page.id].flatMap { $0.source == copilotSource(for: page) ? $0 : nil }
-    }
-
-    /// Dictated with the mic while Copilot is open; CopilotView adds it to
-    /// its instruction box and clears it.
-    var copilotDictation: String?
 
     /// Shown while an upload runs or after it finishes.
     private(set) var uploadStatus: String?
@@ -1080,103 +1049,6 @@ final class SessionController {
         try await complete(system: SummarySettings.prompt, user: text, maxTokens: 200)
     }
 
-    /// One chat completion on the summary model (SummarySettings), via curl
-    /// on the hub: summaries and the Copilot.
-    func complete(system: String, user text: String, maxTokens: Int) async throws -> String {
-        guard let connection else { throw SummaryError.notConnected }
-        let provider = SummarySettings.provider
-        var body: [String: Any] = [
-            "messages": [["role": "system", "content": system], ["role": "user", "content": text]],
-            // Grok models may reason first, and that counts against the limit.
-            "max_tokens": provider == .grok ? max(4000, maxTokens * 4) : maxTokens,
-            "temperature": 0.3,
-        ]
-        // The Mac mini's llama-server / Qwen: answer directly, no thinking
-        // pass. Another server may refuse a field it doesn't know.
-        if provider == .local { body["chat_template_kwargs"] = ["enable_thinking": false] }
-        if SummarySettings.isConfigured, !SummarySettings.model.isEmpty {
-            body["model"] = SummarySettings.model
-        } else if !SummarySettings.isConfigured {
-            // Filled in on the server from <prefix>_MODEL; llama-server
-            // takes an empty one.
-            body["model"] = "__ET_MODEL__"
-        }
-        // A long request goes to a file first (Board #188).
-        let payload = ScriptPayload(base64: try JSONSerialization.data(withJSONObject: body).base64EncodedString())
-        do {
-            for write in payload.writes {
-                let (output, code) = try await connection.run(write)
-                guard code == 0 else {
-                    log.add("Summary request not written (exit \(code)): \(output.prefix(300))")
-                    throw SummaryError.failed("Couldn't send the request to the server")
-                }
-                try Task.checkCancellation()
-            }
-        } catch {
-            if let discard = payload.discard { _ = try? await connection.run(discard) }
-            throw error
-        }
-        var script = payload.setup + "k=; m=; "
-        if SummarySettings.isConfigured {
-            // Set in the app.
-            script += "u=\(Shell.quote(SummarySettings.url)); "
-            if !SummarySettings.keyFile.isEmpty {
-                script += "f=\(Shell.quotePath(SummarySettings.keyFile)); k=$(sed -n 's/^[A-Za-z_]*KEY=//p' \"$f\" | head -1); " +
-                    "[ -n \"$k\" ] || k=$(cat \"$f\"); "
-            }
-        } else {
-            // The server's own file (<prefix>_URL, _KEY or _KEY_CMD, _MODEL),
-            // so the key never has to be typed on the phone. _KEY_CMD prints
-            // a fresh token (Grok: Hermes's xAI sign-in).
-            let p = provider.envPrefix
-            script += "u=; c=; for f in \"${XDG_CONFIG_HOME:-$HOME/.config}/et/summary.env\" /run/secrets/rendered/et-summary.env; do " +
-                "[ -r \"$f\" ] || continue; u=$(sed -n 's/^\(p)_URL=//p' \"$f\" | head -1); " +
-                "k=$(sed -n 's/^\(p)_KEY=//p' \"$f\" | head -1); c=$(sed -n 's/^\(p)_KEY_CMD=//p' \"$f\" | head -1); " +
-                "m=$(sed -n 's/^\(p)_MODEL=//p' \"$f\" | head -1); break; done; " +
-                "[ -n \"$u\" ] || { echo ET_NO_SUMMARY_CONFIG; exit 3; }; " +
-                "if [ -n \"$c\" ]; then k=$(\"$c\" 2>/dev/null | tail -n 1); " +
-                "[ -n \"$k\" ] || { echo ET_KEY_CMD_FAILED; \"$c\" 2>&1 | tail -n 3; exit 4; }; fi; "
-        }
-        // Model names are plain [A-Za-z0-9._-], safe inside sed.
-        script += Shell.bearerFile +
-            "\(payload.feed) | " +
-            "sed \"s/__ET_MODEL__/$m/\" | " +
-            "curl -sS -m 120 -H 'Content-Type: application/json' -H \"@$h\" -d @- \"$u\"; c=$?; rm -f \"$h\"; exit $c"
-        let started = Date()
-        let (output, code) = try await connection.run(script)
-        try Task.checkCancellation()
-        if code == 3, output.contains("ET_NO_SUMMARY_CONFIG") { throw SummaryError.notConfigured }
-        if code == 4, output.hasPrefix("ET_KEY_CMD_FAILED") {
-            log.add("Summary key command failed: \(output.suffix(300))")
-            throw SummaryError.failed(provider == .grok
-                ? "Grok sign-in failed: run hermes auth add xai-oauth on the server"
-                : "The summary key command failed")
-        }
-        guard code == 0, let data = output.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            log.add("Summary failed (exit \(code)): \(output.prefix(300))")
-            throw SummaryError.failed(code == 0 ? "Unexpected answer from the summary model" : "Summary model unreachable: \(output.prefix(120))")
-        }
-        // OpenAI style: {"error": {"message": …}}; xAI: {"error": "…"}.
-        if let error = json["error"] as? [String: Any] {
-            throw SummaryError.failed("Summary model: \(error["message"] as? String ?? "error")")
-        }
-        if let error = json["error"] as? String {
-            throw SummaryError.failed("Summary model: \(error)")
-        }
-        guard let choices = json["choices"] as? [[String: Any]],
-              let message = choices.first?["message"] as? [String: Any],
-              var summary = message["content"] as? String else {
-            throw SummaryError.failed("Unexpected answer from the summary model")
-        }
-        // Some models still emit a thinking block.
-        if let end = summary.range(of: "</think>") { summary = String(summary[end.upperBound...]) }
-        summary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
-        log.add("Summary in \(String(format: "%.1f", Date().timeIntervalSince(started))) s (\(text.count) chars in)")
-        guard !summary.isEmpty else { throw SummaryError.failed("The summary model returned nothing") }
-        return summary
-    }
-
     /// The page's transcript, the one the Logbook names for the session:
     /// from the archive, for every agent it records; else, for Claude, from
     /// the file on the machine it runs on. Without one, an error, never
@@ -1209,25 +1081,6 @@ final class SessionController {
         let turns = Transcript.parse(lines: fetched.lines)
         log.add("Transcript \(fetched.path) on \(host): \(turns.count) turns in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         return (host, turns)
-    }
-
-    /// A transcript's turns as the archive has them now: its last 3 MB, or
-    /// more when those have no prompt. Of Pi's, the branch it is at.
-    private func logbookTurns(_ key: LogbookKey) async throws -> [Transcript.Turn] {
-        guard archiveHost() != nil else { throw SummaryError.failed("No archive machine connected") }
-        let transcript = LogbookTranscript(key: key, agent: feed.transcriptAgent(key), readers: EtLinkTurns.reader,
-                                           archive: { [weak self] in self?.archiveHost() }, log: { [weak self] in self?.log.add($0) })
-        defer { transcript.stop() }
-        transcript.select(leaf: logbook.branch(key))
-        transcript.start(size: feed.transcriptBytes(key))
-        let deadline = Date.now.addingTimeInterval(30)
-        while !transcript.complete || !transcript.onBranch, transcript.error == nil {
-            guard Date.now < deadline else { throw SummaryError.failed("The Logbook took too long to send the transcript") }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        if let error = transcript.error { throw SummaryError.failed("Logbook: \(error)") }
-        // The replies before the first prompt of the loaded part.
-        return transcript.turns.filter { $0.id != Transcript.leadingTurnID }
     }
 
     /// Reads `text` aloud: the server's natural voice if there is one
