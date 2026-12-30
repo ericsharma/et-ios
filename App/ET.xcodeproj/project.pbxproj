@@ -13,9 +13,11 @@
 		03A110700A19E5C1834859A8 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5BE012A2DAADB3D0316FE80 /* MenuBarView.swift */; };
 		06C75A0855A9879B1E1BBF0B /* LogbookViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 747ECEA05C1D9344EE1626D8 /* LogbookViews.swift */; };
 		0713EB5D105763E34A762B7E /* BoardAgentAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D3923CDD421DCFDF4F1FB4 /* BoardAgentAttributes.swift */; };
+		08FEA610EF89A64FF7266595 /* SessionChangesPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E679548AC3DF85088B640A /* SessionChangesPage.swift */; };
 		09B34837EC8C57C54AA12295 /* Iroh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4880DD1374C363AFA5C69F37 /* Iroh.swift */; };
 		0A0D3637C837954773B6B363 /* NetworkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10890B81C05CE555FD81D008 /* NetworkView.swift */; };
 		0AEEC656192348D8F9AC0E89 /* Iroh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4880DD1374C363AFA5C69F37 /* Iroh.swift */; };
+		0B46E2FA8F9139BA0A532B8B /* SessionChangesPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E679548AC3DF85088B640A /* SessionChangesPage.swift */; };
 		0CD25A29164D993D0A882B28 /* LogbookSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 035D3E3B25F955FFF0740357 /* LogbookSidebar.swift */; };
 		0E35CA78C4F24929CFD66A15 /* Dictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB995CB290339296C5D7F643 /* Dictation.swift */; };
 		10085AE1DC75B7B456ADB423 /* WidgetRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2AF96276C4B6725BA55F7EC /* WidgetRefresh.swift */; };
@@ -208,6 +210,7 @@
 		0231A651CD64DCF1BD9A36AF /* Updates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updates.swift; sourceTree = "<group>"; };
 		035D3E3B25F955FFF0740357 /* LogbookSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookSidebar.swift; sourceTree = "<group>"; };
 		0625BBBC3826F159D2357E36 /* LiveDesk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveDesk.swift; sourceTree = "<group>"; };
+		08E679548AC3DF85088B640A /* SessionChangesPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionChangesPage.swift; sourceTree = "<group>"; };
 		090F6A6A5A570B49BDA73AE9 /* ET.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ET.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		0B7EB4283A5F1B4E8DAE0DCE /* SessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionController.swift; sourceTree = "<group>"; };
 		0E6F2758FBA3C3ABEBD1ADFA /* TerminalHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalHost.swift; sourceTree = "<group>"; };
@@ -397,6 +400,7 @@
 				F6E2C66076A7CB58FCAB304B /* Reader.swift */,
 				CC847E8348ED64420956FC9F /* ReadPage.swift */,
 				73E4E7FC3A3BE0A776CA2100 /* ReadView.swift */,
+				08E679548AC3DF85088B640A /* SessionChangesPage.swift */,
 				43EC910496B220F3507B899A /* StartSheet.swift */,
 				EA7FB068BC167585EEC58D65 /* Summary.swift */,
 				6ED5E931E986978987DB5D06 /* TerminalMenu.swift */,
@@ -842,6 +846,7 @@
 				197ED4C93BA2A94A91785CAD /* ReadPage.swift in Sources */,
 				713439F197243E21684432B4 /* ReadView.swift in Sources */,
 				8029B4B0A86505AAE080CA42 /* Reader.swift in Sources */,
+				08FEA610EF89A64FF7266595 /* SessionChangesPage.swift in Sources */,
 				A6CF789B277F4329F0C57693 /* SessionTerminal.swift in Sources */,
 				F79F68FC39EEDDC5B3D78BBD /* SessionVisit.swift in Sources */,
 				02C471DF674A9FDDD8D315B1 /* SettingsView.swift in Sources */,
@@ -931,6 +936,7 @@
 				684C232409B239AD859F5C3A /* ReceivedFiles.swift in Sources */,
 				39EA59E5D48AE69A7807B9A0 /* SelectMode.swift in Sources */,
 				E3F5BE6C2A9DBD6487B1E935 /* SessionAgentStrip.swift in Sources */,
+				0B46E2FA8F9139BA0A532B8B /* SessionChangesPage.swift in Sources */,
 				5DDBE00FB490CBC8C3CE2B31 /* SessionController.swift in Sources */,
 				2BA4BFB56BFFDCDE69626339 /* SettingsScreen.swift in Sources */,
 				EBD84653806CD1F4B3F10156 /* ShareStore.swift in Sources */,

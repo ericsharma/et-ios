@@ -20,6 +20,8 @@ struct Sidebar: View {
     let renameMachine: (String) -> Void
     @State private var replyTo: ReplyRequest?
     @State private var picking: SharedFilePick?
+    /// A session whose Changes to show (Board #448).
+    @State private var changesOf: SessionRef?
     /// The machine a drag of files is over.
     @State private var dropTarget: String?
     @AppStorage(Self.byMachineKey) private var byMachine = false
@@ -68,6 +70,9 @@ struct Sidebar: View {
                 // Moved on: the text is under the agent's page now.
                 await fleet.answer(request.row, request.ask, with: $0, keep: true).settled
             }
+        }
+        .sheet(item: $changesOf) { ref in
+            changesPage(ref)
         }
         .sheet(item: $picking) { pick in
             SharedFilePicker(pick: pick, files: files, machines: fleet.machines)
@@ -238,6 +243,21 @@ struct Sidebar: View {
             .tag(SessionRef(row))
             .dropDestination(for: URL.self) { urls, _ in drop(urls, on: row.machine) }
             .contextMenu { menu(row) }
+            // For Changes in its menu (Board #448): at most once a minute.
+            .task { await feed.refreshChanges(machine: row.machine, name: row.name, host: try? fleet.direct(row.machine)) }
+    }
+
+    /// A tap on a hunk or a line goes into the session's Message field.
+    @ViewBuilder private func changesPage(_ ref: SessionRef) -> some View {
+        if let folder = feed.changesFolder(machine: ref.machine, name: ref.name) {
+            SessionChangesPage(machine: ref.machine, session: ref.name,
+                               ask: { try await fleet.direct(ref.machine).folderChanges(session: ref.name, folder: folder, sinceStart: $0) },
+                               quote: { fleet.reader.setDraft(DiffQuote.adding($0, to: fleet.reader.draft(of: ref)), of: ref) },
+                               found: { feed.took($0, machine: ref.machine, name: ref.name) })
+                .frame(minWidth: 560, minHeight: 620)
+        } else {
+            Text("No folder of \(ref.name) is known, or it is on Do not record.").padding()
+        }
     }
 
     @ViewBuilder private func menu(_ row: AgentFeed.Row) -> some View {
@@ -270,6 +290,9 @@ struct Sidebar: View {
         if feed.isOnBoard(machine: row.machine, name: row.name) { Button("Message…") { act(.message, ref) } }
         if logbook.newest(machine: row.machine, mmSession: row.name) != nil {
             Button("Open in Logbook") { showRoute(.logbook(machine: row.machine, session: row.name), fleet: fleet, openWindow: openWindow) }
+        }
+        if let count = feed.changesCount(machine: row.machine, name: row.name) {
+            Button("Changes · \(count) file\(count == 1 ? "" : "s")…") { changesOf = ref }
         }
         Divider()
         Button("Rename…") { act(.rename, ref) }

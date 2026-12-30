@@ -64,6 +64,9 @@ final class AgentFeed {
     private(set) var review: [BoardTask] = []
     /// Agents' questions with choices to tap (Board #447): cards too.
     private(set) var questions: [BoardTask] = []
+    /// Files each session's folder changed, by "machine/session" (Board #448).
+    private var changes: [String: Int] = [:]
+    @ObservationIgnored private var changesAsked: [String: Date] = [:]
     /// Open Board tasks for the owner that are not in `review` or `questions`.
     private(set) var tasksForYou = 0
     /// Those, and the changes to confirm: the count on the ⋯ button, and on
@@ -121,6 +124,35 @@ final class AgentFeed {
 
     /// The owner said Do not record for this session.
     func isPaused(machine: String, name: String) -> Bool { logbook.isPaused(machine: machine, mmSession: name) }
+
+    // MARK: - Changes (Board #448)
+
+    /// The folder to ask etd about for a session's Changes: its newest
+    /// transcript's. Nil: none, or the session is on Do not record.
+    func changesFolder(machine: String, name: String) -> String? {
+        let folder = logbook.newest(machine: machine, mmSession: name)?.cwd
+        return SessionChanges.asks(folder: folder, paused: isPaused(machine: machine, name: name)) ? folder : nil
+    }
+
+    /// The count on a session's Changes button, as etd last said. Nil:
+    /// nothing to show, or not known: no button.
+    func changesCount(machine: String, name: String) -> Int? { changes[machine + "/" + name] }
+
+    /// Asks the session's machine, at most once a minute unless `force`.
+    /// One that does not answer (asleep, an older etd) has no button.
+    func refreshChanges(machine: String, name: String, host: IrohHost?, force: Bool = false) async {
+        let id = machine + "/" + name
+        if !force, let asked = changesAsked[id], Date.now.timeIntervalSince(asked) < 60 { return }
+        changesAsked[id] = .now
+        guard let host, let folder = changesFolder(machine: machine, name: name) else { return took(nil, machine: machine, name: name) }
+        took(try? await host.folderChanges(session: name, folder: folder, sinceStart: false), machine: machine, name: name)
+    }
+
+    /// What etd said of a session's folder, from here or from its page.
+    func took(_ found: FolderChanges?, machine: String, name: String) {
+        let count = found.flatMap { SessionChanges.count(why: $0.why, uncommitted: $0.uncommitted, sinceBegan: $0.sinceBegan) }
+        if changes[machine + "/" + name] != count { changes[machine + "/" + name] = count }
+    }
 
     /// The git branch of the checkout a transcript works in, when known.
     func gitBranch(_ key: LogbookKey) -> String? { logbook.session(key)?.branch }

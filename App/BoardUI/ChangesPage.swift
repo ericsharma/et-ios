@@ -594,7 +594,7 @@ private struct StageRow: View {
     }
 }
 
-private struct FileLabel: View {
+struct FileLabel: View {
     let file: BoardChanges.File
 
     var body: some View {
@@ -623,7 +623,7 @@ private struct FileLabel: View {
     }
 }
 
-private struct HunkHead: View {
+struct HunkHead: View {
     let hunk: DiffHunk
     let quoted: Bool
 
@@ -637,11 +637,11 @@ private struct HunkHead: View {
         .font(.caption.monospaced())
         .foregroundStyle(.secondary)
         .contentShape(Rectangle())
-        .accessibilityLabel("Lines \(hunk.place). Quote in your revision")
+        .accessibilityLabel("Lines \(hunk.place). Quote it")
     }
 }
 
-private struct LineRow: View {
+struct LineRow: View {
     let line: DiffLine
     let quoted: Bool
 
@@ -679,7 +679,7 @@ private struct LineRow: View {
     }
 }
 
-private extension DiffLine.Kind {
+extension DiffLine.Kind {
     var tint: Color? {
         switch self {
         case .added: .green.opacity(0.14)
@@ -689,7 +689,7 @@ private extension DiffLine.Kind {
     }
 }
 
-private extension View {
+extension View {
     /// A diff line: no separator, little inset, its color. As high as its
     /// text: the list has no minimum row height.
     func diffRow(_ tint: Color?) -> some View {

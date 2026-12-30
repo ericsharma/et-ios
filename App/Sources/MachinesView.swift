@@ -83,6 +83,8 @@ struct SessionActions {
     var moving: MoveTarget?
     /// A managed session to close (plans/012).
     var closing: Target?
+    /// A session whose Changes to show (Board #448).
+    var changes: Target?
 
     @MainActor @ViewBuilder
     func menu(_ actions: Binding<SessionActions>, session: SessionController, machine: String, name: String) -> some View {
@@ -141,6 +143,11 @@ struct SessionActions {
                 session.requested = .logbook(machine: machine, session: name)
             }
         }
+        if let count = session.feed.changesCount(machine: machine, name: name) {
+            Button("Changes · \(count) file\(count == 1 ? "" : "s")", systemImage: "plus.forwardslash.minus") {
+                actions.wrappedValue.changes = Target(machine: machine, name: name)
+            }
+        }
         Button("Copy name", systemImage: "doc.on.doc") { Clipboard.copy(machine + "/" + name) }
         if session.machines.count > 1 {
             Button("Move to…", systemImage: "arrow.right.arrow.left") {
@@ -164,6 +171,19 @@ private struct SessionActionDialogs: ViewModifier {
     @Binding var actions: SessionActions
     let session: SessionController
 
+    /// A tap on a hunk or a line goes into the session's Message field.
+    @ViewBuilder private func changesPage(_ target: SessionActions.Target) -> some View {
+        let page = PageName(machine: target.machine, name: target.name)
+        if let folder = session.feed.changesFolder(machine: target.machine, name: target.name) {
+            SessionChangesPage(machine: target.machine, session: target.name,
+                               ask: { try await session.direct(target.machine).folderChanges(session: target.name, folder: folder, sinceStart: $0) },
+                               quote: { session.reader.setDraft(DiffQuote.adding($0, to: session.reader.draft(of: page)), of: page) },
+                               found: { session.feed.took($0, machine: target.machine, name: target.name) })
+        } else {
+            Text("No folder of \(target.name) is known, or it is on Do not record.").padding()
+        }
+    }
+
     func body(content: Content) -> some View {
         let (renaming, ending) = (actions.renaming, actions.ending)
         content
@@ -172,6 +192,9 @@ private struct SessionActionDialogs: ViewModifier {
                 BoardComposeSheet(title: "To \(session.feed.row(machine: target.machine, name: target.name)?.displayTitle ?? target.name)") {
                     await session.message(machine: target.machine, name: target.name, $0)
                 }
+            }
+            .sheet(item: $actions.changes) { target in
+                changesPage(target)
             }
             .sheet(item: $actions.moving) { target in
                 MoveSheet(target: target, machines: session.machines.map(\.name).filter { $0 != target.machine }) {

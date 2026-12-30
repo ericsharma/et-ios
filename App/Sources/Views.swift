@@ -547,6 +547,23 @@ struct SessionView: View {
                 if let link = page.mm { actions.menu($actions, session: session, machine: link.machine, name: link.name) }
             }
             .accessibilityLabel("\(session.title(for: page)), \(session.place(of: page)). Go to another session")
+            // What its folder changed so far (Board #448), asked once a minute.
+            .task(id: page.mm.map { $0.machine + "/" + $0.name }) {
+                guard let link = page.mm, !page.isManaged else { return }
+                while !Task.isCancelled {
+                    await session.feed.refreshChanges(machine: link.machine, name: link.name, host: try? session.direct(link.machine))
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
+            if let link = page.mm, !page.isManaged, let count = session.feed.changesCount(machine: link.machine, name: link.name) {
+                Button { actions.changes = SessionActions.Target(machine: link.machine, name: link.name) } label: {
+                    Label("\(count)", systemImage: "plus.forwardslash.minus").font(.caption.weight(.semibold)).monospacedDigit()
+                        .padding(.horizontal, 8).frame(minHeight: 28)
+                        .background(Theme.accent.opacity(0.18), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Changes: \(count) file\(count == 1 ? "" : "s")")
+            }
         } else if homeAside {
             // The sidebar has the heading.
             hello.font(.title3)

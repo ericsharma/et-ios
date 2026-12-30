@@ -175,6 +175,8 @@ struct AgentList: View {
             .tint(.primary) // not blue text
             .contextMenu { menu(row) }
             .openRow(session.isOpen(row))
+            // For Changes in its long-press menu (Board #448): at most once a minute.
+            .task { await feed.refreshChanges(machine: row.machine, name: row.name, host: try? session.direct(row.machine)) }
     }
 
     private func menu(_ row: AgentFeed.Row) -> some View {

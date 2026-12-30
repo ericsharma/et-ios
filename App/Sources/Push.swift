@@ -295,7 +295,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         MainActor.assumeIsolated {
             #if DEBUG
             // A layout check of one review page or Board asks for no permission.
-            if CommandLine.arguments.contains("--review") || CommandLine.arguments.contains("--board") { return }
+            if ["--review", "--board", "--changes"].contains(where: CommandLine.arguments.contains) { return }
             #endif
             Push.shared.register()
             WidgetRefresh.shared.register()
