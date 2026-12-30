@@ -767,10 +767,18 @@ final class SessionController {
 
     /// Shown while an upload runs or after it finishes.
     private(set) var uploadStatus: String?
-    /// Share-extension outbox jobs being sent, and ones that failed this run
-    /// (tried again at the next launch).
-    @ObservationIgnored private var shareJobsSending: Set<String> = []
-    @ObservationIgnored private var shareJobsFailed: Set<String> = []
+    /// Sends of files from this device that run now, with progress and
+    /// Cancel (plans/006).
+    private(set) var sends: [PhoneSend] = []
+    /// The share extension's outbox as last read, for Files.
+    private(set) var outbox: [OutboxEntry] = []
+    /// Why the outbox can't be read now; nil when it can.
+    private(set) var outboxError: String?
+    /// Why each outbox job that failed this run failed. It is not tried
+    /// again by itself until the next launch; Files has Retry.
+    private(set) var shareFailures: [String: String] = [:]
+    /// Outbox jobs being sent now.
+    private(set) var shareJobsSending: Set<String> = []
     /// What the share extension has now.
     @ObservationIgnored fileprivate var sharedAgents: [ShareStore.Agent]?
 
@@ -787,52 +795,95 @@ final class SessionController {
     func sendFiles(_ urls: [URL], to page: WindowPage, staged: Bool) {
         guard !urls.isEmpty else { return }
         guard !page.isManaged else { return flash("A managed Pi has no prompt to type the paths at. Nothing was sent.") }
+        guard let mm = page.mm else { return flashUpload("Couldn't send: not connected") }
         let label = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files"
-        Task {
-            // The machine reads the files during the send.
-            let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
-            defer {
-                for url in scoped { url.stopAccessingSecurityScopedResource() }
-                if staged { for url in urls { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } }
-            }
-            do {
-                let target = try await sendTarget(for: page)
-                uploadStatus = "Sending \(label) to \(target.machine)…"
-                log.add("Sending \(label) to \(target.machine)\(target.session.map { "/" + $0 } ?? "")")
-                let sent = try await target.host.sendFiles(urls.map(\.path), session: target.session,
-                                                           progress: showProgress(label, to: target.machine))
-                log.add("Sent to \(target.machine): \(sent.paths.joined(separator: " "))\(sent.typed ? " (typed by etd)" : "")")
+        // The machine reads the files during the send.
+        let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+        startSend(urls, label: label, to: mm.machine, session: mm.name) { [self] result in
+            for url in scoped { url.stopAccessingSecurityScopedResource() }
+            if staged { for url in urls { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } }
+            switch result {
+            case .success(let sent)?:
                 if !sent.typed, !sent.paths.isEmpty {
                     send(Array((sent.paths.map(Self.shellQuoted).joined(separator: " ") + " ").utf8), to: page)
                 }
                 flashUpload("\(label) sent" + (isReading(page) ? Self.withNext : "; its path is at the prompt of \(title(for: page))"))
-            } catch {
-                log.add("Send failed: \(error)")
+            case .failure(let error)?:
                 flashUpload("Couldn't send: \(Self.describeMm(error))")
+            case nil:
+                break
             }
         }
     }
 
-    /// Where a page's files go: its session's machine (etd types the
-    /// paths there).
-    private func sendTarget(for page: WindowPage) async throws -> (host: IrohHost, machine: String, session: String?) {
-        guard let mm = page.mm else { throw SummaryError.notConnected }
-        let (host, api) = try route(mm.machine)
-        guard api == nil else { throw HostError.other("\(mm.machine) is reached by ssh; files can't be sent there yet") }
-        return (host, mm.machine, mm.name)
-    }
-
-    /// Progress of a send, in the status line.
-    private func showProgress(_ label: String, to machine: String) -> @Sendable (UInt64, UInt64) -> Void {
-        { done, total in
-            guard total > 0 else { return }
-            let percent = Int(Double(done) / Double(total) * 100)
-            Task { @MainActor in
-                if self.uploadStatus?.hasPrefix("Sending \(label)") == true {
-                    self.uploadStatus = "Sending \(label) to \(machine)… \(percent)%"
+    /// Sends `urls` to ~/etd-downloads on `machine` (etd types the paths
+    /// into `session`), shown in `sends`. The send has a connection of its
+    /// own: Cancel closes it, and the machine stops reading (et-link has no
+    /// cancel of its own). `done` runs once, with nil when cancelled.
+    private func startSend(_ urls: [URL], label: String, to machine: String, session: String?,
+                           done: @escaping @MainActor (Result<SentFiles, any Error>?) -> Void) {
+        let send = PhoneSend(label: label, machine: machine)
+        sends.append(send)
+        log.add("Sending \(label) to \(machine)\(session.map { "/" + $0 } ?? "")")
+        let paths = urls.map(\.path)
+        send.task = Task {
+            let result: Result<SentFiles, any Error>
+            do {
+                let host = try await sendHost(machine, for: send)
+                let sent = try await host.sendFiles(paths, session: session) { done, total in
+                    Task { @MainActor in send.progress(done: done, total: total) }
                 }
+                result = .success(sent)
+            } catch {
+                result = .failure(error)
             }
+            await send.host?.close()
+            sends.removeAll { $0 === send }
+            guard !send.cancelled else { return done(nil) }
+            switch result {
+            case .success(let sent):
+                log.add("Sent to \(machine): \(sent.paths.joined(separator: " "))\(sent.typed ? " (typed by etd)" : "")")
+            case .failure(let error):
+                log.add("Send of \(label) to \(machine) failed: \(error)")
+            }
+            done(result)
         }
+    }
+
+    /// A connection of the send's own to the machine's etd; the shared one
+    /// when its endpoint is not known (then Cancel only stops waiting).
+    private func sendHost(_ machine: String, for send: PhoneSend) async throws -> IrohHost {
+        let endpoint: (id: String, relay: String?)
+        if machine == hubName, let id = server.irohEndpointId {
+            endpoint = (id, server.irohRelayURL)
+        } else if let member = networkMachines.first(where: { $0.name == machine }) {
+            endpoint = (member.endpointId, member.relayUrls.first)
+        } else {
+            let (host, hop) = try route(machine)
+            guard hop == nil else { throw Self.notInNetwork(machine) }
+            return host
+        }
+        let host = try await IrohLink.shared.connect(endpointId: endpoint.id, relayURL: endpoint.relay)
+        send.host = host
+        send.path = host.pathLabel
+        if send.cancelled { await host.close() }
+        return host
+    }
+
+    /// Files go only to machines that run etd themselves, not to ones that
+    /// the hub reaches by ssh.
+    static func notInNetwork(_ machine: String) -> HostError {
+        .other("\(machine) isn't in the etd network, so files can't go there. Run etd join on it first.")
+    }
+
+    /// Stops a send now: its connection closes, its files stay.
+    func cancelSend(_ send: PhoneSend) {
+        guard !send.cancelled else { return }
+        send.cancelled = true
+        sends.removeAll { $0 === send }
+        log.add("Send of \(send.label) to \(send.machine) cancelled")
+        if let host = send.host { Task { await host.close() } }
+        flashUpload("Cancelled: \(send.label) was not sent")
     }
 
     /// What was sent waits at the terminal's prompt, which a page does not
@@ -2360,7 +2411,8 @@ extension SessionController {
                 return nil // reached by ssh through the hub: no sendFiles there
             }
             return ShareStore.Machine(name: machine.name, endpointId: endpoint.id, relayURL: endpoint.relay,
-                                      sessions: machine.sessions.map { ShareStore.Session(name: $0.name, title: $0.title) })
+                                      sessions: machine.sessions.map { ShareStore.Session(name: $0.name, title: $0.title) },
+                                      board: machine.name == hubName)
         }
         ShareStore.saveMachines(shared)
         sendShareOutbox()
@@ -2376,44 +2428,113 @@ extension SessionController {
     }
 
     /// Large files the share extension left in the App Group: each job is
-    /// sent once its machine is connected, then deleted.
-    private func sendShareOutbox() {
-        for (folder, job, files) in ShareStore.jobs() {
-            let id = folder.lastPathComponent
-            guard !shareJobsSending.contains(id), !shareJobsFailed.contains(id) else { continue }
-            guard !files.isEmpty else {
-                ShareStore.removeJob(folder)
+    /// sent once its machine is connected, then deleted. A job that failed
+    /// this run waits for Retry (Files) or the next launch; one that can't
+    /// be read now is kept, and shown in Files.
+    func sendShareOutbox() {
+        guard reloadOutbox() else { return }
+        for entry in outbox {
+            guard let job = entry.job else { continue }
+            if entry.state == .empty {
+                try? ShareStore.removeJob(entry)
                 continue
             }
+            guard case .ready(let files) = entry.state,
+                  !shareJobsSending.contains(entry.id), shareFailures[entry.id] == nil else { continue }
             // Not connected yet: the next refresh tries again.
             guard let route = try? route(job.machine), route.machine == nil else { continue }
-            shareJobsSending.insert(id)
-            let label = files.count == 1 ? files[0].lastPathComponent : "\(files.count) files"
+            shareJobsSending.insert(entry.id)
+            let label = entry.label ?? "files"
             let place = job.machine + (job.session.map { "/" + $0 } ?? "")
-            Task {
-                defer { shareJobsSending.remove(id) }
-                uploadStatus = "Sending \(label) to \(job.machine)…"
-                log.add("Share outbox: sending \(label) to \(place)")
-                do {
-                    let sent = try await route.host.sendFiles(files.map(\.path), session: job.session,
-                                                              progress: showProgress(label, to: job.machine))
-                    ShareStore.removeJob(folder)
-                    log.add("Share outbox: sent to \(job.machine): \(sent.paths.joined(separator: " "))\(sent.typed ? " (typed by etd)" : "")")
+            log.add("Share outbox: sending \(label) to \(place)")
+            startSend(files, label: label, to: job.machine, session: job.session) { [self] result in
+                shareJobsSending.remove(entry.id)
+                switch result {
+                case .success(let sent)?:
+                    do {
+                        try ShareStore.removeJob(entry)
+                    } catch {
+                        log.add("Share outbox: sent, but couldn't delete \(entry.id): \(error)")
+                    }
                     if !sent.typed, let session = job.session,
                        let page = windows.first(where: { $0.mm?.machine == job.machine && $0.mm?.name == session }) {
                         send(Array((sent.paths.map(Self.shellQuoted).joined(separator: " ") + " ").utf8), to: page)
                     }
                     flashUpload("\(label) sent to \(place)")
-                } catch {
-                    shareJobsFailed.insert(id)
-                    log.add("Share outbox: \(label) to \(place) failed: \(error)")
-                    if Date().timeIntervalSince(job.created) > 7 * 24 * 3600 { ShareStore.removeJob(folder) }
+                case .failure(let error)?:
+                    shareFailures[entry.id] = Self.describeMm(error)
                     flashUpload("Couldn't send \(label): \(Self.describeMm(error))")
+                case nil:
+                    shareFailures[entry.id] = "Cancelled"
                 }
+                reloadOutbox()
             }
         }
     }
+
+    /// Reads the outbox again; false when it can't be read (nothing is
+    /// deleted or sent then).
+    @discardableResult
+    func reloadOutbox() -> Bool {
+        do {
+            outbox = try ShareStore.jobs()
+            outboxError = nil
+            return true
+        } catch {
+            log.add("Share outbox: can't list it: \(error)")
+            outboxError = "The outbox can't be read now: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// Files: Retry on a job that failed this run.
+    func retryShare(_ entry: OutboxEntry) {
+        shareFailures[entry.id] = nil
+        sendShareOutbox()
+    }
+
+    /// Files: Discard deletes the job and its files.
+    func discardShare(_ entry: OutboxEntry) {
+        do {
+            try ShareStore.removeJob(entry)
+            shareFailures[entry.id] = nil
+            log.add("Share outbox: discarded \(entry.id)")
+        } catch {
+            flashUpload("Couldn't discard it: \(error.localizedDescription)")
+        }
+        reloadOutbox()
+    }
 }
+
+/// A send of files from this device (plans/006): its progress for the bar,
+/// and its own connection, which Cancel closes.
+@MainActor @Observable
+final class PhoneSend: Identifiable {
+    let label: String
+    let machine: String
+    private(set) var done: UInt64 = 0
+    private(set) var total: UInt64 = 0
+    /// "direct" or "relay", once connected.
+    var path: String?
+    @ObservationIgnored var cancelled = false
+    @ObservationIgnored var host: IrohHost?
+    @ObservationIgnored var task: Task<Void, Never>?
+
+    init(label: String, machine: String) {
+        self.label = label
+        self.machine = machine
+    }
+
+    /// 0…1, nil before the size is known.
+    var fraction: Double? { total == 0 ? nil : Double(done) / Double(total) }
+
+    func progress(done: UInt64, total: UInt64) {
+        self.done = done
+        self.total = total
+        if let host { path = host.pathLabel }
+    }
+}
+
 
 // MARK: - The etd network screen (PLAN-network §4.7)
 

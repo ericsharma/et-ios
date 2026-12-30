@@ -89,8 +89,14 @@ final class SharedFiles {
     // MARK: - Actions
 
     /// Fetches the file into Caches and shows it in Quick Look (a folder
-    /// opens in Finder on the Mac).
+    /// opens in Finder on the Mac; on iOS a folder is not fetched).
     func open(_ item: SharedItem) {
+        #if os(iOS)
+        guard !item.isDir else {
+            notice = "Quick Look shows files, not folders"
+            return
+        }
+        #endif
         run(item, "Fetching \(item.name)") { host, progress in
             // etd allows "." and ".." as machine names: never a path out of the cache.
             guard !["", ".", ".."].contains(item.machine), !item.machine.contains("/") else {

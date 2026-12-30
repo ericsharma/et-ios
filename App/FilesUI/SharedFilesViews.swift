@@ -44,7 +44,12 @@ struct SharedFileActions: View {
     @Binding var picking: SharedFilePick?
 
     var body: some View {
-        Button(item.isDir ? "Open" : "Quick Look", systemImage: "eye") { files.open(item) }
+        #if os(macOS)
+        Button(item.isDir ? "Reveal in Finder" : "Quick Look", systemImage: item.isDir ? "folder" : "eye") { files.open(item) }
+        #else
+        // Quick Look shows no folder (plans/006).
+        if !item.isDir { Button("Quick Look", systemImage: "eye") { files.open(item) } }
+        #endif
         Button("Type into a session…", systemImage: "keyboard") { picking = SharedFilePick(item: item, kind: .session) }
         Button("Send to…", systemImage: "paperplane") { picking = SharedFilePick(item: item, kind: .machine) }
             .disabled(machines.filter { $0.name != item.machine }.isEmpty)

@@ -390,7 +390,7 @@ final class Fleet: AgentDesk {
         let host: IrohHost
         do {
             let (routed, api) = try route(machine)
-            guard api == nil else { throw HostError.other("\(machine) is reached by ssh; files can't be sent there yet") }
+            guard api == nil else { throw HostError.other("\(machine) isn't in the etd network, so files can't go there. Run etd join on it first.") }
             host = routed
         } catch {
             flash("Can't send to \(machine): \(Self.describe(error))")

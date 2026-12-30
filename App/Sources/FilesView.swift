@@ -1,9 +1,11 @@
+import ETCore
 import QuickLook
 import SwiftUI
 
 /// ⋯ → Files (PLAN-files §4.7): every file sent to any machine, newest
 /// first. Tap for Quick Look; the menu types it into a session, sends it on,
-/// copies its path or deletes it.
+/// copies its path or deletes it. Above them, what the share sheet left
+/// for the app to send, with Retry and Discard (plans/006).
 struct FilesView: View {
     let session: SessionController
     @State private var files: SharedFiles
@@ -16,6 +18,7 @@ struct FilesView: View {
 
     var body: some View {
         List {
+            outbox
             if files.items.isEmpty {
                 Text(files.loading ? "Loading…" : "No files yet. Send one with the paperclip, or from the share sheet.")
                     .foregroundStyle(.secondary)
@@ -67,6 +70,72 @@ struct FilesView: View {
                     }
             }
         }
-        .task { files.reload() }
+        .task {
+            files.reload()
+            session.reloadOutbox()
+        }
+    }
+
+    /// The share extension's outbox: each job, its state, Retry, Discard.
+    @ViewBuilder private var outbox: some View {
+        if !session.outbox.isEmpty || session.outboxError != nil {
+            Section {
+                if let error = session.outboxError {
+                    Text(error).font(.caption).foregroundStyle(.orange)
+                }
+                ForEach(session.outbox) { entry in
+                    OutboxRow(entry: entry, failure: session.shareFailures[entry.id],
+                              sending: session.shareJobsSending.contains(entry.id)) {
+                        session.retryShare(entry)
+                    }
+                    .swipeActions {
+                        Button("Discard", role: .destructive) { session.discardShare(entry) }
+                    }
+                    .contextMenu {
+                        if session.shareFailures[entry.id] != nil {
+                            Button("Retry", systemImage: "arrow.clockwise") { session.retryShare(entry) }
+                        }
+                        Button("Discard", systemImage: "trash", role: .destructive) { session.discardShare(entry) }
+                    }
+                }
+            } header: {
+                Text("From the share sheet")
+            } footer: {
+                Text("Too large for the share sheet: E.T. sends these once their machine is connected.")
+            }
+        }
     }
 }
+
+/// One outbox job: what, where, and why it waits; Retry after a failure.
+private struct OutboxRow: View {
+    let entry: OutboxEntry
+    let failure: String?
+    let sending: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "tray.and.arrow.up").foregroundStyle(.secondary).frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.label ?? entry.id).lineLimit(1).truncationMode(.middle)
+                Text(detail).font(.caption).foregroundStyle(failure == nil && entry.problem == nil ? Color.secondary : Color.orange)
+                    .lineLimit(2)
+            }
+            Spacer()
+            if failure != nil, !sending {
+                Button("Retry", action: retry).buttonStyle(.bordered).controlSize(.small)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var detail: String {
+        let place = entry.job.map { $0.machine + ($0.session.map { "/" + $0 } ?? "") } ?? "?"
+        if sending { return "Sending to \(place)…" }
+        if let failure { return "Failed: \(failure)" }
+        if let problem = entry.problem { return problem }
+        return "Waits for \(place)"
+    }
+}
+

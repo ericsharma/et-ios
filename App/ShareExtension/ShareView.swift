@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The share sheet: the files, then the agents; or a machine and, if wanted,
-/// a session on it.
+/// a session on it. Links and text: an agent's prompt or a new Board task.
 struct ShareView: View {
     @Bindable var model: ShareModel
     @State private var showAll = false
@@ -9,7 +9,7 @@ struct ShareView: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle(model.agents.isEmpty ? "Send to a machine" : "Send to an agent")
+                .navigationTitle(model.isText ? "Share text" : model.agents.isEmpty ? "Send to a machine" : "Send to an agent")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -18,8 +18,8 @@ struct ShareView: View {
                     }
                     if model.phase == .picking {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("Send") { model.send() }
-                                .disabled(model.machine == nil || model.files.isEmpty)
+                            Button(model.isText ? (model.textTarget == .board ? "Add" : "Type") : "Send") { model.send() }
+                                .disabled(!model.canSend)
                         }
                     }
                 }
@@ -53,6 +53,12 @@ struct ShareView: View {
                 Text(paths).font(.caption.monospaced()).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(32)
+        case .delivered(let message):
+            VStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.green)
+                Text(message).multilineTextAlignment(.center)
+            }
+            .padding(32)
         case .queued:
             VStack(spacing: 10) {
                 Image(systemName: "tray.and.arrow.up.fill").font(.largeTitle).foregroundStyle(.tint)
@@ -74,34 +80,83 @@ struct ShareView: View {
 
     private var picker: some View {
         List {
-            Section {
-                ForEach(model.files, id: \.self) { file in
-                    Label(file.lastPathComponent, systemImage: "doc").lineLimit(1).truncationMode(.middle)
-                }
-                if model.skipped > 0 {
-                    Text("\(model.skipped) item(s) aren't files and are skipped.").font(.caption).foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("\(model.label) · \(bytes(model.totalBytes))")
-            } footer: {
-                if model.isLarge {
-                    Text("Large: E.T. sends it when you next open the app.")
-                }
+            if model.isText {
+                textChoices
+            } else {
+                filePicks
             }
+        }
+    }
 
-            if !model.agents.isEmpty {
-                Section {
-                    ForEach(model.agents) { agent in
-                        choice(agent.title, detail: agent.place, selected: model.agent == agent) { model.pick(agent) }
-                    }
-                    if !showAll { Button("Another session or machine…") { withAnimation { showAll = true } } }
-                } header: {
-                    Text("Agent")
-                } footer: {
-                    if !showAll { sessionFooter }
+    /// The text, editable, and where it goes.
+    @ViewBuilder private var textChoices: some View {
+        Section {
+            TextEditor(text: $model.text)
+                .font(.callout.monospaced())
+                .frame(minHeight: 110, maxHeight: 220)
+            if model.skipped > 0 {
+                Text("\(model.skipped) item(s) couldn't be read and are skipped.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        Section {
+            Picker("Send to", selection: $model.textTarget) {
+                Text("An agent").tag(ShareModel.TextTarget.agent)
+                Text("New Board task").tag(ShareModel.TextTarget.board)
+            }
+            .pickerStyle(.segmented)
+            .listRowBackground(Color.clear)
+        }
+        switch model.textTarget {
+        case .board:
+            Section {
+                TextField("Title", text: $model.title)
+            } header: {
+                Text("Title")
+            } footer: {
+                if let board = model.boardMachine {
+                    Text("A task for anyone, on the Board of \(board.name). The text is its description.")
+                } else {
+                    Text("Open E.T. once and connect, so it knows which machine has the Board.").foregroundStyle(.orange)
                 }
             }
+        case .agent:
+            agentPicks
             if showAll || model.agents.isEmpty { machines }
+        }
+    }
+
+    @ViewBuilder private var filePicks: some View {
+        Section {
+            ForEach(model.files, id: \.self) { file in
+                Label(file.lastPathComponent, systemImage: "doc").lineLimit(1).truncationMode(.middle)
+            }
+            if model.skipped > 0 {
+                Text("\(model.skipped) item(s) aren't files and are skipped.").font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("\(model.label) · \(bytes(model.totalBytes))")
+        } footer: {
+            if model.isLarge {
+                Text("Large: E.T. sends it when you next open the app.")
+            }
+        }
+
+        agentPicks
+        if showAll || model.agents.isEmpty { machines }
+    }
+
+    @ViewBuilder private var agentPicks: some View {
+        if !model.agents.isEmpty {
+            Section {
+                ForEach(model.agents) { agent in
+                    choice(agent.title, detail: agent.place, selected: model.agent == agent) { model.pick(agent) }
+                }
+                if !showAll { Button("Another session or machine…") { withAnimation { showAll = true } } }
+            } header: {
+                Text("Agent")
+            } footer: {
+                if !showAll { sessionFooter }
+            }
         }
     }
 
@@ -110,6 +165,8 @@ struct ShareView: View {
             Text("\(gone) does not run any more.").foregroundStyle(.orange)
         } else if let error = model.connectError {
             Text(error).foregroundStyle(.orange)
+        } else if model.isText {
+            Text("Typed at the prompt, without Enter: finish it and send it there.")
         } else {
             Text("In a session, the path is typed at the prompt (no Enter).")
         }
@@ -128,7 +185,10 @@ struct ShareView: View {
 
         if let machine = model.machine {
             Section {
-                choice("No session", detail: "Only ~/etd-downloads", selected: model.session == nil) { model.session = nil }
+                if !model.isText {
+                    choice("No session", detail: "Only ~/etd-downloads", selected: model.session == nil) { model.session = nil }
+                }
+
                 ForEach(model.sessions, id: \.name) { session in
                     choice(session.name, detail: session.title.isEmpty ? nil : session.title,
                            selected: model.session == session.name) { model.session = session.name }

@@ -803,6 +803,8 @@ struct SessionView: View {
                         .monospacedDigit()
                         .toast()
                 }
+            } else if let send = session.sends.first {
+                SendToast(send: send, more: session.sends.count - 1) { session.cancelSend(send) }
             } else if let status = session.uploadStatus {
                 Label(status, systemImage: "paperclip").toast()
             } else if let notice {
@@ -824,6 +826,7 @@ struct SessionView: View {
     /// Changes whenever the toast does, for its animation.
     private var toastKey: String {
         [session.state == .connected ? "" : "state", session.bellBanner?.name ?? "", speakerRun.started == nil ? "" : "summary",
+         session.sends.first.map { "send \(ObjectIdentifier($0).hashValue)" } ?? "",
          session.uploadStatus ?? "", notice ?? "", session.mmNotice ?? ""].joined(separator: "|")
     }
 
@@ -1037,17 +1040,50 @@ struct SendFileSheet: View {
 extension View {
     /// Every toast over the terminal looks like this (PLAN-ui-cleanup U4):
     /// material for news, a tint when it wants a tap.
-    func toast(tint: Color? = nil) -> some View {
+    func toast(tint: Color? = nil, shape: some Shape = Capsule()) -> some View {
         font(.subheadline.weight(.semibold))
             .lineLimit(2)
             .padding(.horizontal, 16).padding(.vertical, 10)
             .background {
                 if let tint {
-                    Capsule().fill(tint.opacity(0.9))
+                    shape.fill(tint.opacity(0.9))
                 } else {
-                    Capsule().fill(.ultraThinMaterial)
+                    shape.fill(.ultraThinMaterial)
                 }
             }
             .padding(.top, 8).padding(.horizontal, 16)
     }
 }
+
+/// A send in progress (plans/006): what, where, a bar with bytes, Cancel.
+struct SendToast: View {
+    let send: PhoneSend
+    /// Other sends that wait behind this one.
+    let more: Int
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Sending \(send.label) to \(send.machine)" + (more > 0 ? " (+\(more))" : ""))
+                    .lineLimit(1).truncationMode(.middle)
+                if let fraction = send.fraction {
+                    ProgressView(value: fraction)
+                    Text("\(bytes(send.done)) of \(bytes(send.total))" + (send.path.map { " · \($0)" } ?? ""))
+                        .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                } else {
+                    ProgressView().progressViewStyle(.linear)
+                }
+            }
+            Button("Cancel", action: cancel)
+                .buttonStyle(.bordered).controlSize(.small)
+        }
+        .frame(maxWidth: 420)
+        .toast(shape: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func bytes(_ count: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: count), countStyle: .file)
+    }
+}
+

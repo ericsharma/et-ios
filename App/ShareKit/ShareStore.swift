@@ -1,3 +1,4 @@
+import ETCore
 import Foundation
 
 /// What the iOS app and its share extension exchange through the App Group
@@ -7,7 +8,7 @@ import Foundation
 ///
 ///   share/machines.json          [Machine]
 ///   share/agents.json            [Agent]
-///   outbox/<id>/job.json         Job
+///   outbox/<id>/job.json         OutboxJob (ETCore's ShareOutbox)
 ///   outbox/<id>/files/…          the files, as shared
 enum ShareStore {
     static let group = "group.xyz.ericsharma.et"
@@ -22,8 +23,29 @@ enum ShareStore {
         var endpointId: String
         var relayURL: String?
         var sessions: [Session]
+        /// The Board's machine (the hub): a shared link can become a task
+        /// there. False in a file of an app before plans/006.
+        var board = false
         var id: String { name }
+
+        init(name: String, endpointId: String, relayURL: String?, sessions: [Session], board: Bool) {
+            self.name = name
+            self.endpointId = endpointId
+            self.relayURL = relayURL
+            self.sessions = sessions
+            self.board = board
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decode(String.self, forKey: .name)
+            endpointId = try c.decode(String.self, forKey: .endpointId)
+            relayURL = try c.decodeIfPresent(String.self, forKey: .relayURL)
+            sessions = try c.decode([Session].self, forKey: .sessions)
+            board = try c.decodeIfPresent(Bool.self, forKey: .board) ?? false
+        }
     }
+
 
     struct Session: Codable, Hashable, Sendable {
         var name: String
@@ -38,12 +60,6 @@ enum ShareStore {
         /// "etd on trigkey".
         var place: String
         var id: String { machine + "/" + session }
-    }
-
-    struct Job: Codable, Sendable {
-        var machine: String
-        var session: String?
-        var created: Date
     }
 
     static var folder: URL? {
@@ -72,35 +88,55 @@ enum ShareStore {
 
     // MARK: - Outbox
 
-    /// Moves `files` into a new outbox job for the app to send.
+    /// The outbox (ETCore's `ShareOutbox`: a job appears whole or not at all).
+    static func outbox() throws -> ShareOutbox<FileDisk> {
+        guard let root = folder?.appendingPathComponent("outbox") else { throw CocoaError(.fileNoSuchFile) }
+        return ShareOutbox(root: root, disk: FileDisk())
+    }
+
+    /// Moves `files` into a new outbox job for the app to send. On a
+    /// failure they are where they were.
     static func addJob(_ files: [URL], machine: String, session: String?) throws {
-        guard let outbox = folder?.appendingPathComponent("outbox") else { throw CocoaError(.fileNoSuchFile) }
-        let job = outbox.appendingPathComponent(UUID().uuidString)
-        let filesFolder = job.appendingPathComponent("files")
-        try FileManager.default.createDirectory(at: filesFolder, withIntermediateDirectories: true)
-        for file in files {
-            try FileManager.default.moveItem(at: file, to: filesFolder.appendingPathComponent(file.lastPathComponent))
-        }
-        let data = try JSONEncoder().encode(Job(machine: machine, session: session, created: Date()))
-        // job.json last: a job without it is still being written.
-        try data.write(to: job.appendingPathComponent("job.json"), options: .atomic)
+        try outbox().add(files, machine: machine, session: session)
     }
 
-    /// Complete jobs, oldest first.
-    static func jobs() -> [(folder: URL, job: Job, files: [URL])] {
-        guard let outbox = folder?.appendingPathComponent("outbox"),
-              let entries = try? FileManager.default.contentsOfDirectory(at: outbox, includingPropertiesForKeys: nil) else { return [] }
-        return entries.compactMap { entry in
-            guard let data = try? Data(contentsOf: entry.appendingPathComponent("job.json")),
-                  let job = try? JSONDecoder().decode(Job.self, from: data) else { return nil }
-            let files = (try? FileManager.default.contentsOfDirectory(
-                at: entry.appendingPathComponent("files"), includingPropertiesForKeys: nil)) ?? []
-            return (entry, job, files)
-        }
-        .sorted { $0.job.created < $1.job.created }
+    /// Every job, oldest first; throws when the outbox can't be listed.
+    static func jobs() throws -> [OutboxEntry] {
+        try outbox().entries()
     }
 
-    static func removeJob(_ folder: URL) {
-        try? FileManager.default.removeItem(at: folder)
+    static func removeJob(_ entry: OutboxEntry) throws {
+        try outbox().remove(entry)
+    }
+}
+
+/// `OutboxDisk` with FileManager.
+struct FileDisk: OutboxDisk {
+    func createFolder(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    func move(_ from: URL, to: URL) throws {
+        try FileManager.default.moveItem(at: from, to: to)
+    }
+
+    func write(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+    }
+
+    func read(_ url: URL) throws -> Data {
+        try Data(contentsOf: url)
+    }
+
+    func contents(of folder: URL) throws -> [URL] {
+        do {
+            return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
+    }
+
+    func remove(_ url: URL) throws {
+        try FileManager.default.removeItem(at: url)
     }
 }
