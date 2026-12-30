@@ -130,6 +130,9 @@ struct Sidebar: View {
                         }
                     }
                 }
+                ForEach(feed.questions) { task in
+                    QuestionCard(task: task, answer: board) { showRoute($0, fleet: fleet, openWindow: openWindow) }.card()
+                }
                 ForEach(feed.review) { task in
                     ReviewCard(task: task, answer: board) { showRoute($0, fleet: fleet, openWindow: openWindow) }.card()
                 }

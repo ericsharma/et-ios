@@ -89,6 +89,7 @@ struct AgentList: View {
                                 .openRow(session.isOpen(row))
                         }
                     }
+                    ForEach(feed.questions) { QuestionCard(task: $0, answer: board, open: openBoard) }
                     ForEach(feed.review) { ReviewCard(task: $0, answer: board, open: openBoard) }
                 }
             }

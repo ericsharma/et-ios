@@ -62,20 +62,9 @@ struct LiveAskCard: View {
                 Text("It asks for a text, which only a managed Pi takes from here.").font(.footnote).foregroundStyle(.secondary)
             }
         case .open:
-            let wide = choices.count > 2 || choices.contains { $0.count > 14 }
-            let layout = wide ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
-            layout {
-                ForEach(Array(choices.enumerated()), id: \.offset) { i, choice in
-                    Button {
-                        Task { await answer(i) }
-                    } label: {
-                        Text(choice).fontWeight(i == 0 ? .semibold : .regular)
-                            .frame(maxWidth: wide ? .infinity : CardButton.widest, minHeight: CardButton.height)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.orange)
-                    .accessibilityLabel("Answer: \(choice)")
-                }
+            ChoiceButtons(choices: choices) { i in
+                Task { await answer(i) }
+            } trailing: {
                 if let answerText {
                     Button("No answer") { Task { await answerText(nil) } }
                         .buttonStyle(.borderless).font(.footnote)

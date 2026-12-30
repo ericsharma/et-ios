@@ -102,7 +102,10 @@ struct BoardView: View {
                             if board.forYou.isEmpty {
                                 Text(board.loaded ? "Nothing waits on you" : "Loading…").foregroundStyle(.secondary)
                             }
-                            ForEach(board.forYou) { task in taskLink(task) }
+                            ForEach(board.forYou) { task in
+                                taskLink(task)
+                                if !selecting, task.asks { BoardChoices(task: task, board: board) }
+                            }
                         }
                         if !board.inbox.isEmpty {
                             Section {
@@ -250,8 +253,9 @@ struct BoardView: View {
             NavigationLink(value: task.id) { TaskRow(task: task, depth: depth, waitsOn: board.waitsOn(task)) }
                 .copyMenu("#\(task.id) \(task.title)")
                 .swipeActions {
-                    // Not a delivery (Accept), not a task an agent has, not a child's answer.
-                    if BoardRules.canSwipeDone(state: task.status.state, parentWaits: task.parentWaits) {
+                    // Not a delivery (Accept), not a task an agent has, not a child's answer,
+                    // not a question: a done with no answer tells its agent nothing.
+                    if BoardRules.canSwipeDone(state: task.status.state, parentWaits: task.parentWaits), !task.asks {
                         Button("Done", systemImage: "checkmark") { Task { await board.change(task.id, .done(note: "")) } }.tint(.green)
                     }
                 }
@@ -718,6 +722,38 @@ enum KeptReply {
     }
 }
 
+extension BoardTask {
+    /// An agent's question with choices to tap (Board #447).
+    var asks: Bool { BoardQuestion.asks(forWho: forWho, state: status.state, choices: choices) }
+}
+
+/// An agent's question: its choices, under its row and on its page. A tap is
+/// the owner's done with that choice as its note, which etd sends to the
+/// agent; on a second device the same tap then finds it done.
+private struct BoardChoices: View {
+    let task: BoardTask
+    let board: BoardModel
+    var answered: () async -> Void = {}
+    @State private var sending = false
+
+    var body: some View {
+        let choices = BoardQuestion.ordered(task.choices ?? [])
+        ChoiceButtons(choices: choices, label: BoardQuestion.label, main: { BoardQuestion.recommended(choices[$0]) }) { i in
+            sending = true
+            Task {
+                if await board.change(task.id, .done(note: choices[i])) {
+                    board.notice = "Answered #\(task.id): \(BoardQuestion.label(choices[i]))"
+                }
+                await answered()
+                sending = false
+            }
+        } trailing: {
+            EmptyView()
+        }
+        .disabled(sending)
+    }
+}
+
 private struct TaskPage: View {
     let board: BoardModel
     let id: UInt32
@@ -745,8 +781,11 @@ private struct TaskPage: View {
                     if let by = task.status.by, let agent = AppRoute.agent(by) {
                         agentMenu(by, machine: agent.machine, session: agent.session, live: !task.status.closed)
                     }
-                    if let body = task.body, !body.isEmpty {
+                    if let body = task.body.map({ BoardQuestion.text($0, choices: task.choices ?? []) }), !body.isEmpty {
                         BoardText(text: body)
+                    }
+                    if task.asks {
+                        BoardChoices(task: task, board: board) { await load() }
                     }
                     ForEach(task.refs ?? [], id: \.self) { ref in
                         Text(ref).font(.caption.monospaced()).textSelection(.enabled)

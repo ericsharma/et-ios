@@ -299,6 +299,74 @@ struct ReviewCard: View {
     }
 }
 
+/// An agent's question on the Board with its choices (Board #447): a tap
+/// answers it and closes the task, and etd sends the answer to the agent;
+/// Reply opens the task's page, for other words.
+struct QuestionCard: View {
+    let task: BoardTask
+    let answer: @MainActor (BoardOp) async -> Void
+    let open: (AppRoute) -> Void
+    @State private var sending = false
+
+    var body: some View {
+        let choices = BoardQuestion.ordered(task.choices ?? [])
+        let text = BoardQuestion.text(task.body ?? "", choices: task.choices ?? [])
+        VStack(alignment: .leading, spacing: 10) {
+            CardHead(title: "Question from \(task.agent ?? task.by)", age: boardAgo(task.created))
+            Text(task.title).font(.headline).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            if !text.isEmpty {
+                Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
+            }
+            ChoiceButtons(choices: choices, label: BoardQuestion.label, main: { BoardQuestion.recommended(choices[$0]) }) { i in
+                send(choices[i])
+            } trailing: {
+                Button("Reply") { open(.boardTask(task.id)) }
+                    .buttonStyle(.borderless).font(.footnote)
+                    .accessibilityHint("Opens the task, to answer in other words")
+            }
+            .disabled(sending)
+        }
+    }
+
+    private func send(_ choice: String) {
+        sending = true
+        Task {
+            await answer(.change(task.id, .done(note: choice)))
+            sending = false
+        }
+    }
+}
+
+/// Answers to tap: in a row while they are few and short, else one under the
+/// other. A live agent's question and a Board question.
+struct ChoiceButtons<Trailing: View>: View {
+    let choices: [String]
+    var label: (String) -> String = { $0 }
+    /// Bold: the agent's first, or the one it recommends.
+    var main: (Int) -> Bool = { $0 == 0 }
+    let answer: (Int) -> Void
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        let wide = choices.count > 2 || choices.contains { label($0).count > 14 }
+        let layout = wide ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            ForEach(Array(choices.enumerated()), id: \.offset) { i, choice in
+                Button {
+                    answer(i)
+                } label: {
+                    Text(label(choice)).fontWeight(main(i) ? .semibold : .regular)
+                        .frame(maxWidth: wide ? .infinity : CardButton.widest, minHeight: CardButton.height)
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
+                .accessibilityLabel("Answer: \(label(choice))")
+            }
+            trailing()
+        }
+    }
+}
+
 private struct CardHead: View {
     let title: String
     let age: String

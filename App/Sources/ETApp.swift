@@ -20,10 +20,17 @@ struct ETApp: App {
     }
 
     /// A debug build launched with `--review <file.json>` shows only that
-    /// review page, for layout checks (`DebugReview`).
+    /// review page, `--board <file.json>` only that Board, for layout checks
+    /// (`DebugReview`, `DebugBoard`).
     @ViewBuilder private var root: some View {
         #if DEBUG
-        if let review = DebugReview(CommandLine.arguments) { review } else { RootView() }
+        if let review = DebugReview(CommandLine.arguments) {
+            review
+        } else if let board = DebugBoard(CommandLine.arguments) {
+            board
+        } else {
+            RootView()
+        }
         #else
         RootView()
         #endif

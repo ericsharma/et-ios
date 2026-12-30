@@ -723,11 +723,16 @@ struct DebugReview: View {
         id = task.id
     }
 
-    /// The file's answer to `op`: its task, its changes; nothing else.
+    /// The file's answer to `op`: its task, its changes, and for `--board`
+    /// the overview, the list, the inbox and a change; nothing else.
     static func answer(_ op: BoardOp, from replies: [BoardReply]) throws -> BoardReply {
         let reply: BoardReply? = switch op {
-        case .show: replies.first { $0.task != nil }
+        case .show(let id): replies.first { $0.task?.id == id } ?? replies.first { $0.task != nil }
         case .changes: replies.first { $0.changes != nil }
+        case .overview: replies.first { $0.reply == "overview" }
+        case .list: replies.first { $0.reply == "tasks" }
+        case .inbox: replies.first { $0.reply == "inbox" }
+        case .change: replies.first { $0.reply == "changed" }
         default: nil
         }
         guard let reply else { throw BoardError(message: "Not in the --review file") }
@@ -736,6 +741,42 @@ struct DebugReview: View {
 
     var body: some View {
         NavigationStack { ChangesPage(board: board, id: id) }
+    }
+}
+
+/// `--board <file.json>` (debug builds): the Board of a file of answers, as
+/// `--review` has them, with no Board: for an agent's question with its
+/// choices (Board #447) on a simulator. `--board-open N`: task N's page;
+/// `--board-cards`: Home's cards of the questions for you.
+struct DebugBoard: View {
+    /// Kept: the app's body makes this view again at each change.
+    @State private var board: BoardModel
+    let cards: Bool
+    @State private var opening: AppRoute?
+
+    init?(_ arguments: [String]) {
+        guard let at = arguments.firstIndex(of: "--board"), arguments.indices.contains(at + 1),
+              let data = FileManager.default.contents(atPath: arguments[at + 1]),
+              let replies = try? JSONDecoder().decode([BoardReply].self, from: data) else { return nil }
+        let board = BoardModel(host: { nil }, log: { _ in })
+        board.canned = replies
+        _board = State(initialValue: board)
+        cards = arguments.contains("--board-cards")
+        let open = arguments.firstIndex(of: "--board-open").flatMap { arguments.indices.contains($0 + 1) ? UInt32(arguments[$0 + 1]) : nil }
+        _opening = State(initialValue: open.map { .boardTask($0) })
+    }
+
+    var body: some View {
+        if cards {
+            List {
+                ForEach(board.forYou.filter(\.asks)) { task in
+                    QuestionCard(task: task, answer: { _ = try? await board.ask($0) }, open: { _ in })
+                }
+            }
+            .task { await board.refresh() }
+        } else {
+            BoardView(board: board, machines: { [] }, openSession: { _, _, _ in }, opening: $opening)
+        }
     }
 }
 #endif

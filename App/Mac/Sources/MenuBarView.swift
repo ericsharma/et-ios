@@ -41,6 +41,13 @@ struct MenuBarView: View {
                                 .card()
                         }
                     }
+                    ForEach(feed.questions) { task in
+                        QuestionCard(task: task, answer: board) { route in
+                            activate()
+                            showRoute(route, fleet: fleet, openWindow: openWindow)
+                        }
+                        .card()
+                    }
                     ForEach(feed.review) { task in
                         ReviewCard(task: task, answer: board) { route in
                             activate()

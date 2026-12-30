@@ -62,7 +62,9 @@ final class AgentFeed {
     /// Board changes to confirm, and work to review: they wait too.
     private(set) var confirms: [BoardConfirm] = []
     private(set) var review: [BoardTask] = []
-    /// Open Board tasks for the owner that are not in `review`.
+    /// Agents' questions with choices to tap (Board #447): cards too.
+    private(set) var questions: [BoardTask] = []
+    /// Open Board tasks for the owner that are not in `review` or `questions`.
     private(set) var tasksForYou = 0
     /// Those, and the changes to confirm: the count on the ⋯ button, and on
     /// the Mac's Board row.
@@ -159,7 +161,7 @@ final class AgentFeed {
     }
 
     /// Everything that waits for an answer.
-    var waiting: Int { rows(in: .asks).count + confirms.count + review.count }
+    var waiting: Int { rows(in: .asks).count + confirms.count + review.count + questions.count }
 
     /// Home's heading.
     var headline: String {
@@ -198,9 +200,11 @@ final class AgentFeed {
         let review = overview.review ?? []
         if review != self.review { self.review = review }
         if (overview.confirms ?? []) != confirms { confirms = overview.confirms ?? [] }
-        let reviewed = Set(review.map(\.id))
         let tasks = overview.forYou ?? []
-        let count = tasks.filter { !reviewed.contains($0.id) }.count
+        let questions = tasks.filter { BoardQuestion.asks(forWho: $0.forWho, state: $0.status.state, choices: $0.choices) }
+        if questions != self.questions { self.questions = questions }
+        let carded = Set(review.map(\.id) + questions.map(\.id))
+        let count = tasks.filter { !carded.contains($0.id) }.count
         if count != tasksForYou { tasksForYou = count }
         if tasks.count + confirms.count != forYou { forYou = tasks.count + confirms.count }
     }
