@@ -242,6 +242,91 @@ struct LogbookOverviewEntry: Decodable, Equatable, Sendable {
     }
 }
 
+/// What replies spent in tokens (etd `logbook::Tokens`, Board #451):
+/// `input` with its cached part.
+struct TokenCounts: Decodable, Equatable, Sendable {
+    var input: UInt64
+    var cached: UInt64
+    var output: UInt64
+
+    init(input: UInt64 = 0, cached: UInt64 = 0, output: UInt64 = 0) {
+        (self.input, self.cached, self.output) = (input, cached, output)
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        input = try c.decodeIfPresent(UInt64.self, forKey: .input) ?? 0
+        cached = try c.decodeIfPresent(UInt64.self, forKey: .cached) ?? 0
+        output = try c.decodeIfPresent(UInt64.self, forKey: .output) ?? 0
+    }
+
+    enum CodingKeys: String, CodingKey { case input, cached, output }
+}
+
+/// One project, model, agent or machine of a `TokenReport`.
+struct TokenRow: Decodable, Equatable, Sendable, Identifiable {
+    var name: String
+    var tokens: TokenCounts
+    var replies: UInt64
+    var transcripts: UInt64
+
+    var id: String { name }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        tokens = try c.decodeIfPresent(TokenCounts.self, forKey: .tokens) ?? TokenCounts()
+        replies = try c.decodeIfPresent(UInt64.self, forKey: .replies) ?? 0
+        transcripts = try c.decodeIfPresent(UInt64.self, forKey: .transcripts) ?? 0
+    }
+
+    enum CodingKeys: String, CodingKey { case name, tokens, replies, transcripts }
+}
+
+/// The tokens of the archive's transcripts since a time (etd's
+/// `LogUsage`, `logbook::UsageReport`, Board #451). Fields are optional:
+/// etd may add some.
+struct TokenReport: Decodable, Equatable, Sendable {
+    var since: UInt64
+    var now: UInt64
+    /// Only the sessions `task-<task>`; 0: all.
+    var task: UInt32
+    var total: TokenCounts
+    var replies: UInt64
+    var projects: [TokenRow]
+    var models: [TokenRow]
+    var agents: [TokenRow]
+    var machines: [TokenRow]
+    /// Transcripts of agents that write no tokens: "not reported".
+    var unreported: [TokenRow]
+    /// How many days the archive keeps; 0: all.
+    var keepDays: UInt32
+
+    enum CodingKeys: String, CodingKey {
+        case since, now, task, total, replies, projects, models, agents, machines, unreported, keepDays = "keep_days"
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func rows(_ key: CodingKeys) throws -> [TokenRow] { try c.decodeIfPresent([TokenRow].self, forKey: key) ?? [] }
+        since = try c.decodeIfPresent(UInt64.self, forKey: .since) ?? 0
+        now = try c.decodeIfPresent(UInt64.self, forKey: .now) ?? 0
+        task = try c.decodeIfPresent(UInt32.self, forKey: .task) ?? 0
+        total = try c.decodeIfPresent(TokenCounts.self, forKey: .total) ?? TokenCounts()
+        replies = try c.decodeIfPresent(UInt64.self, forKey: .replies) ?? 0
+        projects = try rows(.projects)
+        models = try rows(.models)
+        agents = try rows(.agents)
+        machines = try rows(.machines)
+        unreported = try rows(.unreported)
+        keepDays = try c.decodeIfPresent(UInt32.self, forKey: .keepDays) ?? 0
+    }
+
+    static func decode(_ json: String) throws -> TokenReport {
+        try JSONDecoder().decode(TokenReport.self, from: Data(json.utf8))
+    }
+}
+
 /// A friction signal (PLAN-logbook-v2 §4.3): where the owner interrupted,
 /// denied a tool or corrected the agent, or a tool failed.
 struct LogbookSignal: Decodable, Equatable, Hashable, Sendable {

@@ -406,7 +406,15 @@ final class IrohHost: @unchecked Sendable {
     /// What `folder` of this machine's manymux session `session` has changed
     /// (Board #448): not committed yet, or since the session began. An etd
     /// up to 0.0.52 does not know it: an error.
+    /// The tokens of the archive's transcripts since `since` (Unix seconds),
+    /// by project, model, agent and machine; with `task`, only its sessions
+    /// (Board #451). An archive up to etd 0.0.52 refuses it.
+    func logbookUsage(since: UInt64, task: UInt32?) async throws -> TokenReport {
+        try TokenReport.decode(try await mapped { try await host.logbookUsage(since: since, task: task) })
+    }
+
     func folderChanges(session: String, folder: String, sinceStart: Bool) async throws -> FolderChanges {
+
         let json = try await mapped { try await host.folderChanges(session: session, folder: folder, sinceStart: sinceStart) }
         return try JSONDecoder().decode(FolderChanges.self, from: Data(json.utf8))
     }

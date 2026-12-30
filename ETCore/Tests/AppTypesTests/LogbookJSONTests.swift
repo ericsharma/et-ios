@@ -3,6 +3,23 @@ import Testing
 
 /// Values, not only that it decodes: a wrong name gives nil or "" and no error.
 @Suite struct LogbookJSONTests {
+    /// The tokens by project, model, agent and machine (Board #451).
+    @Test func usage() throws {
+        let report = try TokenReport.decode(EtdJSON.text("logbook-usage"))
+        #expect((report.since, report.now, report.task, report.replies) == (1_798_020_000, 1_798_624_800, 0, 812))
+        #expect(report.total == TokenCounts(input: 4_100_000, cached: 3_900_000, output: 52_000))
+        #expect(report.projects.map(\.name) == ["et-ios", "etd"])
+        #expect(report.projects[0].tokens.cached == 2_900_000 && report.projects[0].replies == 600 && report.projects[0].transcripts == 4)
+        #expect(report.models.map(\.name) == ["claude-opus-4-5", "gpt-5.2-codex"])
+        #expect(report.agents.map(\.name) == ["claude", "codex"])
+        #expect(report.machines.map(\.name) == ["mac-mini"])
+        #expect(report.unreported.map(\.name) == ["grok"] && report.unreported[0].transcripts == 1)
+        #expect(report.keepDays == 90)
+        // An older etd's or a newer one's: what is missing is 0 or empty.
+        let bare = try TokenReport.decode(#"{"since":5}"#)
+        #expect(bare.since == 5 && bare.projects.isEmpty && bare.total == TokenCounts() && bare.keepDays == 0)
+    }
+
     @Test func overview() throws {
         let entry = try #require(try LogbookOverviewEntry.decode(EtdJSON.text("logbook-overview")).first)
         #expect(entry.key == "hub/s-1")
