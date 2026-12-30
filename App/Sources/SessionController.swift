@@ -136,6 +136,12 @@ final class SessionController {
     var requested: AppRoute?
     /// Which sessions show as a page, and the messages being written there.
     let reader = Reader()
+    /// The ports of agents' machines opened on this iPhone (Board #452).
+    @ObservationIgnored private(set) lazy var localPorts = LocalPorts(log: { [weak self] in self?.log.add($0) })
+    /// An agent's localhost link that waits for the owner's yes.
+    var localAsk: LocalAsk?
+    /// The page the Browser opens next: a port opened on this device.
+    var browserPage: (machine: String, url: URL)?
     /// The terminal until the next visit: it waits at a menu there, or the
     /// owner was writing in it when the page came.
     var terminalVisit: WindowID?
@@ -524,7 +530,46 @@ final class SessionController {
             guard let self, let page else { return }
             self.composeRequest = ComposeRequest(page: page, text: text, dictated: true)
         }
+        page.terminal.onOpenLink = { [weak self, weak page] url in
+            self?.openLink(url, page: page)
+        }
     }
+
+    /// A link tapped in a session's page or terminal (Board #452): one to
+    /// its machine's own loopback asks to open that port here; any other
+    /// http or https link opens in Safari, any other scheme not at all.
+    /// `page`: where it was tapped; nil: the page on the screen.
+    func openLink(_ url: URL, page: WindowPage? = nil) {
+        guard LocalLink.opens(url) else { return }
+        if let port = LocalLink.port(url), let mm = (page ?? currentWindow)?.mm {
+            localAsk = LocalAsk(url: url, port: port, machine: mm.machine, session: mm.name)
+        } else {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    /// The owner said yes: the port is open on this iPhone, and the
+    /// Browser opens it. False: it could not (said in `notice`).
+    func openLocal(_ ask: LocalAsk) async -> Bool {
+        guard let host = directHosts()[ask.machine] else {
+            log.add("Local port: \(ask.machine) is not connected")
+            return false
+        }
+        do {
+            _ = try await localPorts.open(ask.url, port: ask.port, machine: ask.machine, session: ask.session, host: host)
+            // The machine's own port: the Browser's proxy sends localhost
+            // there through etd too, and the page's own links keep it.
+            browserPage = (ask.machine, LocalLink.onDevice(ask.url, local: ask.port) ?? ask.url)
+            return true
+        } catch {
+            log.add("Local port: \(ask.machine):\(ask.port): \(error.localizedDescription)")
+            localFailure = LocalLink.error(error.localizedDescription, machine: ask.machine)
+            return false
+        }
+    }
+
+    /// Why the last localhost link did not open.
+    var localFailure: String?
 
     // MARK: - Events
 

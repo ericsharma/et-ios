@@ -320,6 +320,8 @@ struct SessionView: View {
         .fullScreenCover(isPresented: $showBrowser) {
             BrowserScreen(session: session) { showBrowser = false }
         }
+        .modifier(LocalLinks(session: session, showBrowser: $showBrowser))
+
         .fullScreenCover(item: $cover) { cover in
             switch cover {
             case .board: BoardScreen(session: session, agents: agents, opening: $boardRoute) { self.cover = nil }
@@ -1111,3 +1113,50 @@ struct SendToast: View {
     }
 }
 
+/// An agent's link to its machine's localhost, in a page or a terminal
+/// (Board #452): asked once, then the Browser. Its own modifier: the
+/// session view's chain is long for the type checker as it is.
+private struct LocalLinks: ViewModifier {
+    @Bindable var session: SessionController
+    @Binding var showBrowser: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(question, isPresented: asking, titleVisibility: .visible, presenting: session.localAsk) { ask in
+                Button("Open") { open(ask) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text(LocalLink.detail)
+            }
+            .alert("The link did not open", isPresented: failed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(session.localFailure ?? "")
+            }
+            .environment(\.openURL, OpenURLAction(handler: handle))
+    }
+
+    private var question: String {
+        guard let ask = session.localAsk else { return "" }
+        return LocalLink.question(port: ask.port, machine: ask.machine, device: UIDevice.current.model)
+    }
+
+    private var asking: Binding<Bool> {
+        Binding(get: { session.localAsk != nil }, set: { if !$0 { session.localAsk = nil } })
+    }
+
+    private var failed: Binding<Bool> {
+        Binding(get: { session.localFailure != nil }, set: { if !$0 { session.localFailure = nil } })
+    }
+
+    private func open(_ ask: LocalAsk) {
+        Task { if await session.openLocal(ask) { showBrowser = true } }
+    }
+
+    /// A page's link: one to the machine itself asks; any other as ever.
+    private func handle(_ url: URL) -> OpenURLAction.Result {
+        guard LocalLink.port(url) != nil, session.currentWindow?.mm != nil else { return .systemAction }
+        session.openLink(url)
+        return .handled
+    }
+}

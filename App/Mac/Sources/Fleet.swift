@@ -428,9 +428,38 @@ final class Fleet: CopilotDesk {
         }
     }
 
+    /// The ports of agents' machines opened on this Mac (Board #452).
+    @ObservationIgnored private(set) lazy var localPorts = LocalPorts(log: { [weak self] in self?.log.add($0) })
+
+    /// An agent's link to its machine's localhost (Board #452): asked once,
+    /// then that port of `machine` opens on a port of this Mac's loopback,
+    /// and the default browser shows it.
+    func openLocalLink(_ url: URL, machine: String, session: String) {
+        guard let port = LocalLink.port(url) else { return }
+        let ask = NSAlert()
+        ask.messageText = LocalLink.question(port: port, machine: machine, device: "Mac")
+        ask.informativeText = LocalLink.detail
+        ask.addButton(withTitle: "Open")
+        ask.addButton(withTitle: "Cancel")
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            do {
+                guard let host = directHosts()[machine] else { throw LocalPorts.Failure(errorDescription: "\(machine) is not connected") }
+                NSWorkspace.shared.open(try await localPorts.open(url, port: port, machine: machine, session: session, host: host))
+            } catch {
+                log.add("Local port: \(machine):\(port): \(error.localizedDescription)")
+                let failed = NSAlert()
+                failed.messageText = "The link did not open"
+                failed.informativeText = LocalLink.error(error.localizedDescription, machine: machine)
+                failed.runModal()
+            }
+        }
+    }
+
     /// Every machine with its own connection (hub and network machines),
     /// by name: the Shared Files list asks each.
     func directHosts() -> [String: IrohHost] {
+
         var hosts = mmHosts
         if let hubHost, let hubName { hosts[hubName] = hubHost }
         return hosts

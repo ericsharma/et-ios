@@ -235,6 +235,9 @@ final class TerminalHost: NSObject {
     var onEditDictation: ((String) -> Void)?
     /// Any tap in the terminal.
     var onTap: (() -> Void)?
+    /// A tapped link that opens (http or https; Board #452): the session
+    /// decides where. Nil: in Safari.
+    var onOpenLink: ((URL) -> Void)?
     private let log: DebugLog
 
     /// The dictated text the Edit prompt offers, while it's showing.
@@ -387,8 +390,11 @@ extension TerminalHost: @preconcurrency TerminalViewDelegate {
     func scrolled(source: TerminalView, position: Double) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 
+    /// Only http and https, as on the Mac: a link in a terminal is any text
+    /// the agent or a program printed.
     func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        if let url = URL(string: link) { UIApplication.shared.open(url) }
+        guard let url = URL(string: link), LocalLink.opens(url) else { return }
+        if let onOpenLink { onOpenLink(url) } else { UIApplication.shared.open(url) }
     }
 
     func clipboardCopy(source: TerminalView, content: Data) {

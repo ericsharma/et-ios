@@ -8,12 +8,14 @@ import WebKit
 /// …) through a machine's etd, from anywhere. A web view per machine with
 /// its own cookies; its traffic goes through `LanProxy`.
 struct BrowserScreen: View {
+    let session: SessionController
     let done: () -> Void
     @State private var browser: LanBrowser
     @FocusState private var editing: Bool
     @Environment(\.scenePhase) private var scenePhase
 
     init(session: SessionController, done: @escaping () -> Void) {
+        self.session = session
         self.done = done
         _browser = State(initialValue: LanBrowser(hosts: { session.directHosts() }, waiting: { session.unconnectedMachines() },
                                                   log: { session.log.add($0) }))
@@ -66,7 +68,14 @@ struct BrowserScreen: View {
                 }
             }
         }
-        .task { await browser.load() }
+        .task {
+            // A port of an agent's machine, opened on this iPhone (Board #452).
+            if let page = session.browserPage {
+                session.browserPage = nil
+                browser.openLocal(page.url, machine: page.machine)
+            }
+            await browser.load()
+        }
         .onDisappear { browser.close() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { browser.wentToBackground() }
@@ -95,7 +104,7 @@ struct BrowserScreen: View {
     }
 
     @ViewBuilder private var content: some View {
-        if browser.machines.isEmpty {
+        if browser.machines.isEmpty, session.localPorts.open.isEmpty {
             ContentUnavailableView {
                 if browser.loading {
                     Label { Text("Asking the machines…") } icon: { ProgressView() }
@@ -127,6 +136,34 @@ struct BrowserScreen: View {
 
     private var pages: some View {
         List {
+            // Ports of agents' machines open on this iPhone (Board #452).
+            if !session.localPorts.open.isEmpty {
+                Section {
+                    ForEach(session.localPorts.open) { item in
+                        HStack {
+                            Button {
+                                editing = false
+                                browser.openLocal(LocalLink.onDevice(item.url, local: item.port) ?? item.url, machine: item.machine)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Port \(item.port) of \(item.machine)").foregroundStyle(.primary)
+                                    Text("\(item.session) · until \(item.until.formatted(date: .omitted, time: .shortened))")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Button("Close", role: .destructive) {
+                                Task { await session.localPorts.close(item, host: session.directHosts()[item.machine]) }
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                } header: {
+                    Text("Open on this iPhone")
+                } footer: {
+                    Text("Each closes when its session ends, or after an hour.")
+                }
+            }
             Section {
                 ForEach(browser.current?.pages ?? []) { page in
                     Button {
@@ -161,8 +198,11 @@ final class LanBrowser {
         var id: String { name }
     }
 
-    /// Machines with LAN pages, by name.
+    /// Machines with LAN pages, by name, and the one a local port was
+    /// opened on (Board #452).
     private(set) var machines: [Machine] = []
+    /// The machine of a port opened on this device: it stays in `machines`.
+    @ObservationIgnored private var localMachine: String?
     private(set) var unanswered: [String] = []
     /// Every machine of the network and what it said ("16 pages", "no
     /// pages", an error, "connecting…").
@@ -235,6 +275,9 @@ final class LanBrowser {
                 log("Browser: \(name): \(error.localizedDescription)")
             }
         }
+        if let local = localMachine, !found.contains(where: { $0.name == local }), let host = hosts()[local] {
+            found.append(Machine(name: local, host: host, pages: []))
+        }
         machines = found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         unanswered = failed.sorted()
         report = said.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }.map { ($0.key, $0.value) }
@@ -242,6 +285,28 @@ final class LanBrowser {
         if current == nil || !machines.contains(where: { $0.name == current?.name }), let first = machines.first {
             select(first)
         }
+    }
+
+    /// A port of `name` opened on this device (Board #452): that machine,
+    /// and the page at once. Its proxy sends `localhost` there through etd.
+    func openLocal(_ url: URL, machine name: String) {
+        guard let host = hosts()[name] else {
+            problem = "\(name) is not connected"
+            return
+        }
+        localMachine = name
+        let machine = machines.first { $0.name == name } ?? Machine(name: name, host: host, pages: [])
+        if !machines.contains(where: { $0.name == name }) { machines.append(machine) }
+        problem = nil
+        showingPages = false
+        address = url.absoluteString
+        if current?.name == name, webView != nil {
+            webView?.load(URLRequest(url: url))
+            return
+        }
+        close()
+        current = machine
+        Task { await start(machine, then: url) }
     }
 
     func select(_ machine: Machine) {

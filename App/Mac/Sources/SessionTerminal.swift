@@ -451,7 +451,13 @@ extension SessionTerminal: @preconcurrency TerminalViewDelegate {
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 
     func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        if let url = URL(string: link), ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+        guard let url = URL(string: link), LocalLink.opens(url) else { return }
+        // A link to the session's machine itself (Board #452): its port, here.
+        if LocalLink.port(url) != nil, let fleet {
+            fleet.openLocalLink(url, machine: ref.machine, session: ref.name)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func bell(source: TerminalView) {
