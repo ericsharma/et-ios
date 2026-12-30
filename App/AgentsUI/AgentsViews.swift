@@ -65,7 +65,7 @@ struct UsageBar: View {
 // MARK: - Page parts
 
 /// One look for every block of the Usage page.
-private extension View {
+extension View {
     func agentsCard() -> some View {
         padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -271,11 +271,14 @@ struct LoginRow: View {
 /// when it resets, the machines that did not answer, and what works where.
 struct UsagePage: View {
     let agents: Agents
+    /// The archive's tokens since a time (Board #451); nil: no Board here.
+    var tokens: ((UInt64) async throws -> TokenReport)?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 header
+                if let tokens { TokensBlock(tokens: tokens) }
                 if agents.machines.isEmpty {
                     if agents.refreshing {
                         ProgressView("Asking the machines…").frame(maxWidth: .infinity).padding(.top, 40)

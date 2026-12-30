@@ -768,6 +768,7 @@ struct DebugReview: View {
 struct DebugBoard: View {
     /// Kept: the app's body makes this view again at each change.
     @State private var board: BoardModel
+    @State private var agents: Agents?
     let cards: Bool
     let working: String?
     @State private var opening: AppRoute?
@@ -778,7 +779,12 @@ struct DebugBoard: View {
               let replies = try? JSONDecoder().decode([BoardReply].self, from: data) else { return nil }
         let board = BoardModel(host: { nil }, log: { _ in })
         board.canned = replies
+        if let at = arguments.firstIndex(of: "--board-usage"), arguments.indices.contains(at + 1),
+           let json = FileManager.default.contents(atPath: arguments[at + 1]) {
+            board.cannedUsage = try? TokenReport.decode(String(decoding: json, as: UTF8.self))
+        }
         _board = State(initialValue: board)
+        _agents = State(initialValue: arguments.contains("--board-tokens") ? Agents(hosts: { [:] }, log: { _ in }) : nil)
         cards = arguments.contains("--board-cards")
         working = arguments.firstIndex(of: "--board-working").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let open = arguments.firstIndex(of: "--board-open").flatMap { arguments.indices.contains($0 + 1) ? UInt32(arguments[$0 + 1]) : nil }
@@ -794,7 +800,8 @@ struct DebugBoard: View {
             }
             .task { await board.refresh() }
         } else {
-            BoardView(board: board, machines: { [] }, openSession: { _, _, _ in }, opening: $opening)
+            BoardView(board: board, agents: agents, machines: { [] }, openSession: { _, _, _ in }, opening: $opening)
+
                 .task {
                     guard let working else { return }
                     try? await Task.sleep(for: .seconds(1))

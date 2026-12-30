@@ -58,6 +58,7 @@
 		43BCC2173C7183DFD8818553 /* LiveViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2C03C97B345F81FA00FC681 /* LiveViews.swift */; };
 		44546852A16838D9010F6492 /* ETCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3EC677F4C4423E9C7AF25E72 /* ETCore */; };
 		45D6BA62083244C784927078 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAC2C774B86C691F339F5290 /* Views.swift */; };
+		4774AC4802441531CCBAF3A8 /* TokensBlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCE49F937711816C1C2D374D /* TokensBlock.swift */; };
 		47F9FA3B055E526E99C3DF25 /* SharedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 897E5EE0F90FB3B7D643E059 /* SharedFiles.swift */; };
 		4CF65DB10F288E2D0C2D525B /* Bars.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19174F7966F0E207A7456BC3 /* Bars.swift */; };
 		4DF3AA0D24902CEB937B800B /* BoardWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28A6CA23F275C4DF3AB4A33 /* BoardWindow.swift */; };
@@ -93,6 +94,7 @@
 		71DCD98736F4928BF2983F28 /* AppInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A3A124DA65B9FD17453340 /* AppInfo.swift */; };
 		751569816EB87509504961BD /* TerminalMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ED5E931E986978987DB5D06 /* TerminalMenu.swift */; };
 		762F760818D185632223C322 /* LogbookSendViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54E5B96C3B3539B1C7B53F03 /* LogbookSendViews.swift */; };
+		765856EA51710DE853D57301 /* TokensBlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCE49F937711816C1C2D374D /* TokensBlock.swift */; };
 		77ED11F2C14086DA337E9883 /* VoiceInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2420D4BA60D70DBDC8885A /* VoiceInput.swift */; };
 		791E79EFC8C8971FEE5123D4 /* Fleet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C2F45FF4381091649F20834 /* Fleet.swift */; };
 		79CF1DB0F8B652138E3EB3D2 /* AgentDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = D095842FDE5A3A7805139633 /* AgentDesk.swift */; };
@@ -289,6 +291,7 @@
 		AB367F7DC192EBCCA06508BC /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		AB4E99913D5A2D61FFCA4718 /* LogbookPlaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogbookPlaces.swift; sourceTree = "<group>"; };
 		AE9B37A18E142EAA3B014A7A /* Copilot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Copilot.swift; sourceTree = "<group>"; };
+		BCE49F937711816C1C2D374D /* TokensBlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokensBlock.swift; sourceTree = "<group>"; };
 		C0935A354818CF2C38D4C331 /* AgentActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentActivity.swift; sourceTree = "<group>"; };
 		C2C03C97B345F81FA00FC681 /* LiveViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveViews.swift; sourceTree = "<group>"; };
 		C423DF1A7824BFB0B4AB4556 /* ETMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ETMacApp.swift; sourceTree = "<group>"; };
@@ -430,6 +433,7 @@
 			children = (
 				2FB084C598E7F12E8BD77447 /* Agents.swift */,
 				7822CB1BC190CADBE6753CDF /* AgentsViews.swift */,
+				BCE49F937711816C1C2D374D /* TokensBlock.swift */,
 			);
 			path = AgentsUI;
 			sourceTree = "<group>";
@@ -868,6 +872,7 @@
 				23C9C987AD07A5813DC0F4FA /* StartSheet.swift in Sources */,
 				C375F5F60269033FDDB174D9 /* Summary.swift in Sources */,
 				751569816EB87509504961BD /* TerminalMenu.swift in Sources */,
+				765856EA51710DE853D57301 /* TokensBlock.swift in Sources */,
 				2632E0B0F15608C703CF48A7 /* UnsentMessage.swift in Sources */,
 				398C1472C9C50EAF8E44D5AA /* Updates.swift in Sources */,
 				B4FA6F62A73603F6E512022D /* Vocabulary.swift in Sources */,
@@ -959,6 +964,7 @@
 				EDD79B118FB55ED74F1AFA18 /* Summary.swift in Sources */,
 				B9EF4532C1A648569D5AD074 /* TerminalHost.swift in Sources */,
 				1A156558078125B68BDC0811 /* TerminalMenu.swift in Sources */,
+				4774AC4802441531CCBAF3A8 /* TokensBlock.swift in Sources */,
 				6CA17E2FE5AA55DC33193637 /* UnsentMessage.swift in Sources */,
 				45D6BA62083244C784927078 /* Views.swift in Sources */,
 				1E3AB077485BDADA599C5306 /* Vocabulary.swift in Sources */,

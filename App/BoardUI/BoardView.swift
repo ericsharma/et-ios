@@ -169,7 +169,7 @@ struct BoardView: View {
             .navigationDestination(for: BoardPage.self) { page in
                 switch page {
                 case .autopilot: AutopilotPage(board: board) { path.append($0) }
-                case .usage: if let agents { UsagePage(agents: agents) }
+                case .usage: if let agents { UsagePage(agents: agents) { since in try await board.usage(since: since, task: nil) } }
                 }
             }
             .toolbar {
@@ -230,6 +230,8 @@ struct BoardView: View {
             if CommandLine.arguments.contains("--board-autopilot") { path.append(BoardPage.autopilot) }
             // `--board-later [date]` (DebugBoard): Later's choices for the first task for you, or its date sheet.
             let args = CommandLine.arguments
+            // `--board-tokens` (DebugBoard): the Usage page with the tokens of `--board-usage <file>`.
+            if args.contains("--board-tokens") { path.append(BoardPage.usage) }
             if let at = args.firstIndex(of: "--board-later") {
                 try? await Task.sleep(for: .seconds(2))
                 let task = board.forYou.first
@@ -528,7 +530,19 @@ final class BoardModel {
     #if DEBUG
     /// Answers from a file instead of the Board (`DebugReview`).
     var canned: [BoardReply]?
+    /// `--board-usage <file>`: the archive's tokens from a file.
+    var cannedUsage: TokenReport?
     #endif
+
+    /// The tokens of the archive's transcripts (Board #451): the Board's
+    /// machine is the archive that the Logbook asks too.
+    func usage(since: UInt64, task: UInt32?) async throws -> TokenReport {
+        #if DEBUG
+        if canned != nil { return try cannedUsage ?? { throw BoardError(message: "No --board-usage file") }() }
+        #endif
+        guard let host = host() else { throw BoardError(message: "Not connected to the Board's machine yet") }
+        return try await host.logbookUsage(since: since, task: task)
+    }
 
     func ask(_ op: BoardOp) async throws -> BoardReply {
         #if DEBUG
@@ -905,6 +919,8 @@ private struct TaskPage: View {
     @State private var sending = false
     /// Later → A date… (Board #450).
     @State private var pickingDate = false
+    /// The tokens of its sessions (Board #451); nil: none, or not known.
+    @State private var spent: TokenReport?
 
     var body: some View {
         List {
@@ -915,6 +931,11 @@ private struct TaskPage: View {
                 Section {
                     Text(task.title).font(.headline).textSelection(.enabled)
                     Text(statusLine(task)).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                    if let spent, spent.replies > 0 {
+                        Label(TokenText.task(input: spent.total.input, cached: spent.total.cached, output: spent.total.output), systemImage: "gauge.with.dots.needle.33percent")
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                            .accessibilityHint("The tokens of its sessions task-\(id), from the Logbook's archive")
+                    }
                     if let until = task.waitsUntil {
                         HStack {
                             Label("Back \(Later.text(Date(timeIntervalSince1970: TimeInterval(until)), now: Date(), calendar: .current))",
@@ -1132,6 +1153,8 @@ private struct TaskPage: View {
             if let task = reply.task, task.status.state == "review" || task.status.closed, task.hasChanges {
                 changes = (try? await board.ask(.changes(id, since: nil)))?.changes
             }
+            // An archive up to etd 0.0.52 does not know it: no line.
+            spent = try? await board.usage(since: 0, task: id)
         } else if task == nil {
             board.error = "Couldn't load task #\(id)"
         }
