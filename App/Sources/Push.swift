@@ -2,9 +2,10 @@ import ETCore
 import UIKit
 import UserNotifications
 
-/// Push notifications (bells from trigkey's tmux, see nixos-config
-/// et-notify). The device token is written to the server over SSH by
-/// `SessionController`; there is no other backend.
+/// Push notifications: a machine with `ETD_NOTIFY_COMMAND` (the owner's
+/// et-notify, nixos-config) sends them to APNs with the owner's key, for
+/// the devices in ~/.config/et/devices, where `SessionController` writes
+/// this one's token through etd. No gateway yet (docs/PLAN-iroh.md §10.3).
 @MainActor @Observable
 final class Push: NSObject {
     static let shared = Push()

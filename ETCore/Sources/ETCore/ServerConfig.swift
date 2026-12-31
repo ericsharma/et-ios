@@ -1,6 +1,6 @@
 import Foundation
 
-/// A paired etd (SPEC.md §8), stored as JSON by the app.
+/// A paired etd (SPEC.md §7), stored as JSON by the app.
 public struct ServerConfig: Codable, Sendable, Hashable, Identifiable {
     public var id: UUID
     /// Shown in the UI. Empty means "use the host".

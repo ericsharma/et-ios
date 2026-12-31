@@ -495,7 +495,7 @@ final class SessionController {
     static func describe(_ error: Error, server: ServerConfig) -> String {
         switch error {
         case HostError.notPaired:
-            "This iPhone is not paired with \(server.host), or it was removed. Run `etd pair` on \(server.host)."
+            "This iPhone is not paired with \(server.host), or it was removed. Run `etd invite` on \(server.host)."
         case HostError.unreachable(let detail):
             "Can't reach \(server.host).\n\n(\(detail))"
         case HostError.closed(let detail), HostError.other(let detail):
@@ -694,7 +694,7 @@ final class SessionController {
         let id = UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
         let activityToken = LiveActivities.shared.token
         // JSON, then one shell word: a quote or backslash in the name stays text (plans/007).
-        let json = DeviceRecord.json(token: token, environment: Push.environment, bundle: "xyz.ericsharma.et",
+        let json = DeviceRecord.json(token: token, environment: Push.environment, bundle: Bundle.main.bundleIdentifier ?? "xyz.ericsharma.et",
                                      server: server.id.uuidString, name: UIDevice.current.name, activityToken: activityToken,
                                      endpointId: try? await IrohLink.shared.endpointId())
         let command = DeviceRecord.command(id: id, json: json)

@@ -46,6 +46,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Short git commit the build was made from (scripts/testflight).
         ETGitCommit: $(ET_GIT_COMMIT)
+        # The name in Home's "Hi … 👋"; empty: "Hi 👋" (Board #316).
+        ETGreetingName: $(ET_GREETING_NAME)
         # The Keychain group of the iroh key, shared with the extension.
         ETKeychainGroup: $(AppIdentifierPrefix)xyz.ericsharma.et
         UILaunchScreen: {}
@@ -55,12 +57,12 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSMicrophoneUsageDescription: E.T. uses the microphone when you tap the mic to dictate text for the terminal.
         NSSpeechRecognitionUsageDescription: E.T. turns your dictation into text on this device. Audio never leaves the device.
-        NSCameraUsageDescription: E.T. uses the camera to scan the QR code that `etd pair` shows.
+        NSCameraUsageDescription: E.T. uses the camera to scan the QR code that `etd invite` shows.
         NSLocalNetworkUsageDescription: E.T. connects to etd on your local network directly.
         # The Browser shows the home LAN's http:// pages (PLAN-lan L4).
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
-        # et://pair?t=… from `etd pair` (QR code in the Camera app).
+        # et://pair?t=… from `etd invite` (QR code in the Camera app).
         CFBundleURLTypes:
           - CFBundleURLName: xyz.ericsharma.et.pair
             CFBundleURLSchemes: [et]
@@ -86,6 +88,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: ET.entitlements
         CURRENT_PROJECT_VERSION: "1"
         ET_GIT_COMMIT: dev
+        # The owner's builds set it (scripts/asc.env, scripts/testflight).
+        ET_GREETING_NAME: ""
         MARKETING_VERSION: "0.1"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

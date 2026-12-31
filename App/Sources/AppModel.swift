@@ -142,7 +142,7 @@ final class AppModel {
             pendingPairing = PendingPairing(url: link, ticket: ticket)
         } catch {
             log.add("Bad pairing link: \(error)")
-            pairingStatus = "That isn't a valid pairing link. Run `etd pair` on the machine for a new one.\n\n(\(error))"
+            pairingStatus = "That isn't a valid pairing link. Run `etd invite` on the machine for a new one.\n\n(\(error))"
             pendingPairing = nil
         }
     }

@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// Scans for an `et://pair` QR code (from `etd pair`) and hands the link to
+/// Scans for an `et://pair` QR code (from `etd invite`) and hands the link to
 /// the model, which shows the confirm sheet. Shown as the start screen when
 /// no server is saved, and from + → Scan QR code.
 struct PairScannerView: View {
@@ -42,7 +42,7 @@ struct PairScannerView: View {
             }
         }
         .overlay(alignment: .top) {
-            Text(notPairing ? "That QR code isn't an E.T. pairing code." : "Run `etd pair` on the machine and point the camera at its QR code.")
+            Text(notPairing ? "That QR code isn't an E.T. pairing code." : "Run `etd invite` on the machine and point the camera at its QR code.")
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .padding(10)

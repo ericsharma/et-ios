@@ -14,4 +14,8 @@ Changes:
   by hand for v1.20.0.
 
 To update: copy `Sources/SwiftTerm` from the new tag and update the
-version strings in `SwiftTermBuildInfo.swift`.
+version strings in `SwiftTermBuildInfo.swift`. Then look for a public way
+to learn the final dictation text (an `open` `insertDictationResult(_:)`
+or a delegate call): with one, `ETTerminalView.installDictationHook` in
+`App/Sources/TerminalHost.swift` (an Objective-C runtime swizzle) goes.
+Upstream has none up to v1.99.7 (checked 2026-12-30, Board #316).

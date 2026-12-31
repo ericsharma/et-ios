@@ -42,7 +42,7 @@ struct PairingSheet: View {
                 LabeledContent("ID", value: String(pending.ticket.endpointId.prefix(8)))
                     .font(.body.monospaced())
             } footer: {
-                Text("Check that the ID matches the start of the one `etd pair` printed. After pairing, this iPhone can open sessions and run commands on \(pending.ticket.hostName).")
+                Text("Check that the ID matches the start of the one `etd invite` printed. After pairing, this iPhone can open sessions and run commands on \(pending.ticket.hostName).")
             }
             if let status = model.pairingStatus {
                 Section { Text(status).foregroundStyle(model.isPairing ? Color.secondary : Color.red) }
@@ -579,7 +579,7 @@ struct SessionView: View {
     }
 
     private var hello: some View {
-        Text("Hi Isabel 👋").fontWeight(.semibold).foregroundStyle(Theme.accent).lineLimit(1)
+        Text(AppInfo.greeting).fontWeight(.semibold).foregroundStyle(Theme.accent).lineLimit(1)
     }
 
     /// The agent's conversation as a page, or its terminal.

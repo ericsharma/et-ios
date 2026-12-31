@@ -2,7 +2,7 @@
 
 Oct 15, 2026 · [living version](https://claude.ai/code/artifact/c37eb59e-e071-412f-9695-b5aa07ba5200)
 
-E.T. puts the sessions of every machine you own on iPhone and iPad: each session fills the screen, an agent as a page to read or as its terminal, and nearly everything is one tap, one swipe, or one word away. It connects through etd (pair once with `etd pair`); there is no SSH and no tmux.
+E.T. puts the sessions of every machine you own on iPhone and iPad: each session fills the screen, an agent as a page to read or as its terminal, and nearly everything is one tap, one swipe, or one word away. It connects through etd (pair once with `etd invite`); there is no SSH and no tmux.
 
 ## Where things are
 
@@ -126,7 +126,7 @@ A terminal Pi stays the default; Claude Code, Codex and the other agents start i
 
 ## Notifications
 
-E.T. pings your phone when something needs you, even when the app is closed.
+E.T. pings your phone when something needs you, even when the app is closed. It needs a machine of your network that sends pushes (`ETD_NOTIFY_COMMAND`, with the APNs key of the app's team): the owner's builds have one. Other builds get no push yet, only the banners while E.T. is open.
 
 - **A long command finishes:** any shell command that ran 15 seconds or more.
 - **Claude is done or waiting:** the notification quotes the start of Claude's last message.

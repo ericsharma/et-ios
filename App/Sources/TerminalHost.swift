@@ -29,7 +29,7 @@ extension UIColor {
 /// in the pane turns on mouse reporting, for mouse drags. Two fingers:
 /// - up/down scrolls (local scrollback, or wheel events in a full-screen
 ///   program such as vim) and closes the keyboard;
-/// - left/right switches tmux windows;
+/// - left/right switches sessions;
 /// - apart/together makes the text bigger or smaller (plans/008), once the
 ///   fingers spread more than they move, so a scroll never zooms.
 final class ETTerminalView: TerminalView, UIGestureRecognizerDelegate {
@@ -86,7 +86,8 @@ final class ETTerminalView: TerminalView, UIGestureRecognizerDelegate {
     /// SwiftTerm's UITextInput methods aren't `open`, so the one call that
     /// carries the final dictation text, insertDictationResult:, is wrapped at
     /// runtime on this subclass: it calls SwiftTerm's implementation, then
-    /// reports the text.
+    /// reports the text. An update of SwiftTerm checks for a public hook to
+    /// use instead (Vendor/SwiftTerm/PATCHES.md, Board #316).
     private static let installDictationHook: Void = {
         typealias Original = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
         let sel = NSSelectorFromString("insertDictationResult:")

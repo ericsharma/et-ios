@@ -20,6 +20,13 @@ enum AppInfo {
         #endif
         return "\(name) \(version) (\(build)) · \(shortBuild)"
     }
+
+    /// Home's greeting: "Hi Isabel 👋" in the owner's builds
+    /// (`ET_GREETING_NAME`, set by scripts/asc.env), "Hi 👋" in any other.
+    static var greeting: String {
+        let name = (Bundle.main.infoDictionary?["ETGreetingName"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? "Hi 👋" : "Hi \(name) 👋"
+    }
 }
 
 /// The app's own folder in Application Support. Mac:

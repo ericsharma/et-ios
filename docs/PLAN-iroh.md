@@ -283,17 +283,18 @@ The app becomes public and open source. The public daemon is not useful without 
 
 Before the repository becomes public:
 
-- `scripts/asc.env` is in git. It holds your App Store Connect key ID, issuer ID, and team ID. These are not the private key (`.p8` is never committed), but move them out of git: read them from `~/.appstoreconnect/asc.env`, and commit an `asc.env.example`.
-- Search the full git history for other personal data (host names, LAN IPs, Tailscale IPs, `Isabel`). SPEC.md §1.1 and `App/Sources/Views.swift:318` have some. Publish a new repository with a squashed first commit if the history is not clean.
+- `scripts/asc.env` is in git. It holds your App Store Connect key ID, issuer ID, and team ID, and the greeting's name (`ET_GREETING_NAME`). These are not the private key (`.p8` is never committed; checked in the whole history for Board #316), but move them out of git: read them from `~/.appstoreconnect/asc.env`, and commit an `asc.env.example`.
+- Search the full git history for other personal data (host names, LAN IPs, Tailscale IPs, `Isabel`). SPEC.md's old §1.1 (before Board #316) and old versions of `App/Sources/Views.swift` have some. Publish a new repository with a squashed first commit if the history is not clean.
 - Change the bundle ID in `App/project.yml` to a placeholder that each builder sets, and keep yours in a local file.
 
 Release:
 
 - A public TestFlight link is the first step. It needs a Beta App Review.
-- App Store review: the volume button workaround in select mode (SPEC.md §5.4) is not App Store safe. Turn it off in the public build, or remove it.
+- App Store review: the volume button workaround in select mode (`VolumeButtons.swift`; GUIDE.md, Select mode) is not App Store safe. Turn it off in the public build, or remove it.
 - Mac mini, Grok, and Kokoro settings already read from the user's own machine (`summary.env`). They need no change.
-- Remove names that are only for you (for example "say hi to Isabel" in the header) from the public build, or make them a setting.
-- SSH stays for users who do not install `etd`.
+- Remove names that are only for you (for example "say hi to Isabel" in the header) from the public build, or make them a setting. Done (Board #316): `ET_GREETING_NAME`, set in `scripts/asc.env`; any other build says "Hi 👋".
+- ~~SSH stays for users who do not install `etd`.~~ SSH and tmux were removed (PLAN-ui-cleanup U9).
+- Pushes: until the gateway (§10.3) exists, README.md says that other people's builds get none.
 
 ### 10.6 Documents
 

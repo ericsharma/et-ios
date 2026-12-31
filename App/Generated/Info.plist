@@ -53,6 +53,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ETGitCommit</key>
 	<string>$(ET_GIT_COMMIT)</string>
+	<key>ETGreetingName</key>
+	<string>$(ET_GREETING_NAME)</string>
 	<key>ETKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)xyz.ericsharma.et</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
@@ -65,7 +67,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>E.T. uses the camera to scan the QR code that `etd pair` shows.</string>
+	<string>E.T. uses the camera to scan the QR code that `etd invite` shows.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>E.T. connects to etd on your local network directly.</string>
 	<key>NSMicrophoneUsageDescription</key>
