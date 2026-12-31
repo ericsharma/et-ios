@@ -107,6 +107,7 @@ import Testing
         #expect(agent.doing.map(\.id) == [7])
         #expect(agent.doing.map(\.title) == ["Fix the build"])
         #expect(reply.opened == ["hub/task-7": 1_766_650_003])
+        #expect(reply.read == ["": 1_766_640_000, "etd": 1_766_650_001])
     }
 
     /// Several questions on one task (Board #455): each with its choices,
@@ -165,6 +166,12 @@ import Testing
     @Test func openedOp() throws {
         let json = try JSONSerialization.jsonObject(with: Data(BoardOp.opened(["hub/a": 999_990]).json.utf8)) as? NSDictionary
         #expect(json == ["by": ["kind": "you"], "op": ["op": "opened", "sessions": ["hub/a": 999_990]]])
+    }
+
+    /// As etd's test reads it (`the_newest_read_position_of_any_device_counts`).
+    @Test func readOp() throws {
+        let json = try JSONSerialization.jsonObject(with: Data(BoardOp.read(["etd": 999_990, "": 999_980]).json.utf8)) as? NSDictionary
+        #expect(json == ["by": ["kind": "you"], "op": ["op": "read", "projects": ["etd": 999_990, "": 999_980]]])
     }
 
     @Test func autopilot() throws {

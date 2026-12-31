@@ -949,6 +949,9 @@ struct BoardReply: Decodable, Sendable {
     /// When the owner last had each session on a screen (Unix seconds); nil:
     /// etd is older than 0.0.52.
     var opened: [String: UInt64]? = nil
+    /// The owner's read position in each project, Unix seconds of the
+    /// Board's clock (Board #351); nil: an etd up to 0.0.53.
+    var read: [String: UInt64]? = nil
     // tasks
     var tasks: [BoardTask]?
     // task, changed
@@ -977,7 +980,7 @@ struct BoardReply: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case reply, error, agents, open, unread, tasks, task, messages, wake, machine, session, with, repos, changes, kind, data, later
-        case review, autopilot, on, machines, approvals, next, confirms, children, opened, model
+        case review, autopilot, on, machines, approvals, next, confirms, children, opened, model, read
         case nextWhy = "next_why"
         case forYou = "for_you"
     }
@@ -1038,6 +1041,10 @@ enum BoardOp: Sendable {
     /// One picture of task `id`'s delivery, by its hash (etd Board #449);
     /// answers `shot`. A Board up to etd 0.0.52 refuses it.
     case shot(UInt32, hash: String)
+    /// Read up to these times in these projects (`""`: no project), on every
+    /// device; at most `ReadPositions.most` (Board #351). A Board up to etd
+    /// 0.0.53 refuses it.
+    case read([String: UInt64])
 
     var json: String {
         let op: [String: Any]
@@ -1083,6 +1090,7 @@ enum BoardOp: Sendable {
         case .changes(let id, let since): op = ["op": "changes", "id": id, "since": since ?? ""]
         case .opened(let sessions): op = ["op": "opened", "sessions": sessions]
         case .shot(let id, let hash): op = ["op": "shot", "id": id, "hash": hash]
+        case .read(let projects): op = ["op": "read", "projects": projects]
         }
         let ask: [String: Any] = ["by": ["kind": "you"], "op": op]
         let data = (try? JSONSerialization.data(withJSONObject: ask)) ?? Data()
