@@ -103,10 +103,21 @@ cp -R ".build-mac/release-dd/Build/Products/Release/E.T..app" "$APP"
 
 # The etd in the app: the pin's commit and version.
 env -u ET_ETD_OVERRIDE scripts/etd-pin --release --no-build --app "$APP"
+# Sparkle's helpers come ad-hoc signed in its package, and Xcode signs only
+# the framework around them, so notarization refused every build with
+# Sparkle (no Developer ID, no secure timestamp). Sign them inside out, then
+# the framework, then the app again with its entitlements.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+SPARKLE_PARTS=("$SPARKLE/Versions/B/XPCServices/Installer.xpc" "$SPARKLE/Versions/B/XPCServices/Downloader.xpc"
+  "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE")
+for part in "${SPARKLE_PARTS[@]}" "$APP"; do
+  codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=entitlements "$part"
+done
 echo "Checking signatures…"
-for bin in "$APP/Contents/MacOS/etd" "$APP/Contents/MacOS/etd-ssh" "$APP"; do
+for bin in "$APP/Contents/MacOS/etd" "$APP/Contents/MacOS/etd-ssh" "${SPARKLE_PARTS[@]}" "$APP"; do
   codesign --verify --strict --verbose=1 "$bin"
-  INFO=$(codesign -dv "$bin" 2>&1)
+  INFO=$(codesign -dv --verbose=2 "$bin" 2>&1)
+  case "$INFO" in *"Authority=Developer ID Application"*"Timestamp="*) ;; *) echo "Not Developer ID with a secure timestamp: $bin" >&2; exit 1 ;; esac
   case "$INFO" in *"(runtime)"*) ;; *) echo "No hardened runtime: $bin" >&2; exit 1 ;; esac
 done
 codesign --verify --deep --strict "$APP"
