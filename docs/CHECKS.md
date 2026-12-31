@@ -8,10 +8,17 @@ test, and a test never stands in for a UI run.
 ```sh
 scripts/check swift-tests          # one
 scripts/check ios-build macos-build # several, each recorded on its own
-scripts/check all                  # all seven, in the order below
+scripts/check all                  # all seven, their output in the order below
 scripts/check swift-tests -- --filter LiveTests  # focused: recorded as "swift-tests (focused)"
 scripts/check list                 # the names and their scope
 ```
+
+Several names: those that need no Xcode lock (`swift-tests`,
+`macos-onboarding`) start at once, beside the others, which take the lock in
+turn (Board #466). Each one's output is still one block, in the order asked:
+live when every block before it is out, else whole once it ends. The checkout
+stays held until the last one ends, and the last line says how long all of
+them took.
 
 Which names a change needs, by its files: [`.etd/checks.json`](../.etd/checks.json),
 which the owner's review reads as the required checks (etd after 0.0.52;
@@ -39,7 +46,7 @@ real login item or service. Releases stay `scripts/mac-release` and
  the apps | rustup with the toolchain `Vendor/etd/scripts/build-ios.sh` names, cargo, Xcode | yes | 10–25 min cold |
 | `ios-build` | E.T. for iPhone and iPad, its share extension and widget, built for the iOS Simulator (Debug, unsigned) | install, launch, a device build | Xcode with the iOS Simulator SDK, EtLink built, App/Generated | yes | 1 min built, 8 min cold |
 | `macos-build` | E.T. for Mac (Debug, ad-hoc signed `-`), with etd and etd-ssh built by cargo from Vendor/etd and bundled; prints the bundled etd's version and revision | launch, Release, Developer ID | Xcode, cargo, EtLink built, App/Generated | yes | 1 min built, 10 min cold |
-| `macos-onboarding` | `scripts/mac-onboarding-test`: onboarding without the UI against temporary etds (hub, join, pair, ExecOn, takeover, Logbook, an older etd's update, the login item's restart between two builds of one version); before and after, that no launchd job, LaunchAgent, process or folder of a run is left | the app's UI, the real login item | mm, with the Mac's node answering at `/tmp/manymux-<uid>/manymux.sock`; cargo; Swift; python3; EtLink built | no | 3–7 min (a second etd build, under another revision, the first time) |
+| `macos-onboarding` | `scripts/mac-onboarding-test`: onboarding without the UI against temporary etds (hub, join, pair, ExecOn, takeover, Logbook, an older etd's update, the login item's restart between two builds of one version); before and after, that no launchd job, LaunchAgent, process or folder of a run is left | the app's UI, the real login item | mm, with the Mac's node answering at `/tmp/manymux-<uid>/manymux.sock`; cargo; Swift; python3; EtLink built | no | 3–7 min (the first time, two etd builds in target folders of its own: the pin's and another revision's) |
 | `ui-smoke` | E.T. launched for real, each part on its own line: **ios-simulator** (a simulator device made for the run, then deleted: cold launch to the pairing screen, still running after 10 s, quit and launched again, no crash, screenshots) and **macos-app** (the Debug build with its own empty home: the onboarding Join screen drawn, no setup step run, nothing saved, a snapshot) | **device**: never a physical iPhone or iPad (that needs signing); the owner tries builds there | Xcode, an iOS Simulator runtime with an iPhone, python3, EtLink built, App/Generated | yes | 2 min after the builds |
 
 `ui-smoke` builds what it launches (incrementally, in `.build-ios-sim` and

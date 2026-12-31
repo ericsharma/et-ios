@@ -2,7 +2,8 @@
 # E.T.'s named checks (Board #398, docs/CHECKS.md). Each name is one stable
 # `etd check --name`, so the owner's review finds the same names on every
 # commit, and a build never stands in for a test or a UI run:
-#   scripts/check <name>…        runs them in order; each is recorded by etd check
+#   scripts/check <name>…        runs them; each is recorded by etd check, and
+#                                its output is one block, in the order asked
 #   scripts/check all            all of them
 #   scripts/check <name> -- <arg>…  a focused run (e.g. swift-tests -- --filter
 #                                LiveTests), recorded as "<name> (focused)",
@@ -10,6 +11,7 @@
 #   scripts/check list           the names, what each covers and needs
 # A name that uses Xcode waits for this machine's Xcode lock first
 # (scripts/xcode-lock), then holds the checkout (scripts/hold-checkout).
+# Several: those that need no Xcode run beside the others (Board #466).
 # Exit, as etd's scripts/check.sh: 0 passed; 3 not run (prerequisites
 # missing, each printed); 4 the checkout changed during the run (run it
 # again); else the check's own code. Several names: the first failure, else
@@ -119,17 +121,63 @@ if [ $# = 1 ] || [ "${2:-}" = -- ]; then
   exec "$ROOT/scripts/check" --run "$name" "$@"
 fi
 
-# Several: each on its own, recorded under its own name.
+# Several: each on its own, recorded under its own name. Those that need no
+# Xcode (swift-tests, macos-onboarding) start at once, beside the others,
+# which take the Xcode lock in turn (Board #466). Each one's output is one
+# block, in the order asked: live when every block before it is out, else
+# whole once it ends.
 for name in "$@"; do known "$name" || { echo "scripts/check: no check \"$name\"" >&2; usage; }; done
+# Until the last one ends, not only the first that held it.
+. "$ROOT/scripts/hold-checkout"
+OUT=$(mktemp -d "${TMPDIR:-/tmp}/check-several.XXXX")
+trap 'release_checkout; rm -rf "$OUT"' EXIT
+names=("$@")
+began=$(date +%s)
+shown=0
+one() { # <i> [live]: the i-th name's output in $OUT/<i>, its exit code in $OUT/<i>.code
+  local code=0
+  if [ -n "${2:-}" ]; then
+    touch "$OUT/$1.live"
+    "$ROOT/scripts/check" "${names[$1]}" 2>&1 | tee "$OUT/$1" || code=$?
+  else
+    "$ROOT/scripts/check" "${names[$1]}" > "$OUT/$1" 2>&1 || code=$?
+  fi
+  echo "$code" > "$OUT/$1.code"
+}
+show() { # the blocks that ended, in order, up to the first that has not
+  while [ "$shown" -lt "${#names[@]}" ] && [ -e "$OUT/$shown.code" ]; do
+    [ -e "$OUT/$shown.live" ] || cat "$OUT/$shown"
+    shown=$((shown + 1))
+  done
+}
+i=0
+while [ $i -lt ${#names[@]} ]; do
+  case "$XCODE" in *" ${names[$i]} "*) ;; *) one $i & ;; esac
+  i=$((i + 1))
+done
+i=0
+while [ $i -lt ${#names[@]} ]; do
+  case "$XCODE" in
+    *" ${names[$i]} "*)
+      show
+      if [ "$shown" = $i ]; then one $i live; else one $i; fi
+      ;;
+  esac
+  i=$((i + 1))
+done
+wait
+show
 results=()
 final=0
-for name in "$@"; do
-  code=0
-  "$ROOT/scripts/check" "$name" || code=$?
+i=0
+while [ $i -lt ${#names[@]} ]; do
+  code=$(cat "$OUT/$i.code")
   case $code in 0) r=PASS ;; 3) r="NOT RUN" ;; 4) r="CHECKOUT CHANGED" ;; *) r="FAIL ($code)" ;; esac
-  results+=("$(printf '%-18s %s' "$name" "$r")")
-  if [ $code != 0 ] && { [ $final = 0 ] || [ $final = 3 ]; }; then final=$code; fi
+  results+=("$(printf '%-18s %s' "${names[$i]}" "$r")")
+  if [ "$code" != 0 ] && { [ $final = 0 ] || [ $final = 3 ]; }; then final=$code; fi
+  i=$((i + 1))
 done
 echo
 printf '%s\n' "${results[@]}"
+echo "$(( $(date +%s) - began ))s in all"
 exit $final

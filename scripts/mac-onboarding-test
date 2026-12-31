@@ -30,7 +30,11 @@ fi
 AGENTS="$HOME/Library/LaunchAgents"
 agents_before=$(ls "$AGENTS" 2>/dev/null || true)
 
-ETD_BIN=$(scripts/build-etd-mac.sh)
+# Its own target folder too (Board #466): the app's build phase builds etd in
+# Vendor/etd/target in Xcode's environment, and cargo built ring, rustls and
+# etd again (2–3 min) whenever the other one had built there last; beside
+# scripts/check's Xcode checks it also held that folder's lock.
+ETD_BIN=$(CARGO_TARGET_DIR="$PWD/Vendor/etd/target/onboarding" scripts/build-etd-mac.sh)
 # Section 13 (Board #401): the same etd under another revision, as two
 # commits of one version are. Its own target folder keeps both builds.
 OTHER_REV_ETD_BIN=$(ETD_REVISION=1111111111111111111111111111111111111111 \
