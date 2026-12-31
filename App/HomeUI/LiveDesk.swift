@@ -16,8 +16,9 @@ final class LiveDesk {
     /// This device's commands, by instance.
     private(set) var outboxes: [String: LiveOutbox] = [:]
     /// A model, a level or a fork this device asked for, by instance, until
-    /// Pi's word (plans/012). The page shows what Pi reports, never this.
-    private(set) var settings: [String: LiveSetting] = [:]
+    /// Pi's word (plans/012, Board #395). The page shows what Pi reports,
+    /// never this.
+    private(set) var settings = LiveSettings()
     /// Managed starts and resumes under way, by machine.
     private(set) var starting: Set<String> = []
 
@@ -30,10 +31,8 @@ final class LiveDesk {
     /// Where each instance runs, "machine/session": its questions stay
     /// there for a minute after it ended.
     @ObservationIgnored private var places: [String: String] = [:]
-    /// The command id of each setting in `settings`, and the conversation
-    /// it was asked in.
-    @ObservationIgnored private var settingIDs: [String: String] = [:]
-    @ObservationIgnored private var settingFrom: [String: String] = [:]
+    /// `change` calls that wait for Pi's word, by command id.
+    @ObservationIgnored private var waiting: [String: CheckedContinuation<LiveSetting, Never>] = [:]
 
     init(logbook: Logbook, log: @escaping @MainActor (String) -> Void) {
         self.logbook = logbook
@@ -174,19 +173,14 @@ final class LiveDesk {
             box.follow(snapshot)
             if outboxes[instance] != box { outboxes[instance] = box }
         }
-        if var setting = settings[instance], let id = settingIDs[instance] {
-            settle(&setting, snapshot, id: id)
-            if settings[instance] != setting { settings[instance] = setting }
-        }
+        if let settled = settings.follow(snapshot) { wake(settled.id, settled.setting) }
     }
 
     /// The instance is gone: its questions are stale, and its commands that
     /// had no last word are not known.
     private func over(_ instance: String, why: String) {
         snapshots[instance] = nil
-        settings[instance] = nil
-        settingIDs[instance] = nil
-        settingFrom[instance] = nil
+        if let lost = settings.over(instance) { wake(lost.id, lost.setting) }
         feeds[instance]?.close()
         feeds[instance] = nil
         if let cards = asks[instance] {
@@ -229,40 +223,42 @@ final class LiveDesk {
 
     /// A model, a level or a fork, while it is idle. What the page shows
     /// changes only with Pi's word in the feed; this keeps what was asked
-    /// until then, and why nothing changed.
+    /// until then, and why nothing changed. Returns with Pi's word: done,
+    /// refused, or uncertain when the session ended or no word came in
+    /// `settingWait` (Board #395). One at a time in a session.
     func change(_ kind: LiveSetting.Kind, of session: Live.Session, on machine: String) async -> LiveSetting {
         let order: Live.Order = switch kind {
         case .model(let id): .setModel(id)
         case .thinking(let level): .setThinking(level)
         case .fork(let entry): .fork(entry: entry)
         }
-        let id = UUID().uuidString
-        settingIDs[session.instance] = id
-        settingFrom[session.instance] = session.sessionId
-        settings[session.instance] = LiveSetting(kind: kind)
+        let id = UUID().uuidString, instance = session.instance
+        guard settings.ask(kind, in: session, id: id) != nil else {
+            return LiveSetting(kind: kind, status: .refused("Pi has not answered the last change yet. Nothing was sent: try again once it has."))
+        }
         let sent = await send(order, to: session, on: machine, id: id, listed: false)
-        guard settingIDs[session.instance] == id, var setting = settings[session.instance] else { return LiveSetting(kind: kind, status: .done) }
-        setting.take(sent)
-        if let now = snapshots[session.instance] { settle(&setting, now, id: id) }
-        settings[session.instance] = setting
-        return setting
+        let setting = settings.answered(sent, id: id, kind: kind, instance: instance, now: snapshots[instance])
+        guard setting.status == .asking else { return setting }
+        // Pi's word comes in the feed (`take`), or the session ends (`over`).
+        let giveUp = Task { [weak self] in
+            try? await Task.sleep(for: Self.settingWait)
+            guard !Task.isCancelled, let self,
+                  let lost = self.settings.timedOut(id, instance: instance, why: "no word from Pi in 30 s") else { return }
+            self.wake(id, lost)
+        }
+        defer { giveUp.cancel() }
+        return await withCheckedContinuation { waiting[id] = $0 }
     }
 
-    /// Pi's word on a setting: its command, or, for a fork, the new
-    /// conversation that it went on in.
-    private func settle(_ setting: inout LiveSetting, _ snapshot: Live.Snapshot, id: String) {
-        setting.follow(snapshot.commands.first { $0.id == id })
-        if setting.status == .asking, case .fork = setting.kind,
-           let from = settingFrom[snapshot.session.instance], snapshot.session.sessionId != from {
-            setting.status = .done
-        }
+    private static let settingWait: Duration = .seconds(30)
+
+    private func wake(_ id: String, _ setting: LiveSetting) {
+        waiting.removeValue(forKey: id)?.resume(returning: setting)
     }
 
     /// The note of a setting goes once it has been read.
     func forgetSetting(of session: Live.Session) {
-        settings[session.instance] = nil
-        settingIDs[session.instance] = nil
-        settingFrom[session.instance] = nil
+        settings.forget(session.instance)
     }
 
     /// Starts a managed Pi in `folder`, or resumes the ended conversation

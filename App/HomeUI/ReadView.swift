@@ -114,17 +114,17 @@ struct ReadView<Host: PageHost>: View {
     }
 
     /// Goes on in a copy of the conversation once Pi says it did; then the
-    /// message is in the field, to change and send by hand. Nothing else.
+    /// message is in the field, to change and send by hand. Nothing else:
+    /// refused or uncertain, the field keeps what it has (Board #395).
     private func fork(_ preview: Live.ForkPreview) async {
         guard let row, let session = host.liveSession else { return }
         let desk = host.desk, page = host.page, live = desk.feed.live
-        var setting = await live.change(.fork(entry: preview.entry), of: session, on: row.machine)
-        // Sent, not done yet: Pi's word comes in the feed.
-        for _ in 0..<30 where setting.status == .asking {
-            try? await Task.sleep(for: .seconds(1))
-            setting = live.setting(machine: row.machine, name: row.name) ?? setting
+        let setting = await live.change(.fork(entry: preview.entry), of: session, on: row.machine)
+        guard setting.status == .done else {
+            // The bar under the page says why while it has the setting.
+            if live.setting(machine: row.machine, name: row.name) != setting, let note = setting.note { desk.flash(note) }
+            return
         }
-        guard setting.status == .done else { return }
         live.forgetSetting(of: session)
         // The page goes to the fork first, so the field is for it.
         await live.reload(row.machine)

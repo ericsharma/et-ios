@@ -12,18 +12,14 @@ struct Desk {
     var snapshot: Live.Snapshot?
     var asks: [LiveAsk] = []
     var outbox = LiveOutbox()
-    var setting: LiveSetting?
-    var settingID: String?
+    var settings = LiveSettings()
 
     mutating func take(_ record: LiveUpdate) {
         let update = Live.Update(record)
         snapshot = update.snapshot
         asks = update.snapshot.asks(after: asks, closed: update.closed)
         outbox.follow(update.snapshot)
-        if var setting, let settingID {
-            setting.follow(update.snapshot.commands.first { $0.id == settingID })
-            self.setting = setting
-        }
+        _ = settings.follow(update.snapshot)
     }
 }
 
@@ -85,20 +81,31 @@ struct Desk {
     }
 
     /// A fork this device asked for shows as asked until Pi's word comes in
-    /// the feed (its command, by id).
+    /// the feed: its command, by id, done, and the new conversation that
+    /// names the one it was asked in and its entry (Board #395).
     @Test func aForkWaitsForPisWord() throws {
         var desk = Desk()
         desk.take(LiveUpdate(snapshot: try Self.record(), closed: [], fresh: true))
-        desk.setting = LiveSetting(kind: .fork(entry: "b1c2d3e4"))
-        desk.settingID = "f1"
-        desk.setting?.take(.answered(Self.command("f1", "fork", "started")))
-        #expect(desk.setting?.status == .asking)
-        #expect(desk.setting?.note == "Asking Pi to fork…")
+        let session = try #require(desk.snapshot?.session)
+        _ = desk.settings.ask(.fork(entry: "b1c2d3e4"), in: session, id: "f1")
+        let asked = desk.settings.answered(.answered(Self.command("f1", "fork", "started")), id: "f1", kind: .fork(entry: "b1c2d3e4"),
+                                           instance: session.instance, now: desk.snapshot)
+        #expect(asked.status == .asking)
+        #expect(asked.note == "Asking Pi to fork…")
         // Another device's command in the feed changes nothing here.
         desk.take(LiveUpdate(snapshot: try Self.record { $0.commands = [Self.command("x9", "fork", "done")] }, closed: [], fresh: false))
-        #expect(desk.setting?.status == .asking)
+        #expect(desk.settings[session.instance]?.status == .asking)
+        // Done, in the same conversation: not yet.
         desk.take(LiveUpdate(snapshot: try Self.record { $0.commands = [Self.command("f1", "fork", "done")] }, closed: [], fresh: false))
-        #expect(desk.setting?.status == .done)
+        #expect(desk.settings[session.instance]?.status == .asking)
+        // The new conversation, with that one and the entry as its source.
+        desk.take(LiveUpdate(snapshot: try Self.record {
+            $0.session.generation += 1
+            $0.session.sessionId = "forked-1"
+            $0.source = Live.Source(sessionId: session.sessionId, entry: "b1c2d3e4")
+            $0.commands = [Self.command("f1", "fork", "done")]
+        }, closed: [], fresh: true))
+        #expect(desk.settings[session.instance]?.status == .done)
 
         var refused = LiveSetting(kind: .fork(entry: nil))
         refused.take(.answered(Self.command("f2", "fork", "refused", why: "busy")))

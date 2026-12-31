@@ -217,7 +217,8 @@ struct ForkSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                // Sent: Cancel would stop nothing (Board #395).
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(forking) }
                 if case .ready(let preview) = plan {
                     ToolbarItem(placement: .confirmationAction) {
                         if forking {
@@ -236,6 +237,7 @@ struct ForkSheet: View {
                 }
             }
         }
+        .interactiveDismissDisabled(forking)
         #if os(macOS)
         .frame(width: 460, height: 480)
         #endif

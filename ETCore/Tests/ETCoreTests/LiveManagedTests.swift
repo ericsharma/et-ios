@@ -161,7 +161,7 @@ import Testing
         setting.take(.answered(Live.Command(id: "c1", kind: "set_model", state: "sent")))
         #expect(setting.status == .asking)
         #expect(setting.note?.contains("Asking Pi") == true)
-        setting.follow(Live.Command(id: "c1", kind: "set_model", state: "done"))
+        setting.follow(managed(commands: [Live.Command(id: "c1", kind: "set_model", state: "done")]), id: "c1")
         #expect(setting.status == .done)
         #expect(setting.note == nil)
     }
@@ -238,13 +238,148 @@ import Testing
     }
 
     @Test func aCancelledForkLeavesTheSource() {
-        var setting = LiveSetting(kind: .fork(entry: "e2"))
-        setting.take(.answered(Live.Command(id: "c1", kind: "fork", state: "refused", why: "cancelled")))
-        #expect(setting.status == .refused("Pi cancelled it. Nothing changed."))
-        // Same conversation: no fork happened.
-        #expect(!managed().forked(after: Live.Command(id: "c1", kind: "fork", state: "refused"), from: "s1"))
-        // Done, and Pi went on in another conversation.
-        #expect(managed(sessionId: "s2").forked(after: Live.Command(id: "c1", kind: "fork", state: "done"), from: "s1"))
+        var (settings, session) = forking()
+        let cancelled = settings.answered(.answered(fork("refused", why: "cancelled")), id: "f1", kind: .fork(entry: "e2"),
+                                          instance: session.instance, now: managed())
+        #expect(cancelled.status == .refused("Pi cancelled it. Nothing changed."))
+        // A new conversation after that is not this fork.
+        #expect(settings.follow(forked()) == nil)
+        #expect(settings[session.instance]?.status == cancelled.status)
+    }
+
+    // MARK: - A fork's word (Board #395)
+
+    /// This device's fork command `f1`, as etd says how it stands.
+    private func fork(_ state: String, id: String = "f1", why: String? = nil) -> Live.Command {
+        Live.Command(id: id, by: "phone", kind: "fork", state: state, why: why)
+    }
+
+    /// The conversation after a fork: `commands` as etd lists them, `source`
+    /// as the new one names it.
+    private func forked(_ commands: [Live.Command]? = nil, sessionId: String = "s2",
+                        source: Live.Source? = Live.Source(sessionId: "s1", entry: "e2", leaf: "l9")) -> Live.Snapshot {
+        var snapshot = managed(sessionId: sessionId, commands: commands ?? [fork("done")])
+        snapshot.source = source
+        return snapshot
+    }
+
+    /// A fork before "Now the tests" (e2) of s1, asked as `f1`.
+    private func forking(_ entry: String? = "e2") -> (LiveSettings, Live.Session) {
+        var settings = LiveSettings()
+        let session = managed().session
+        #expect(settings.ask(.fork(entry: entry), in: session, id: "f1") == LiveSetting(kind: .fork(entry: entry), from: "s1"))
+        return (settings, session)
+    }
+
+    @Test func aForkIsDoneInItsOwnNewConversationOnce() {
+        var (settings, session) = forking()
+        // etd says done: the new conversation is not in the feed yet.
+        let answer = settings.answered(.answered(fork("done")), id: "f1", kind: .fork(entry: "e2"), instance: session.instance,
+                                       now: managed(commands: [fork("done")]))
+        #expect(answer.status == .asking)
+        #expect(settings.follow(managed(commands: [fork("done")])) == nil, "the same conversation")
+        // The new one names s1 and e2 as its source: done, and only once.
+        let done = settings.follow(forked())
+        #expect(done?.id == "f1" && done?.setting.status == .done)
+        #expect(settings.follow(forked()) == nil)
+        #expect(settings[session.instance]?.status == .done)
+        #expect(settings[session.instance]?.note == nil)
+    }
+
+    @Test func aForkOfTheWholeConversation() {
+        var (settings, _) = forking(nil)
+        #expect(settings.follow(forked(source: Live.Source(sessionId: "s1", entry: "e2"))) == nil, "another entry")
+        #expect(settings.follow(forked(source: Live.Source(sessionId: "s1", entry: nil)))?.setting.status == .done)
+    }
+
+    @Test func aLateOrReorderedAnswerChangesNoWordOfPi() {
+        // The feed first, then etd's answer, late: still done.
+        var (settings, session) = forking()
+        #expect(settings.follow(forked())?.setting.status == .done)
+        for late in [Live.Sent.answered(fork("sent")), .uncertain("No answer"), .failed(.link("not connected"))] {
+            #expect(settings.answered(late, id: "f1", kind: .fork(entry: "e2"), instance: session.instance, now: nil).status == .done)
+        }
+        // The feed's "started" after a gap, then "done" with the new conversation.
+        var (reordered, _) = forking()
+        #expect(reordered.follow(forked([fork("started")], sessionId: "s1", source: nil)) == nil)
+        #expect(reordered.follow(forked())?.setting.status == .done)
+        // No answer, then the proof: uncertain stays, the page shows what Pi reports.
+        var (lost, other) = forking()
+        let uncertain = lost.answered(.uncertain("No answer"), id: "f1", kind: .fork(entry: "e2"), instance: other.instance, now: nil)
+        guard case .uncertain = uncertain.status else { Issue.record("\(uncertain.status)"); return }
+        #expect(lost.follow(forked()) == nil)
+    }
+
+    @Test func anotherDevicesForkIsNotThisOne() {
+        var (settings, session) = forking()
+        _ = settings.answered(.answered(fork("sent")), id: "f1", kind: .fork(entry: "e2"), instance: session.instance, now: managed())
+        // The iPad forked from the same message: a new conversation with that
+        // source, and the iPad's command.
+        let iPad = Live.Command(id: "x9", by: "ipad", kind: "fork", state: "done")
+        #expect(settings.follow(forked([iPad])) == nil)
+        #expect(settings[session.instance]?.status == .asking)
+        // This one was for the conversation before: etd refuses it.
+        guard case .refused = settings.follow(forked([iPad, fork("refused", why: "stale")]))?.setting.status else {
+            Issue.record("not refused: \(String(describing: settings[session.instance]))")
+            return
+        }
+        // Done for this command while the iPad's fork is what the feed shows
+        // (another entry): no proof of this one.
+        var (both, _) = forking()
+        #expect(both.follow(forked([iPad, fork("done")], sessionId: "s3", source: Live.Source(sessionId: "s1", entry: "e1"))) == nil)
+        #expect(both.follow(forked([fork("done")], sessionId: "s4", source: Live.Source(sessionId: "s3", entry: "e2"))) == nil,
+                "a fork of another conversation")
+    }
+
+    @Test func aRefusedForkMovesNothing() {
+        var (settings, session) = forking()
+        let busy = settings.answered(.answered(fork("refused", why: "busy")), id: "f1", kind: .fork(entry: "e2"),
+                                     instance: session.instance, now: managed())
+        guard case .refused = busy.status else { Issue.record("\(busy.status)"); return }
+        var (unsent, other) = forking()
+        let failed = unsent.answered(.failed(.link("trigkey is not connected")), id: "f1", kind: .fork(entry: "e2"),
+                                     instance: other.instance, now: nil)
+        #expect(failed.status == .refused("trigkey is not connected"))
+    }
+
+    /// Board #395's report: the session ends while the command is on its
+    /// way. That is uncertain, never done.
+    @Test func aSessionThatEndsDuringAForkIsUncertain() {
+        var (settings, session) = forking()
+        let ended = settings.over(session.instance)
+        #expect(ended?.id == "f1")
+        #expect(ended?.setting.note == "Nobody can say if Pi got it (the agent ended before Pi's word). The page shows what Pi reports.")
+        // etd's answer comes after that: uncertain, also when it says done.
+        let answer = settings.answered(.answered(fork("done")), id: "f1", kind: .fork(entry: "e2"), instance: session.instance,
+                                       now: nil)
+        guard case .uncertain = answer.status else { Issue.record("\(answer.status)"); return }
+        #expect(settings[session.instance] == nil)
+        // It ended after Pi's word: nothing to wake.
+        var (done, other) = forking()
+        _ = done.follow(forked())
+        #expect(done.over(other.instance) == nil)
+    }
+
+    @Test func noWordInTimeIsUncertainOnce() {
+        var (settings, session) = forking()
+        let lost = settings.timedOut("f1", instance: session.instance, why: "no word from Pi in 30 s")
+        #expect(lost?.note == "Nobody can say if Pi got it (no word from Pi in 30 s). The page shows what Pi reports.")
+        #expect(settings.timedOut("f1", instance: session.instance, why: "again") == nil)
+        #expect(settings.follow(forked()) == nil, "the page shows what Pi reports")
+        // Another command's give-up changes nothing.
+        var (other, s) = forking()
+        #expect(other.timedOut("f0", instance: s.instance, why: "x") == nil)
+    }
+
+    @Test func oneSettingAtATime() {
+        var (settings, session) = forking()
+        // A second tap while Pi has not answered: nothing is asked.
+        #expect(settings.ask(.fork(entry: "e2"), in: session, id: "f2") == nil)
+        #expect(settings.ask(.model(Self.gpt.id), in: session, id: "m1") == nil)
+        _ = settings.follow(forked())
+        #expect(settings.ask(.model(Self.gpt.id), in: forked().session, id: "m1") == LiveSetting(kind: .model(Self.gpt.id), from: "s2"))
+        settings.forget(session.instance)
+        #expect(settings[session.instance] == nil)
     }
 
     @Test func bothDirectionsOfAFork() {

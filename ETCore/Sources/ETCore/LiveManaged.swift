@@ -359,12 +359,6 @@ extension Live.Snapshot {
         return .ready(Live.ForkPreview(entry: message.entry, draft: message.text, inherited: Array(kept.prefix(3)),
                                        inheritedCount: kept.count, cwd: cwd, branch: branch))
     }
-
-    /// The fork that this device asked for went through: Pi goes on in a
-    /// new conversation of the same instance.
-    public func forked(after command: Live.Command, from sessionId: String) -> Bool {
-        command.kind == Live.Action.fork.rawValue && command.state == "done" && session.sessionId != sessionId
-    }
 }
 
 // MARK: - A setting on its way (plans/012 §2)
@@ -390,18 +384,27 @@ public struct LiveSetting: Equatable, Sendable {
 
     public let kind: Kind
     public var status: Status
+    /// The conversation it was asked in. A fork is done only in another
+    /// conversation whose source is this one at its entry (Board #395).
+    public let from: String?
+    /// etd said the command is done. A fork waits for its conversation too.
+    private var commandDone = false
 
-    public init(kind: Kind, status: Status = .asking) {
+    public init(kind: Kind, from: String? = nil, status: Status = .asking) {
         self.kind = kind
+        self.from = from
         self.status = status
     }
 
-    /// What came of the command.
+    /// What came of the command. Only while it is asked: a late or a
+    /// repeated answer changes no word that came before.
     public mutating func take(_ sent: Live.Sent) {
+        guard status == .asking else { return }
         switch sent {
         case .answered(let command):
             switch command.state {
-            case "done": status = .done
+            case "done":
+                if case .fork = kind { commandDone = true } else { status = .done }
             case "refused", "dropped": status = .refused(Live.refusal(command.why))
             case "unknown": status = .uncertain(command.why.map { "Last known: \($0)" } ?? "Nobody can say if it arrived")
             // Sent or started: Pi's word comes in the feed.
@@ -412,10 +415,20 @@ public struct LiveSetting: Equatable, Sendable {
         }
     }
 
-    /// The feed's word: the command's last state, by its id.
-    public mutating func follow(_ command: Live.Command?) {
-        guard status == .asking, let command else { return }
-        take(.answered(command))
+    /// The feed's word: the last state of the command `id`, and for a fork
+    /// the conversation that Pi went on in. Another device's fork changes
+    /// the conversation too, with a command of its own: that is not this one.
+    public mutating func follow(_ snapshot: Live.Snapshot, id: String) {
+        if let command = snapshot.commands.first(where: { $0.id == id }) { take(.answered(command)) }
+        guard status == .asking, commandDone, case .fork(let entry) = kind, let from, snapshot.session.sessionId != from,
+              let source = snapshot.source, source.sessionId == from, source.entry == entry else { return }
+        status = .done
+    }
+
+    /// No word of Pi will come: the session ended, or the wait did.
+    public mutating func lose(_ why: String) {
+        guard status == .asking else { return }
+        status = .uncertain(why)
     }
 
     /// The words under the control while it is on its way, or after.
@@ -432,6 +445,78 @@ public struct LiveSetting: Equatable, Sendable {
         case .uncertain(let why): "Nobody can say if Pi got it (\(why)). The page shows what Pi reports."
         }
     }
+}
+
+/// The settings that this device asked for, by instance, each with its
+/// command (Board #395): LiveDesk keeps them, and the tests run the same
+/// transitions. One at a time in an instance, so a tap forks once.
+public struct LiveSettings: Equatable, Sendable {
+    private struct Asked: Equatable, Sendable {
+        var id: String
+        var setting: LiveSetting
+    }
+
+    private var asked: [String: Asked] = [:]
+
+    public init() {}
+
+    /// The setting of `instance`: while asked, and after until its note is
+    /// read.
+    public subscript(instance: String) -> LiveSetting? { asked[instance]?.setting }
+
+    /// Asks for `kind` in `session` with the command `id`. nil: another one
+    /// still waits for Pi's word there.
+    public mutating func ask(_ kind: LiveSetting.Kind, in session: Live.Session, id: String) -> LiveSetting? {
+        guard asked[session.instance]?.setting.status != .asking else { return nil }
+        let setting = LiveSetting(kind: kind, from: session.sessionId)
+        asked[session.instance] = Asked(id: id, setting: setting)
+        return setting
+    }
+
+    /// etd's answer to the command `id`, with the feed's state now: what the
+    /// setting is then. Gone meanwhile (the session ended): uncertain.
+    public mutating func answered(_ sent: Live.Sent, id: String, kind: LiveSetting.Kind, instance: String,
+                                  now: Live.Snapshot?) -> LiveSetting {
+        guard var entry = asked[instance], entry.id == id else {
+            var lost = LiveSetting(kind: kind)
+            lost.lose(Self.ended)
+            return lost
+        }
+        entry.setting.take(sent)
+        if let now { entry.setting.follow(now, id: id) }
+        asked[instance] = entry
+        return entry.setting
+    }
+
+    /// The feed: the setting that Pi's word settled with this snapshot, once.
+    public mutating func follow(_ snapshot: Live.Snapshot) -> (id: String, setting: LiveSetting)? {
+        let instance = snapshot.session.instance
+        guard var entry = asked[instance], entry.setting.status == .asking else { return nil }
+        entry.setting.follow(snapshot, id: entry.id)
+        asked[instance] = entry
+        return entry.setting.status == .asking ? nil : (entry.id, entry.setting)
+    }
+
+    /// The instance is over: its setting goes; one still asked is uncertain,
+    /// once.
+    public mutating func over(_ instance: String) -> (id: String, setting: LiveSetting)? {
+        guard var entry = asked.removeValue(forKey: instance), entry.setting.status == .asking else { return nil }
+        entry.setting.lose(Self.ended)
+        return (entry.id, entry.setting)
+    }
+
+    /// No word of Pi in time: uncertain, once.
+    public mutating func timedOut(_ id: String, instance: String, why: String) -> LiveSetting? {
+        guard var entry = asked[instance], entry.id == id, entry.setting.status == .asking else { return nil }
+        entry.setting.lose(why)
+        asked[instance] = entry
+        return entry.setting
+    }
+
+    /// Its note was read.
+    public mutating func forget(_ instance: String) { asked[instance] = nil }
+
+    static let ended = "the agent ended before Pi's word"
 }
 
 // MARK: - The JSON (etd's agents.json and live.json, for the tests)
