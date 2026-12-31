@@ -743,6 +743,7 @@ struct DebugReview: View {
         case .inbox: replies.first { $0.reply == "inbox" }
         case .change: replies.first { $0.reply == "changed" }
         case .autopilot: replies.first { $0.reply == "autopilot" }
+        case .read: replies.first { $0.reply == "ok" }
         case .shot(_, let hash):
             replies.first { $0.reply == "shot" && ReviewShots.verified(Data(base64Encoded: $0.data ?? "") ?? Data(), hash: hash) != nil }
                 ?? replies.first { $0.reply == "shot" }
@@ -764,7 +765,9 @@ struct DebugReview: View {
 /// `--board-cards`: Home's cards of the questions for you; `--board-working
 /// <words>`: a change on its way that does not end (Board #461);
 /// `--board-autopilot [edit|allow|select]`: Autopilot's page, with that
-/// sheet or mode (Board #462).
+/// sheet or mode (Board #462); `--board-catchup [fail]`: Since You Left of
+/// the file's tasks, and with `fail` a second refresh that fails 3 s later
+/// (Board #351).
 struct DebugBoard: View {
     /// Kept: the app's body makes this view again at each change.
     @State private var board: BoardModel
@@ -772,6 +775,11 @@ struct DebugBoard: View {
     let cards: Bool
     let working: String?
     @State private var opening: AppRoute?
+    @State private var catchUp: CatchUpFeed?
+    let catchUpFails: Bool
+
+    /// The lists asked for, so the second can fail.
+    private final class Asked { var lists = 0 }
 
     init?(_ arguments: [String]) {
         guard let at = arguments.firstIndex(of: "--board"), arguments.indices.contains(at + 1),
@@ -789,10 +797,29 @@ struct DebugBoard: View {
         working = arguments.firstIndex(of: "--board-working").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let open = arguments.firstIndex(of: "--board-open").flatMap { arguments.indices.contains($0 + 1) ? UInt32(arguments[$0 + 1]) : nil }
         _opening = State(initialValue: open.map { .boardTask($0) })
+        let catchUp = arguments.firstIndex(of: "--board-catchup")
+        catchUpFails = catchUp.map { arguments.indices.contains($0 + 1) && arguments[$0 + 1] == "fail" } ?? false
+        if catchUp != nil {
+            let (asked, fails) = (Asked(), catchUpFails)
+            _catchUp = State(initialValue: CatchUpFeed { op in
+                if case .list = op {
+                    asked.lists += 1
+                    if fails, asked.lists > 1 { throw CatchUpFeed.Offline() }
+                }
+                return try DebugReview.answer(op, from: replies)
+            })
+        }
     }
 
     var body: some View {
-        if cards {
+        if let catchUp {
+            CatchUpView(feed: catchUp) { _ in }
+                .task {
+                    guard catchUpFails else { return }
+                    try? await Task.sleep(for: .seconds(3))
+                    await catchUp.refresh(force: true)
+                }
+        } else if cards {
             List {
                 ForEach(board.forYou.filter(\.asks)) { task in
                     QuestionCard(task: task, answer: { _ = try? await board.ask($0) }, open: { _ in })

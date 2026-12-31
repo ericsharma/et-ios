@@ -174,6 +174,34 @@ import Testing
         #expect(json == ["by": ["kind": "you"], "op": ["op": "read", "projects": ["etd": 999_990, "": 999_980]]])
     }
 
+    /// What "Since you left" takes of etd's own tasks (Board #351).
+    @Test func catchUpFacts() throws {
+        let overview = try reply("overview")
+        let tasks = try #require(try reply("tasks").tasks)
+        let all: [BoardTask] = (overview.forYou ?? []) + (overview.review ?? []) + (overview.later ?? []) + tasks
+        let items = all.flatMap { CatchUp.items($0.catchUp) }
+        let now: UInt64 = 1_766_650_100
+        let ids = CatchUp.groups(items, read: [:], now: now).flatMap(\.items).map(\.id)
+        // #2 asks with choices, #3 with several questions; #1 has none; #23
+        // waits for its date. #14's delivery is its status's words only;
+        // the review's #2 is another task of the same number.
+        #expect(ids.filter { $0.hasPrefix("question:") } == ["question:2", "question:3"])
+        #expect(Set(ids.filter { !$0.hasPrefix("question:") })
+            == ["delivered:2:1766650000", "delivered:14:1766650000", "delivered:16:1766650000", "accepted:16:1766650050"])
+        let three = try #require(overview.forYou?.first { $0.id == 3 }?.catchUp)
+        #expect(three.question.hasSuffix("(and 1 more)") && three.project == "etd")
+        let fourteen = try #require(tasks.first { $0.id == 14 }?.catchUp)
+        #expect(fourteen.deliveredAt == 1_766_650_000 && fourteen.summary == "Branch task/7, tests pass.")
+    }
+
+    /// The failed checks of a delivery, as its review shows them.
+    @Test func failedChecks() throws {
+        let changes = try #require(try reply("changes").changes)
+        let failed = changes.evidence?.needed.filter { $0.state == .failed }.map(\.name) ?? []
+        #expect(!failed.isEmpty)
+        #expect(changes.failedChecks == failed)
+    }
+
     @Test func autopilot() throws {
         let reply = try reply("autopilot")
         #expect(reply.on == true)

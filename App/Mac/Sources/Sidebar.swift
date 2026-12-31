@@ -22,6 +22,7 @@ struct Sidebar: View {
     @State private var picking: SharedFilePick?
     /// A session whose Changes to show (Board #448).
     @State private var changesOf: SessionRef?
+    @State private var catchingUp = false
     /// The machine a drag of files is over.
     @State private var dropTarget: String?
     @AppStorage(Self.byMachineKey) private var byMachine = false
@@ -39,6 +40,7 @@ struct Sidebar: View {
             Section {
                 BoardRow()
                 LogbookRow()
+                CatchUpRow(feed: feed.catchUp) { catchingUp = true }
             }
             if byMachine { machines } else { ranked }
             filesSection
@@ -73,6 +75,9 @@ struct Sidebar: View {
         }
         .sheet(item: $changesOf) { ref in
             changesPage(ref)
+        }
+        .sheet(isPresented: $catchingUp) {
+            CatchUpView(feed: feed.catchUp) { showRoute($0, fleet: fleet, openWindow: openWindow) }
         }
         .sheet(item: $picking) { pick in
             SharedFilePicker(pick: pick, files: files, machines: fleet.machines)

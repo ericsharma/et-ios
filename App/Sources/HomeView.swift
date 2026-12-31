@@ -61,6 +61,7 @@ struct AgentList: View {
     @State private var actions = SessionActions()
     @AppStorage("home.showQuiet") private var showQuiet = false
     @State private var replyTo: ReplyRequest?
+    @State private var catchingUp = false
 
     private var feed: AgentFeed { session.feed }
 
@@ -71,6 +72,20 @@ struct AgentList: View {
                     Label(standIn, systemImage: "arrow.triangle.branch")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                }
+            }
+            // Back on this device (Board #351): what happened since, by project.
+            if feed.catchUp.news > 0 {
+                Section {
+                    Button { catchingUp = true } label: {
+                        HStack {
+                            Label("Since you left: \(feed.catchUp.summary)", systemImage: "clock.arrow.circlepath")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .tint(.primary)
                 }
             }
             if feed.waiting > 0 {
@@ -132,9 +147,18 @@ struct AgentList: View {
                 await session.answer(request.row, request.ask, with: $0, keep: true).settled
             }
         }
+        .sheet(isPresented: $catchingUp) {
+            CatchUpView(feed: feed.catchUp) { route in
+                if case .session(let machine, let name) = route { session.openMm(machine: machine, name: name) } else { openBoard(route) }
+            }
+        }
         .task {
             while !Task.isCancelled {
-                if session.state == .connected { await session.newsInSession() }
+                if session.state == .connected {
+                    await session.newsInSession()
+                    // At most every 5 minutes: the Board's tasks.
+                    await feed.catchUp.refresh()
+                }
                 try? await Task.sleep(for: .seconds(5))
             }
         }

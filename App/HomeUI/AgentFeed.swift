@@ -87,6 +87,9 @@ final class AgentFeed {
     @ObservationIgnored private(set) var news: Date?
     /// The agents that report live, and this device's commands to them.
     @ObservationIgnored let live: LiveDesk
+    /// "Since you left" (Board #351): the news by project, from the same
+    /// overview and rows.
+    @ObservationIgnored let catchUp: CatchUpFeed
     /// Questions answered from this device: gone at once, not only when the
     /// Logbook has the answer.
     private static var answered: Set<String> = []
@@ -108,6 +111,10 @@ final class AgentFeed {
         self.log = log
         self.logbook = logbook ?? Logbook(archive: archive, hosts: { [:] }, log: log)
         live = LiveDesk(logbook: self.logbook, log: log)
+        catchUp = CatchUpFeed { op in
+            guard let host = archive() else { throw CatchUpFeed.Offline() }
+            return try await host.board(op)
+        }
         let saved = UserDefaults.standard.dictionary(forKey: Self.openedKey) as? [String: Double] ?? [:]
         opened = OpenedTimes(saved.mapValues(Date.init(timeIntervalSince1970:)))
         aside = UserDefaults.standard.dictionary(forKey: Self.asideKey) as? [String: String] ?? [:]
@@ -228,6 +235,7 @@ final class AgentFeed {
     /// The Board's news; its screen reads them too.
     func take(_ overview: BoardReply) {
         opened.take(overview.opened)
+        catchUp.take(read: overview.read)
         boardAgents = Dictionary((overview.agents ?? []).map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         let review = overview.review ?? []
         if review != self.review { self.review = review }
@@ -315,6 +323,7 @@ final class AgentFeed {
             return row
         }
         if ranked != rows { rows = ranked }
+        catchUp.take(rows: ranked, live: live)
     }
 
     /// The managed sessions (plans/012), which no machine's manymux lists:

@@ -44,6 +44,31 @@ struct BoardScene: View {
 
 /// The sidebar's Board row (PLAN-ui-cleanup M1, U8): how many tasks wait
 /// on the owner, and the fullest 5-hour limit. A click opens the Board window.
+/// "Since you left" (Board #351): what happened in each project since it was
+/// last read on any device. The Board's tasks again at most every 5 minutes.
+struct CatchUpRow: View {
+    @Environment(Fleet.self) private var fleet
+    let feed: CatchUpFeed
+    let open: () -> Void
+
+    var body: some View {
+        PlaceRow(title: "Since You Left", systemImage: "clock.arrow.circlepath", caption: caption, alert: feed.news > 0, open: open)
+            .help("Questions, failed checks, decisions and delivered work by project, since you last read them")
+            .task(id: fleet.phase) {
+                guard fleet.phase == .ready else { return }
+                while !Task.isCancelled {
+                    await feed.refresh()
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
+    }
+
+    private var caption: String {
+        if feed.loaded == nil { return feed.failure ?? "Questions, checks, deliveries" }
+        return feed.news > 0 ? feed.summary : "Nothing new"
+    }
+}
+
 struct BoardRow: View {
     @Environment(Fleet.self) private var fleet
     @Environment(Agents.self) private var agents
