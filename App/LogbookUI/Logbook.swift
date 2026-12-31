@@ -18,6 +18,11 @@ final class Logbook {
     private(set) var error: String?
     /// Sessions with a Do not record change on the way.
     private(set) var pausing: Set<String> = []
+    /// Do not record as this device shows it: from the tap, and not undone
+    /// by a list the archive made before it (Board #396).
+    private var switches = RecordingSwitches()
+    /// The lists of sessions asked for, for `switches`.
+    @ObservationIgnored private var lists = 0
     /// The last action's result, for a short notice.
     var notice: String?
     /// Per transcript: headline, asked, said (PLAN-logbook-v2 §4.5), by "machine/sessionId".
@@ -213,8 +218,19 @@ final class Logbook {
             (lastList, lastOverview, lastSignals) = (0, 0, 0)
         }
         let since = lastList
+        lists += 1
+        let request = lists
         do {
             let list = try await host.logbookSessions(since: since)
+            // Same mm session = same switch: paused when any of its rows is.
+            var paused: [String: [String: Bool]] = [:]
+            for session in list where !session.mmSession.isEmpty {
+                let any = paused[session.key.machine]?[session.mmSession] ?? false
+                paused[session.key.machine, default: [:]][session.mmSession] = any || session.paused
+            }
+            var next = switches
+            next.listed(paused, request: request)
+            if next != switches { switches = next }
             // The newest `last` (the archive's clock); `>=` sends that row again.
             lastList = list.map { UInt64($0.last.timeIntervalSince1970) }.max().map { max($0, since) } ?? since
             // `since` > 0 lists only the sessions that changed.
@@ -381,9 +397,16 @@ final class Logbook {
     }
 
     /// The owner said Do not record for this manymux session here: its live
-    /// text is not shown either, also before etd hears of it.
+    /// text is not shown either, from the tap on, also before the archive
+    /// or etd hears of it.
     func isPaused(machine: String, mmSession: String) -> Bool {
-        sessions.contains { $0.key.machine == machine && $0.mmSession == mmSession && $0.paused }
+        switches.isPaused(machine: machine, mmSession: mmSession)
+    }
+
+    /// Goes up with each change of `isPaused` there: live words asked for
+    /// before it are old (`LiveWithholding`).
+    func recordingRevision(machine: String, mmSession: String) -> Int {
+        switches.revision(machine: machine, mmSession: mmSession)
     }
 
     /// The process of the transcript `key`.
@@ -479,16 +502,20 @@ final class Logbook {
         }
         pausing.insert(session.id)
         log("Logbook: \(paused ? "do not record" : "record") \(session.label)")
+        let machine = session.key.machine, mmSession = session.mmSession
+        switches.want(paused, machine: machine, mmSession: mmSession)
         Task {
             defer { pausing.remove(session.id) }
             do {
-                try await host.logbookPause(machine: session.key.machine, mmSession: session.mmSession, paused: paused)
+                try await host.logbookPause(machine: machine, mmSession: mmSession, paused: paused)
+                switches.confirmed(paused, machine: machine, mmSession: mmSession, lists: lists)
                 // Same mm session = same switch, for every transcript in it.
-                for i in sessions.indices where sessions[i].key.machine == session.key.machine && sessions[i].mmSession == session.mmSession {
+                for i in sessions.indices where sessions[i].key.machine == machine && sessions[i].mmSession == mmSession {
                     sessions[i].paused = paused
                 }
                 notice = paused ? "\(session.label) is not recorded" : "\(session.label) is recorded again"
             } catch {
+                switches.failed(paused, machine: machine, mmSession: mmSession)
                 notice = "Do not record failed: \(Self.describe(error))"
             }
         }

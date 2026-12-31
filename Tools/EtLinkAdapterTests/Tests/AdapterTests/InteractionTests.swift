@@ -122,14 +122,11 @@ struct Desk {
         #expect(withheld.liveReply(entries: [], lastReply: nil) == nil)
         var paused = Live.Snapshot(try Self.record())
         paused.withhold()
-        #expect(paused.session.withheld && paused.text == nil && paused.questions.isEmpty)
-        #expect(paused.tools.allSatisfy { $0.title == nil } && !paused.tools.isEmpty)
+        #expect(paused.session.withheld && paused.text == nil && paused.questions.isEmpty && paused.tools.isEmpty)
         #expect(paused.context != nil, "its numbers stay")
-        withKnownIssue("Board #396: Do not record keeps the last failure, the notice and the fork previews, which etd clears") {
-            #expect(paused.failed == nil)
-            #expect(paused.notice == nil)
-            #expect(paused.forks.isEmpty)
-        }
+        // What etd's set_open clears too (Board #396).
+        #expect(paused.failed == nil && paused.notice == nil && paused.forks.isEmpty)
+        #expect(paused.trouble == nil)
     }
 
     /// After the app was in the background, the follow starts anew (a fresh

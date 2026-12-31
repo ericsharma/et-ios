@@ -21,6 +21,8 @@ final class LiveDesk {
     private(set) var settings = LiveSettings()
     /// Managed starts and resumes under way, by machine.
     private(set) var starting: Set<String> = []
+    /// Which states may show words, around Do not record (Board #396).
+    private(set) var withholding = LiveWithholding()
 
     @ObservationIgnored private let logbook: Logbook
     @ObservationIgnored private let log: @MainActor (String) -> Void
@@ -44,19 +46,39 @@ final class LiveDesk {
     /// The live session in this manymux session now.
     func session(machine: String, name: String) -> Live.Session? { logbook.live(machine: machine, mmSession: name) }
 
-    /// What is known of it now; with Do not record, without its words. nil:
-    /// no live session there, or nothing heard of it yet.
+    /// What is known of it now; with Do not record, without its words, from
+    /// the tap on, and after Record again until etd answers anew. nil: no
+    /// live session there, or nothing heard of it yet.
     func snapshot(machine: String, name: String) -> Live.Snapshot? {
-        guard let session = session(machine: machine, name: name), var snapshot = snapshots[session.instance] else { return nil }
-        if logbook.isPaused(machine: machine, mmSession: name) { snapshot.withhold() }
-        return snapshot
+        guard let session = session(machine: machine, name: name), let snapshot = snapshots[session.instance] else { return nil }
+        let (paused, revision) = recording(machine, name)
+        return withholding.shown(snapshot, paused: paused, revision: revision)
+    }
+
+    /// Do not record there now, and the revision of that switch.
+    private func recording(_ machine: String, _ name: String) -> (paused: Bool, revision: Int) {
+        (logbook.isPaused(machine: machine, mmSession: name), logbook.recordingRevision(machine: machine, mmSession: name))
+    }
+
+    /// The revision of the switch of `instance` now: what a request made now
+    /// is of.
+    private func revision(_ instance: String, on machine: String) -> Int {
+        guard let name = name(of: instance, on: machine) else { return 0 }
+        return logbook.recordingRevision(machine: machine, mmSession: name)
+    }
+
+    /// The manymux session or managed name of `instance`.
+    private func name(of instance: String, on machine: String) -> String? {
+        logbook.live[machine]?.first { $0.instance == instance }?.name ?? places[instance].map { String($0.dropFirst(machine.count + 1)) }
     }
 
     /// Its questions as cards, the open ones first. None while it is not
     /// recorded.
     func asks(machine: String, name: String) -> [LiveAsk] {
         let session = session(machine: machine, name: name)
-        guard session?.withheld != true, !logbook.isPaused(machine: machine, mmSession: name) else { return [] }
+        let (paused, revision) = recording(machine, name)
+        guard session?.withheld != true, !paused,
+              session.map({ withholding.shows($0.instance, paused: paused, revision: revision) }) ?? true else { return [] }
         let here = asks.filter { places[$0.key] == machine + "/" + name }.values.joined()
         // Another process under the same name: what the last one asked is
         // over, never open here.
@@ -106,12 +128,16 @@ final class LiveDesk {
                 continue
             }
             do {
+                let asked = revision(instance, on: machine)
                 let feed = try await host.liveFollow(instance, after: feeds[instance])
                 feeds[instance] = feed
                 pause = 1
                 let ended = try await withTaskCancellationHandler {
                     while let update = try await feed.next() {
-                        take(update, instance: instance)
+                        take(update, instance: instance, asked: asked)
+                        // Recorded again since this feed began: what it
+                        // has may be of the paused time. A new one from etd.
+                        if asksAnew(instance, on: machine) { return false }
                     }
                     return true
                 } onCancel: {
@@ -121,6 +147,8 @@ final class LiveDesk {
                     over(instance, why: "The agent has ended.")
                     return
                 }
+                feed.close()
+                feeds[instance] = nil
             } catch Live.Failure.gone(_) {
                 over(instance, why: "The agent has ended.")
                 return
@@ -153,8 +181,9 @@ final class LiveDesk {
         }
         for (machine, instance) in due {
             guard let host = logbook.host(machine) else { continue }
+            let asked = revision(instance, on: machine)
             do {
-                take(Live.Update(snapshot: try await host.liveSnapshot(instance), fresh: true), instance: instance)
+                take(Live.Update(snapshot: try await host.liveSnapshot(instance), fresh: true), instance: instance, asked: asked)
             } catch Live.Failure.gone(_) {
                 over(instance, why: "The agent has ended.")
             } catch {
@@ -163,9 +192,13 @@ final class LiveDesk {
         }
     }
 
-    private func take(_ update: Live.Update, instance: String) {
+    /// `asked`: the switch revision (Do not record) when it was asked for.
+    private func take(_ update: Live.Update, instance: String, asked: Int) {
         let snapshot = update.snapshot
         places[instance] = snapshot.machine + "/" + snapshot.session.name
+        var shown = withholding
+        shown.took(instance, asked: asked)
+        if shown != withholding { withholding = shown }
         if snapshots[instance] != snapshot { snapshots[instance] = snapshot }
         let cards = snapshot.asks(after: asks[instance] ?? [], closed: update.closed)
         if asks[instance] != cards { asks[instance] = cards }
@@ -176,10 +209,17 @@ final class LiveDesk {
         if let settled = settings.follow(snapshot) { wake(settled.id, settled.setting) }
     }
 
+    private func asksAnew(_ instance: String, on machine: String) -> Bool {
+        guard let name = name(of: instance, on: machine) else { return false }
+        let (paused, revision) = recording(machine, name)
+        return withholding.asksAnew(instance, paused: paused, revision: revision)
+    }
+
     /// The instance is gone: its questions are stale, and its commands that
     /// had no last word are not known.
     private func over(_ instance: String, why: String) {
         snapshots[instance] = nil
+        withholding.forget(instance)
         if let lost = settings.over(instance) { wake(lost.id, lost.setting) }
         feeds[instance]?.close()
         feeds[instance] = nil
@@ -300,6 +340,7 @@ final class LiveDesk {
             return setAsk(ask.id, .open)
         }
         let now: Live.Snapshot?
+        let asked = revision(ask.instance, on: ask.machine)
         do {
             now = try await host.liveSnapshot(ask.instance)
         } catch Live.Failure.gone(_) {
@@ -308,7 +349,7 @@ final class LiveDesk {
             log("Live \(ask.machine): before an answer: \(error)")
             return setAsk(ask.id, .open)
         }
-        if let now { take(Live.Update(snapshot: now, fresh: true), instance: ask.instance) }
+        if let now { take(Live.Update(snapshot: now, fresh: true), instance: ask.instance, asked: asked) }
         if let stale = ask.check(now) { return setAsk(ask.id, stale) }
         guard let session = now?.session else { return }
         let sent = await send(.answer(question: ask.question.id, choice: choice), to: session, on: ask.machine)
@@ -323,6 +364,7 @@ final class LiveDesk {
         setAsk(ask.id, .answering(-1))
         guard let host = logbook.host(ask.machine) else { return setAsk(ask.id, .open) }
         let now: Live.Snapshot?
+        let asked = revision(ask.instance, on: ask.machine)
         do {
             now = try await host.liveSnapshot(ask.instance)
         } catch Live.Failure.gone(_) {
@@ -331,7 +373,7 @@ final class LiveDesk {
             log("Live \(ask.machine): before an answer: \(error)")
             return setAsk(ask.id, .open)
         }
-        if let now { take(Live.Update(snapshot: now, fresh: true), instance: ask.instance) }
+        if let now { take(Live.Update(snapshot: now, fresh: true), instance: ask.instance, asked: asked) }
         if let stale = ask.check(now) { return setAsk(ask.id, stale) }
         guard let session = now?.session else { return }
         if let text {

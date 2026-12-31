@@ -484,13 +484,21 @@ extension Live.Snapshot {
     public var running: [Live.Tool] { tools.filter(\.running) }
 
     /// Without words: its state and numbers only, as etd sends a session that
-    /// is not recorded (Do not record on this device). Here, not in LiveDesk,
-    /// so the adapter suite runs the app's own rule (Board #402).
+    /// is not recorded (Do not record on this device), and as etd's
+    /// `set_open` (crates/etd/src/live/session.rs) leaves one when it hears
+    /// of it: no reply, tools, questions, fork excerpts or notice, and no last
+    /// error. One that etd withheld already keeps etd's own word of a
+    /// failure ("error"). Commands (etd sends no text of them), the model,
+    /// the numbers and a dialog's name stay. Here, not in LiveDesk, so the
+    /// adapter suite runs the app's own rule (Board #402, #396).
     public mutating func withhold() {
+        if !session.withheld { failed = nil }
         session.withheld = true
         text = nil
+        tools = []
         questions = []
-        tools = tools.map { var tool = $0; tool.title = nil; return tool }
+        forks = []
+        notice = nil
     }
 
     /// The reply as the page shows it live: not once the transcript has it,
