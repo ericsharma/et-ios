@@ -80,6 +80,7 @@ func showInMainWindow(_ ref: SessionRef, fleet: Fleet, openWindow: OpenWindowAct
 struct LogbookScene: View {
     @Environment(Fleet.self) private var fleet
     @Environment(Logbook.self) private var logbook
+    @Environment(Agents.self) private var agents
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -87,6 +88,9 @@ struct LogbookScene: View {
             showInMainWindow(SessionRef(machine: session.key.machine, name: session.mmSession), fleet: fleet, openWindow: openWindow)
         }
         .environment(\.rankedSessions, fleet.feed.picks)
+        .environment(\.opinionDesk, OpinionDesk(desk: fleet, agents: agents) { machine, name in
+            showInMainWindow(SessionRef(machine: machine, name: name), fleet: fleet, openWindow: openWindow)
+        })
         .frame(minWidth: 760, minHeight: 420)
         .task(id: fleet.phase) {
             guard fleet.phase == .ready else { return }

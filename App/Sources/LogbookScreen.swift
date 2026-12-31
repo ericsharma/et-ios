@@ -5,6 +5,8 @@ import SwiftUI
 /// shows its 3 columns; an iPhone a stack, places → cards → transcript.
 struct LogbookScreen: View {
     let session: SessionController
+    /// The agents of each machine, for a second opinion (Board #352).
+    var agents: Agents?
     let done: () -> Void
 
     /// The session's own, which Home keeps warm.
@@ -16,6 +18,10 @@ struct LogbookScreen: View {
             done()
         }, done: done)
         .environment(\.rankedSessions, session.feed.picks)
+        .environment(\.opinionDesk, OpinionDesk(desk: session, agents: agents) { machine, name in
+            session.openMm(machine: machine, name: name)
+            done()
+        })
         .overlay(alignment: .bottom) {
             if let notice = logbook.notice {
                 Text(notice)

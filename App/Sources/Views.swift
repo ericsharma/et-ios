@@ -325,7 +325,7 @@ struct SessionView: View {
         .fullScreenCover(item: $cover) { cover in
             switch cover {
             case .board: BoardScreen(session: session, agents: agents, opening: $boardRoute) { self.cover = nil }
-            case .logbook: LogbookScreen(session: session) { self.cover = nil }
+            case .logbook: LogbookScreen(session: session, agents: agents) { self.cover = nil }
             }
         }
         .onChange(of: session.requested, initial: true) { _, route in

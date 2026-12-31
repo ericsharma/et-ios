@@ -48,6 +48,11 @@ struct LogbookTranscriptView: View {
     @State private var flashed: String?
     /// Export…: the file to save (plans/009).
     @State private var exporting: TextExport?
+    /// Second opinion (Board #352): the turn to ask about, and the answers
+    /// to compare.
+    @State private var askingAgain: OpinionRequest?
+    @State private var comparing: SecondOpinion.Link?
+    @Environment(\.opinionDesk) private var opinionDesk
 
     private var session: LogbookSession? { logbook.session(key) }
     /// This transcript's signals, with /compact summary turns mapped to the
@@ -117,6 +122,10 @@ struct LogbookTranscriptView: View {
             LogbookSendSheet(target: target, machines: machines, logbook: logbook)
         }
         .sheet(item: $newTask) { LogbookTaskSheet(draft: $0, logbook: logbook) }
+        .sheet(item: $askingAgain) { request in
+            if let opinionDesk { SecondOpinionSheet(request: request, logbook: logbook, opinions: opinionDesk) }
+        }
+        .sheet(item: $comparing) { SecondOpinionCompare(link: $0, logbook: logbook) }
         // Starts once the list has the session: its size picks the tail.
         .task(id: session != nil) {
             guard transcript == nil, let session else { return }
@@ -261,6 +270,8 @@ struct LogbookTranscriptView: View {
                 // mini's offscreen window, and tool calls are folded anyway.
                 VStack(alignment: .leading, spacing: 14) {
                     forkLinks
+                    // This transcript answers another agent's turn.
+                    OpinionLinks(links: logbook.opinions.giving(key.id)) { comparing = $0 }
                     if transcript.isPartial {
                         HStack {
                             Text("\(ByteCountFormatter.string(fromByteCount: Int64(transcript.startOffset), countStyle: .file)) earlier")
@@ -287,7 +298,12 @@ struct LogbookTranscriptView: View {
                                     newTask = LogbookTaskDraft(signals: marks, session: session, key: key)
                                 }
                             }
+                            if opinionDesk != nil, turn.id != Transcript.leadingTurnID, !turn.prompt.isEmpty {
+                                Button("Second Opinion…", systemImage: "person.2") { askAgain(about: turn, in: transcript) }
+                            }
                         }
+                        OpinionLinks(links: logbook.opinions.on(key.id, turn: turn.id)) { comparing = $0 }
+                            .padding(.leading, 36)
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.orange, lineWidth: flashed == turn.id ? 2 : 0))
                         .id(turn.id)
                     }
@@ -345,6 +361,13 @@ struct LogbookTranscriptView: View {
     private func resume() {
         guard let transcript, let session else { return }
         transcript.resume(size: session.bytes)
+    }
+
+    /// Second Opinion… on `turn`: the turns selected here go too.
+    private func askAgain(about turn: Transcript.Turn, in transcript: LogbookTranscript) {
+        let agent = session.map { logbook.agent($0) } ?? logbook.agent(key) ?? "agent"
+        askingAgain = OpinionRequest(key: key, turn: turn.id, turns: transcript.turns, firstAgent: agent,
+                                     project: session.map(\.repoName).flatMap { $0.hasPrefix("~") || $0 == "No folder" ? nil : $0 })
     }
 
     /// The selected turns, or the last one if none is selected.

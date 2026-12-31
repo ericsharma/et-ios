@@ -9,6 +9,9 @@ import Observation
 @MainActor @Observable
 final class Logbook {
     private(set) var sessions: [LogbookSession] = []
+    /// Second opinions this device asked for (Board #352): each turn with the
+    /// session that answers it, kept after both end.
+    private(set) var opinions = Logbook.savedOpinions()
     private(set) var report: LogbookReport?
     /// A Refresh in progress.
     private(set) var run: ReportRun?
@@ -129,6 +132,34 @@ final class Logbook {
                                    notify: { [weak self] in self?.notice = $0 })
     }
 
+    // MARK: - Second opinions (Board #352)
+
+    private static let opinionsKey = "logbook.secondOpinions"
+
+    private static func savedOpinions() -> SecondOpinion.Links {
+        UserDefaults.standard.data(forKey: opinionsKey).flatMap { try? JSONDecoder().decode(SecondOpinion.Links.self, from: $0) }
+            ?? SecondOpinion.Links()
+    }
+
+    func addOpinion(_ link: SecondOpinion.Link) {
+        opinions.add(link)
+        resolveOpinions()
+        saveOpinions()
+    }
+
+    /// Each new session's transcript, once the list has it.
+    private func resolveOpinions() {
+        guard opinions.all.contains(where: { $0.target == nil }) else { return }
+        let recorded = sessions.map {
+            SecondOpinion.Recorded(key: $0.key.id, machine: $0.key.machine, mmSession: $0.mmSession, first: $0.first)
+        }
+        if opinions.resolve(recorded) { saveOpinions() }
+    }
+
+    private func saveOpinions() {
+        if let data = try? JSONEncoder().encode(opinions) { UserDefaults.standard.set(data, forKey: Self.opinionsKey) }
+    }
+
     // MARK: - Sessions
 
     /// The session list again every 5 s, while any caller's task runs (the
@@ -238,6 +269,7 @@ final class Logbook {
             for session in list { merged[session.key] = session }
             let sorted = merged.values.sorted { $0.last > $1.last }
             if sorted != sessions { sessions = sorted }
+            resolveOpinions()
             listed = .now
             error = nil
             answered()
