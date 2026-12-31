@@ -27,6 +27,8 @@ import SwiftUI
 ///                             turn (or report project 1) to machine/session
 ///   --logbook-earlier         with --logbook <id>: load the transcript, then
 ///                             Load earlier twice, logging each step
+///   --logbook-query <words>   with --logbook archive: those words in the
+///                             Archive's field, then log the search's state
 ///   --board                   with --offscreen, build the Board window
 ///   --board <file.json>       with --offscreen, the Board of that file's
 ///                             answers, no network (DebugBoard; with
@@ -71,6 +73,14 @@ enum DebugHooks {
                 let places: [String: LogbookPlace] = ["now": .now, "findings": .findings, "unsorted": .unsorted, "archive": .archive]
                 if let place = places[page] {
                     logbook?.place = place
+                    // --logbook-query: search the Archive, also in what was said (Board #445).
+                    if place == .archive, let query = value("--logbook-query"), let logbook {
+                        logbook.search = query
+                        while logbook.textSearch.query != query || logbook.textSearch.asking { try? await Task.sleep(for: .milliseconds(300)) }
+                        let found = logbook.textSearch
+                        fleet.log.add("Debug: search \(query): \(logbook.cards(.archive, search: query).count) sessions, \(found.hits.count) hits, next \(found.next ?? "none"), problem \(found.problem ?? "none")")
+                        return
+                    }
                     // --evidence: open the first finding's first evidence link.
                     guard place == .findings, args.contains("--evidence"), let logbook else { return }
                     while logbook.findings.shown.first?.evidence.first == nil { try? await Task.sleep(for: .milliseconds(300)) }

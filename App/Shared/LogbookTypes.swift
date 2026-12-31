@@ -327,6 +327,48 @@ struct TokenReport: Decodable, Equatable, Sendable {
     }
 }
 
+/// A page of the archive's search in what people and agents said (etd's
+/// `LogSearch`, 0.0.53, Board #431): the turns that have every word, the
+/// newest first.
+struct LogbookSearchPage: Decodable, Equatable, Sendable {
+    var hits: [Hit]
+    /// The cursor of the page after; nil: this is the last.
+    var next: String?
+
+    struct Hit: Decodable, Equatable, Hashable, Sendable, Identifiable {
+        /// "machine/sessionId".
+        var key: String
+        /// The id of the turn's prompt (Transcript.Turn.id, or an alias).
+        var turn: String
+        /// Unix seconds: when the turn began.
+        var time: UInt64
+        /// One line around the first word found.
+        var snippet: String
+
+        var id: String { key + " " + turn }
+
+        init(from decoder: any Decoder) throws {
+            enum Keys: String, CodingKey { case key, turn, time, snippet }
+            let c = try decoder.container(keyedBy: Keys.self)
+            key = try c.decode(String.self, forKey: .key)
+            turn = try c.decodeIfPresent(String.self, forKey: .turn) ?? ""
+            time = try c.decodeIfPresent(UInt64.self, forKey: .time) ?? 0
+            snippet = try c.decodeIfPresent(String.self, forKey: .snippet) ?? ""
+        }
+    }
+
+    init(from decoder: any Decoder) throws {
+        enum Keys: String, CodingKey { case hits, next }
+        let c = try decoder.container(keyedBy: Keys.self)
+        hits = try c.decodeIfPresent([Hit].self, forKey: .hits) ?? []
+        next = try c.decodeIfPresent(String.self, forKey: .next)
+    }
+
+    static func decode(_ json: String) throws -> LogbookSearchPage {
+        try JSONDecoder().decode(LogbookSearchPage.self, from: Data(json.utf8))
+    }
+}
+
 /// A friction signal (PLAN-logbook-v2 §4.3): where the owner interrupted,
 /// denied a tool or corrected the agent, or a tool failed.
 struct LogbookSignal: Decodable, Equatable, Hashable, Sendable {

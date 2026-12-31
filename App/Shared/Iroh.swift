@@ -565,6 +565,13 @@ final class IrohHost: @unchecked Sendable {
         try LogbookSignal.decode(try await mapped { try await host.logbookSignals(since: since) })
     }
 
+    /// A page of the turns that have every word of `query` (etd's
+    /// `LogSearch`); `cursor`: the last page's `next`. An etd before 0.0.53
+    /// does not know it: an error.
+    func logbookSearch(query: String, cursor: String?) async throws -> LogbookSearchPage {
+        try LogbookSearchPage.decode(try await mapped { try await host.logbookSearch(query: query, limit: 0, cursor: cursor) })
+    }
+
     /// The owner accepts or edits a grouping (one §4.4 proposal, as JSON).
     func logbookGrouping(_ changeJSON: String) async throws {
         try await mapped { try await host.grouping(changeJson: changeJSON) }

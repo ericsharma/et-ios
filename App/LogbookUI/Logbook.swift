@@ -40,6 +40,8 @@ final class Logbook {
     /// The Logbook window's place and open transcript (one window per app).
     var place: LogbookPlace = .now
     var selected: LogbookKey?
+    /// The Archive's search field.
+    var search = ""
     /// The cards of one agent only ("grok"); nil: every agent's.
     var agentFilter: String?
     /// `open` asks the window to show the transcript (an iPhone's stack
@@ -56,6 +58,11 @@ final class Logbook {
     var pendingTurn: LogbookTurnRef?
     /// The meta agent's findings.
     @ObservationIgnored private(set) var findings: LogbookFindings!
+    /// The Archive's search in what was said (etd 0.0.53, Board #445).
+    private(set) var textSearch = ArchiveSearch<LogbookSearchPage.Hit>()
+    /// Where `searchText` asks instead of the archive: a debug build's
+    /// `--logbook-search` answers from a file.
+    @ObservationIgnored var searchPages: (@MainActor (_ query: String, _ cursor: String?) async throws -> LogbookSearchPage)?
 
     struct PendingOpen {
         var machine: String
@@ -429,6 +436,38 @@ final class Logbook {
             signalsFailed = true
             failed(error)
         }
+    }
+
+    // MARK: - Search in what was said
+
+    /// The first page of the turns that have every word of `text`. Any
+    /// error, also of an archive before 0.0.53, leaves the search in what
+    /// etd lists about each transcript (`cards(.archive, search:)`).
+    func searchText(_ text: String) async {
+        guard textSearch.start(text) else { return }
+        await askText(cursor: nil)
+    }
+
+    /// The page after the hits.
+    func searchMore() async {
+        guard let cursor = textSearch.next, textSearch.more() else { return }
+        await askText(cursor: cursor)
+    }
+
+    private func askText(cursor: String?) async {
+        let query = textSearch.query
+        do {
+            let page = try await (searchPages ?? archiveSearch)(query, cursor)
+            textSearch.received(query: query, cursor: cursor, hits: page.hits, next: page.next)
+        } catch {
+            log("Logbook: search: \(Self.describe(error))")
+            textSearch.failed(query: query, error: Self.describe(error))
+        }
+    }
+
+    private func archiveSearch(_ query: String, _ cursor: String?) async throws -> LogbookSearchPage {
+        guard let host = archive() else { throw HostError.other("No archive machine connected") }
+        return try await host.logbookSearch(query: query, cursor: cursor)
     }
 
     // MARK: - Do not record

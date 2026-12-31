@@ -21,8 +21,9 @@ struct ETApp: App {
 
     /// A debug build launched with `--review <file.json>` shows only that
     /// review page, `--board <file.json>` only that Board, `--changes
-    /// <file.json>` only an agent's Changes, for layout checks
-    /// (`DebugReview`, `DebugBoard`, `DebugChanges`).
+    /// <file.json>` only an agent's Changes, `--logbook-search <file.json>`
+    /// only the Logbook's Archive, for layout checks (`DebugReview`,
+    /// `DebugBoard`, `DebugChanges`, `DebugLogbookSearch`).
     @ViewBuilder private var root: some View {
         #if DEBUG
         if let review = DebugReview(CommandLine.arguments) {
@@ -31,6 +32,8 @@ struct ETApp: App {
             board
         } else if let changes = DebugChanges(CommandLine.arguments) {
             changes
+        } else if let logbook = DebugLogbookSearch(CommandLine.arguments) {
+            logbook
         } else {
             RootView()
         }

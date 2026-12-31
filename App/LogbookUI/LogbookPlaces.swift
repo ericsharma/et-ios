@@ -90,7 +90,7 @@ extension Logbook {
             let words = search.split(whereSeparator: \.isWhitespace)
             guard !words.isEmpty else { return sessions }
             // Phase A of plans/009: what etd lists about each transcript.
-            // Its text needs a search on the archive (etd #431).
+            // The archive searches the text beside it (Logbook.searchText, Board #445).
             return sessions.filter { session in
                 let entry = entry(session)
                 let text = [headline(session), entry?.asked, entry?.said, session.title, session.key.machine, session.cwd,

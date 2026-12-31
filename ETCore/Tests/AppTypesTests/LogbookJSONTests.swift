@@ -20,6 +20,21 @@ import Testing
         #expect(bare.since == 5 && bare.projects.isEmpty && bare.total == TokenCounts() && bare.keepDays == 0)
     }
 
+    /// The search in what was said (etd 0.0.53, Board #445).
+    @Test func search() throws {
+        let page = try LogbookSearchPage.decode(EtdJSON.text("logbook-search"))
+        #expect(page.hits.map(\.key) == ["hub/s-1", "laptop/s-2"])
+        #expect(page.hits.map(\.turn) == ["u2", "turn-7@4096"])
+        #expect(page.hits.map(\.time) == [1_766_650_600, 1_766_650_000])
+        #expect(page.hits[0].snippet == "The relay test fails because the port is taken. I pick a free one…")
+        #expect(page.hits[1].id == "laptop/s-2 turn-7@4096")
+        #expect(page.next == "1766650000:3:laptop/s-2")
+        // The last page has no `next`; an empty answer has no hits.
+        let last = try LogbookSearchPage.decode(#"{"hits":[{"key":"hub/s-1"}]}"#)
+        #expect(last.next == nil && last.hits[0].turn == "" && last.hits[0].time == 0)
+        #expect(try LogbookSearchPage.decode("{}").hits.isEmpty)
+    }
+
     @Test func overview() throws {
         let entry = try #require(try LogbookOverviewEntry.decode(EtdJSON.text("logbook-overview")).first)
         #expect(entry.key == "hub/s-1")

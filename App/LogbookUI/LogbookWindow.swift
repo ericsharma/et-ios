@@ -11,7 +11,6 @@ struct LogbookWindow: View {
     var showTerminal: ((LogbookSession) -> Void)?
     /// iOS: closes the Logbook (a Done button over the places).
     var done: (() -> Void)?
-    @State private var search = ""
     /// The places list shows its selection. An iPhone's stack clears it on
     /// Back, so that a tap on the same place opens it again.
     @State private var placeChosen = true
@@ -129,7 +128,7 @@ struct LogbookWindow: View {
     }
 
     private var cardList: some View {
-        let shown = logbook.cards(logbook.place, search: search)
+        let shown = logbook.cards(logbook.place, search: logbook.search)
         return List(selection: Binding(get: { logbook.selected }, set: { logbook.selected = $0 })) {
             if case .project(let id) = logbook.place, let project = logbook.project(id: id) {
                 LogbookProjectHeader(project: project, logbook: logbook,
@@ -157,6 +156,9 @@ struct LogbookWindow: View {
                 Text("\(logbook.hiddenCount(project)) older or short sessions are in the Archive")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if !textQuery.isEmpty {
+                LogbookTextHits(logbook: logbook)
+            }
         }
         .navigationTitle(title)
         #if os(iOS)
@@ -165,7 +167,19 @@ struct LogbookWindow: View {
             await logbook.reloadNews()
         }
         #endif
-        .modifier(ArchiveSearch(on: logbook.place == .archive, text: $search))
+        .modifier(ArchiveSearchField(on: logbook.place == .archive, text: $logbook.search))
+        // Each key starts it again: the archive is asked once the typing stops.
+        .task(id: textQuery) {
+            let query = textQuery
+            if !query.isEmpty { try? await Task.sleep(for: .milliseconds(350)) }
+            guard !Task.isCancelled else { return }
+            await logbook.searchText(query)
+        }
+    }
+
+    /// What the Archive's field asks the archive for; "": nothing.
+    private var textQuery: String {
+        logbook.place == .archive ? ArchiveSearch<LogbookSearchPage.Hit>.normalized(logbook.search) : ""
     }
 
     /// All, or one agent's sessions: only when more than one agent wrote
@@ -232,7 +246,7 @@ struct LogbookWindow: View {
         if !logbook.loaded { return "Loading…" }
         return switch logbook.place {
         case .now: "Nothing runs now."
-        case .archive: search.isEmpty ? "No sessions recorded yet." : "No session matches."
+        case .archive: logbook.search.isEmpty ? "No sessions recorded yet." : "No session matches."
         default: "No sessions here."
         }
     }
@@ -261,16 +275,83 @@ struct LogbookWindow: View {
 }
 
 /// Search only in the Archive (D3).
-private struct ArchiveSearch: ViewModifier {
+private struct ArchiveSearchField: ViewModifier {
     let on: Bool
     @Binding var text: String
 
     func body(content: Content) -> some View {
         if on {
-            content.searchable(text: $text, prompt: "Headline, prompt, reply")
+            content.searchable(text: $text, prompt: "Sessions and what was said")
         } else {
             content
         }
+    }
+}
+
+/// The Archive's hits in what people and agents said (etd's `LogSearch`,
+/// 0.0.53, Board #445), under the sessions whose headline, folder or ids
+/// match: a tap opens the transcript at that turn.
+private struct LogbookTextHits: View {
+    let logbook: Logbook
+
+    var body: some View {
+        let search = logbook.textSearch
+        Section {
+            ForEach(search.hits) { hit in row(hit) }
+            if search.asking {
+                ProgressView().frame(maxWidth: .infinity)
+            } else if let problem = search.problem {
+                Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
+            } else if search.next != nil {
+                Button("Show More") { Task { await logbook.searchMore() } }
+            } else if search.answered, search.hits.isEmpty {
+                Text("Nothing said matches.").font(.callout).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("In what was said")
+        }
+    }
+
+    private func row(_ hit: LogbookSearchPage.Hit) -> some View {
+        Button {
+            guard let key = LogbookKey(id: hit.key) else { return }
+            // Not loaded yet: earlier parts load until it is (followPending).
+            logbook.pendingTurn = LogbookTurnRef(key: key, turn: hit.turn)
+            logbook.selected = key
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    // A session that the list does not have (yet): its id.
+                    Text(logbook.session(id: hit.key).map(logbook.headline) ?? LogbookKey(id: hit.key)?.sessionId ?? hit.key)
+                        .fontWeight(.medium).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let machine = LogbookKey(id: hit.key)?.machine {
+                        Text(machine)
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(.quaternary, in: Capsule())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(marked(hit.snippet)).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                Text(Date(timeIntervalSince1970: TimeInterval(hit.time)), format: .relative(presentation: .named))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The words found, in bold.
+    private func marked(_ snippet: String) -> AttributedString {
+        var text = AttributedString(snippet)
+        for range in ArchiveSearch<LogbookSearchPage.Hit>.marks(in: snippet, query: logbook.textSearch.query) {
+            guard let marked = Range(range, in: text) else { continue }
+            text[marked].inlinePresentationIntent = .stronglyEmphasized
+            text[marked].foregroundColor = .primary
+        }
+        return text
     }
 }
 
