@@ -29,6 +29,8 @@ extension NSColor {
 final class ETTerminalView: TerminalView {
     var onPasteImage: ((Data) -> Void)?
     var onDropFiles: (([URL]) -> Void)?
+    /// Watch for this… with the selection (Board #353); nil: not offered.
+    var onWatch: ((String) -> Void)?
     /// A horizontal swipe (two fingers on a trackpad, one on a Magic
     /// Mouse): +1 when the fingers move left (next session), -1 when right.
     var onSwipe: ((Int) -> Void)?
@@ -44,6 +46,26 @@ final class ETTerminalView: TerminalView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// With a selection: Copy, and Watch for This… (Board #353).
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let selection = getSelection(), !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return super.menu(for: event)
+        }
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
+        if onWatch != nil {
+            let item = NSMenuItem(title: "Watch for This…", action: #selector(watchForSelection), keyEquivalent: "")
+            item.target = self
+            item.representedObject = selection
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func watchForSelection(_ item: NSMenuItem) {
+        if let text = item.representedObject as? String { onWatch?(text) }
+    }
 
     /// SwiftTerm puts the clipboard between the paste markers as it is, so
     /// a marker in it would end the paste early (Board #170); such text is
@@ -198,6 +220,12 @@ final class SessionTerminal: NSObject {
         view.optionAsMetaKey = true
         view.onPasteImage = { [weak self] png in self?.pasteImage(png) }
         view.onDropFiles = { [weak self] urls in self?.sendFiles(urls) }
+        if !readOnly {
+            view.onWatch = { [weak self] text in
+                guard let self else { return }
+                self.fleet?.watchRequest = WatchRequest(machine: self.ref.machine, session: self.ref.name, text: text)
+            }
+        }
     }
 
     // MARK: - Font size (View → Bigger / Smaller)

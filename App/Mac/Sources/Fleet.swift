@@ -48,6 +48,10 @@ final class Fleet: CopilotDesk {
     /// Every session, ranked by who needs the owner: the sidebar.
     @ObservationIgnored private(set) lazy var feed = AgentFeed(logbook: logbook, archive: { [weak self] in self?.archiveHost() },
                                                                log: { [weak self] in self?.log.add($0) })
+    @ObservationIgnored private(set) lazy var watches = TerminalWatches(hosts: { [weak self] in self?.directHosts() ?? [:] },
+                                                                        say: { [weak self] in self?.flash($0) })
+    /// Watch for this…, from a terminal's menu (Board #353).
+    var watchRequest: WatchRequest?
     @ObservationIgnored private(set) lazy var logbook = Logbook(
         archive: { [weak self] in self?.archiveHost() }, hosts: { [weak self] in self?.directHosts() ?? [:] },
         log: { [weak self] in self?.log.add($0) })

@@ -281,6 +281,7 @@ struct SessionView: View {
                 session.openMm(machine: $0, name: $1)
             }
         }
+        .sheet(item: $session.watchRequest) { WatchSheet(request: $0, desk: session) }
         .sheet(item: $session.composeRequest) { request in
             ComposeSheet(session: session, page: request.page, text: request.text,
                          dictated: request.dictated ? request.text : nil, fromDraft: request.fromDraft)

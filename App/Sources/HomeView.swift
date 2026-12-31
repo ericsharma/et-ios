@@ -108,6 +108,7 @@ struct AgentList: View {
                     ForEach(feed.review) { ReviewCard(task: $0, answer: board, open: openBoard) }
                 }
             }
+            WatchSection(watches: session.watches, open: { session.openMm(machine: $0, name: $1) }, failed: { session.flash($0) })
             group(.working, "Working")
             group(.done, "Finished")
             group(.read, "Seen")
@@ -156,8 +157,10 @@ struct AgentList: View {
             while !Task.isCancelled {
                 if session.state == .connected {
                     await session.newsInSession()
-                    // At most every 5 minutes: the Board's tasks.
+                    // At most every 5 minutes: the Board's tasks; every 15 s
+                    // the machines' watches.
                     await feed.catchUp.refresh()
+                    await session.watches.refresh()
                 }
                 try? await Task.sleep(for: .seconds(5))
             }

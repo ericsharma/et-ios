@@ -244,6 +244,7 @@ struct SelectModeView: View {
                 SelectTextRepresentable(model: model, text: shown,
                                         initialSelection: source == .screen ? request.initialSelection : nil,
                                         sendToEditor: sendToEditor, copyOneLine: copyOneLine,
+                                        watchFor: watchAction,
                                         switchWindow: { next in session.switchWindow(next: next) })
                     .id(source)
             } else {
@@ -345,6 +346,21 @@ struct SelectModeView: View {
         let text = model.selectedText
         exit()
         session.composeRequest = ComposeRequest(page: request.page, text: text)
+    }
+
+    /// Watch for this… for a manymux session's terminal; a managed one has none.
+    private var watchAction: (() -> Void)? {
+        guard request.page.mm != nil, !request.page.isManaged else { return nil }
+        return watchFor
+    }
+
+    /// Watch for this… (Board #353): the selection, in this session's
+    /// future output.
+    private func watchFor() {
+        guard let machine = request.page.mm?.machine else { return }
+        let (text, name) = (model.selectedText, request.page.name)
+        exit()
+        session.watchRequest = WatchRequest(machine: machine, session: name, text: text)
     }
 
     /// Copying ends select mode.
@@ -456,10 +472,14 @@ struct SelectTextRepresentable: UIViewRepresentable {
     let initialSelection: String?
     let sendToEditor: () -> Void
     let copyOneLine: () -> Void
+    /// Watch for this… (Board #353); nil: not for this session.
+    let watchFor: (() -> Void)?
     /// Two-finger swipe, as in the terminal: true = next window.
     let switchWindow: (Bool) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(model: model, sendToEditor: sendToEditor, copyOneLine: copyOneLine) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(model: model, sendToEditor: sendToEditor, copyOneLine: copyOneLine, watchFor: watchFor)
+    }
 
     func makeUIView(context: Context) -> SelectTextView {
         let tv = SelectTextView()
@@ -498,10 +518,12 @@ struct SelectTextRepresentable: UIViewRepresentable {
         let model: SelectModeModel
         let sendToEditor: () -> Void
         let copyOneLine: () -> Void
-        init(model: SelectModeModel, sendToEditor: @escaping () -> Void, copyOneLine: @escaping () -> Void) {
+        let watchFor: (() -> Void)?
+        init(model: SelectModeModel, sendToEditor: @escaping () -> Void, copyOneLine: @escaping () -> Void, watchFor: (() -> Void)?) {
             self.model = model
             self.sendToEditor = sendToEditor
             self.copyOneLine = copyOneLine
+            self.watchFor = watchFor
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -510,10 +532,14 @@ struct SelectTextRepresentable: UIViewRepresentable {
 
         /// The selection's own menu gets the select-mode actions too.
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-            let extras = UIMenu(options: .displayInline, children: [
+            var actions = [
                 UIAction(title: "Copy as one line", image: UIImage(systemName: "arrow.right.to.line")) { [copyOneLine] _ in copyOneLine() },
                 UIAction(title: "Send to editor", image: UIImage(systemName: "square.and.pencil")) { [sendToEditor] _ in sendToEditor() },
-            ])
+            ]
+            if let watchFor {
+                actions.append(UIAction(title: "Watch for this…", image: UIImage(systemName: "eye")) { _ in watchFor() })
+            }
+            let extras = UIMenu(options: .displayInline, children: actions)
             return UIMenu(children: [extras] + suggestedActions)
         }
     }

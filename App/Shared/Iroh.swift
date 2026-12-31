@@ -410,6 +410,16 @@ final class IrohHost: @unchecked Sendable {
         return reply
     }
 
+    /// Watch for this (Board #353): one op of etd's `watch` on this
+    /// machine; an `error` reply throws. An etd up to 0.0.53 does not know
+    /// the request: an error that says so.
+    func watch(_ op: WatchOp) async throws -> WatchReply {
+        let json = try await mapped { try await host.watch(json: op.json) }
+        let reply = try JSONDecoder().decode(WatchReply.self, from: Data(json.utf8))
+        if reply.reply == "error" { throw HostError.other(reply.error ?? "The machine said no") }
+        return reply
+    }
+
     /// What `folder` of this machine's manymux session `session` has changed
     /// (Board #448): not committed yet, or since the session began. An etd
     /// up to 0.0.52 does not know it: an error.

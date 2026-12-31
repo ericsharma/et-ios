@@ -53,6 +53,7 @@ struct MainWindow: View {
                 selection = SessionRef(machine: $0, name: $1)
             }
         }
+        .sheet(item: Binding(get: { fleet.watchRequest }, set: { fleet.watchRequest = $0 })) { WatchSheet(request: $0, desk: fleet) }
         .sheet(item: $messaging) { ref in
             BoardComposeSheet(title: "To \(fleet.feed.row(machine: ref.machine, name: ref.name)?.displayTitle ?? ref.name)") {
                 await fleet.message(machine: ref.machine, name: ref.name, $0)

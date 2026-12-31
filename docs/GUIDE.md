@@ -131,6 +131,7 @@ A terminal Pi stays the default; Claude Code, Codex and the other agents start i
 E.T. pings your phone when something needs you, even when the app is closed. It needs a machine of your network that sends pushes (`ETD_NOTIFY_COMMAND`, with the APNs key of the app's team): the owner's builds have one. Other builds get no push yet, only the banners while E.T. is open.
 
 - **A long command finishes:** any shell command that ran 15 seconds or more.
+- **A milestone in a terminal (an etd after 0.0.53 on that machine):** select text in select mode (⌶; on the Mac, right-click a selection) → **Watch for this…**, such as "Listening on" or "Upload complete". Pick **Until it appears** or a time (15 minutes, 1 hour, 4 hours). That machine watches what the session prints from now on, without its colors (what is on its screen already does not count), and sends one notification; a tap opens the session. Home lists the watches under **Watching**, and the matches of the last hour; swipe one to **Stop**. A watch ends with its session, also when another session takes its name, and when etd restarts on that machine. While E.T. is open, the match is a banner instead, once.
 - **Claude is done or waiting:** the notification quotes the start of Claude's last message.
 - **An agent asks a question:** the notification shows it. Hold it for **Yes** and **Reply** (Face ID); the answer goes to the agent without opening E.T. If the agent has moved on, nothing is typed and E.T. tells you.
 - **Tap the notification:** E.T. opens on exactly that window, even from the lock screen.

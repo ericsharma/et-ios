@@ -126,6 +126,10 @@ final class SessionController {
     /// Every session of every machine, ranked by who needs the owner.
     @ObservationIgnored private(set) lazy var feed = AgentFeed(logbook: logbook, archive: { [weak self] in self?.archiveHost() },
                                                                log: { [weak self] in self?.log.add($0) })
+    @ObservationIgnored private(set) lazy var watches = TerminalWatches(hosts: { [weak self] in self?.directHosts() ?? [:] },
+                                                                        say: { [weak self] in self?.flash($0) })
+    /// Watch for this…, from select mode (Board #353).
+    var watchRequest: WatchRequest?
     /// The Logbook, for Home and the Logbook screen: one, so its lists and
     /// cursors stay warm between visits.
     @ObservationIgnored private(set) lazy var logbook = Logbook(

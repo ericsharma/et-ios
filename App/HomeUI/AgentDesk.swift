@@ -5,6 +5,8 @@ import Foundation
 /// SessionController, the Mac's Fleet.
 @MainActor protocol AgentDesk: AnyObject, Sendable {
     var feed: AgentFeed { get }
+    /// Text that the machines watch for in their sessions (Board #353).
+    var watches: TerminalWatches { get }
     var reader: Reader { get }
     /// The archive's sessions and transcripts.
     var logbook: Logbook { get }

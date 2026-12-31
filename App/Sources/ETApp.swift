@@ -36,6 +36,8 @@ struct ETApp: App {
             logbook
         } else if let opinion = DebugSecondOpinion(CommandLine.arguments) {
             opinion
+        } else if let watches = DebugWatches(CommandLine.arguments) {
+            watches
         } else {
             RootView()
         }

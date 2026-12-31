@@ -43,6 +43,7 @@ struct Sidebar: View {
                 CatchUpRow(feed: feed.catchUp) { catchingUp = true }
             }
             if byMachine { machines } else { ranked }
+            watching
             filesSection
         }
         .listStyle(.sidebar)
@@ -123,6 +124,18 @@ struct Sidebar: View {
     }
 
     // MARK: - Ranked
+
+    /// Watch for this (Board #353): the machines' watches, every 15 s.
+    private var watching: some View {
+        WatchSection(watches: fleet.watches, open: { selection = SessionRef(machine: $0, name: $1) }, failed: { fleet.flash($0) })
+            .task(id: fleet.phase) {
+                guard fleet.phase == .ready else { return }
+                while !Task.isCancelled {
+                    await fleet.watches.refresh()
+                    try? await Task.sleep(for: .seconds(15))
+                }
+            }
+    }
 
     @ViewBuilder private var ranked: some View {
         if feed.waiting > 0 {
